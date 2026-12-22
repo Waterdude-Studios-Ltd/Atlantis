@@ -17,11 +17,13 @@ public interface PlayerData extends NamedData, UniquelyNamed {
      * such as a database, it runs in a later task of the server, so for a moment after {@code LOG_IN} the data of the
      * player can be missing from memory ({@code CONFIG.loadedData} is {@code null}). Put work that needs the data of a
      * joining player here, not in a {@code LOG_IN} listener. It does not run if the player left before the data loaded.
+     * After a reinit or reload of the addon, it runs for the online players only if the login events are replayed.
      */
     void onLogin(ServerPlayer player);
 
     /**
-     * Called when the player leaves. Data that waits for the autosave is written after this call.
+     * Called when the player leaves, before the listeners of {@code LOG_OUT}. The data is written after the listeners,
+     * with their changes and those of this method. It does not run when the addon of the data is torn down.
      * Can run off the server thread, depending on the storage.
      */
     void onLogout(ServerPlayer player);

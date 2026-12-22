@@ -10,9 +10,13 @@ import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.util.config.Key;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import de.waterdu.atlantis.util.java.collection.Pair;
+import de.waterdu.atlantis.util.level.LevelPosition;
 import net.minecraft.world.InteractionResult;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -189,6 +193,40 @@ public final class OccasionManager {
         if (moment != null) {
             moment.reset();
         }
+    }
+
+    /**
+     * Stores the recovery positions of the members of every occasion with {@link #storeRecoveries}. The occasions end
+     * with the server, but the members are saved where they are now, for example in an arena. Atlantis calls this when
+     * the server starts to stop, after the {@link UEvent#SERVER_STOPPING} listeners, which can end occasions themselves.
+     */
+    public static void onServerStopping() {
+        OccasionManager.storeRecoveries(OCCASIONS);
+    }
+
+    /**
+     * Stores the recovery position of each member that an active occasion moves, with the index of the current moment.
+     * The member goes there at the next login, unless they are then a member of an occasion at a moment with the same
+     * index, for example because an addon built the occasion again after the start.
+     *
+     * @param occasions the occasions
+     */
+    @ApiStatus.Internal
+    public static void storeRecoveries(Collection<Occasion> occasions) {
+        var recoveries = new HashMap<PlayerReference, Pair<Integer, LevelPosition>>();
+        for (var occasion : occasions) {
+            if (!occasion.active()) {
+                continue;
+            }
+
+            for (var member : occasion.membersDirect()) {
+                if (occasion.moves(member)) {
+                    recoveries.put(member, Pair.of(occasion.currentMoment.get(), occasion.recoveryPosition(member)));
+                }
+            }
+        }
+
+        OccasionRecovery.addAll(recoveries);
     }
 
     /**

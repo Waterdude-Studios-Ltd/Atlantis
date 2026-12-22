@@ -74,9 +74,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 
 /**
@@ -207,12 +204,14 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
      * Runs once when the server stops, before the levels and the players are saved. It stops the runtime addon changes
      * of {@link AddonReloader}, fires {@link UEvent#SERVER_STOPPING}, ends each Pokémon battle that still runs with
      * {@link BattleEndReason#SERVER_STOP} (so that the end event reaches the addons while the data of the players is in
-     * memory), and runs {@link #onPlayerLogout(ServerPlayer)} for each player that is still online, so that the logout
-     * callbacks and writes run before the storages close.
+     * memory), stores the recovery positions of the members of the occasions with
+     * {@link OccasionManager#onServerStopping()}, and runs {@link #onPlayerLogout(ServerPlayer)} for each player that is
+     * still online, so that the logout callbacks and writes run before the storages close.
      * Then it removes the runtime levels that are not persistent with {@link RuntimeLevels}, and writes the queued
-     * data of every config. It waits for the writes, the logout writes included, up to
-     * {@link Settings#getShutdownSaveTimeout()} seconds. The storages accept the writes, although the server no longer
-     * runs. Further calls before the next start do nothing, so a loader can call it from more than one hook.
+     * data of every config. It waits for every write that waits or runs, the logout writes and the writes of whole
+     * configs included, up to {@link Settings#getShutdownSaveTimeout()} seconds. From the {@link UEvent#SERVER_STOPPING}
+     * listeners on, the storages accept writes, although the server no longer runs. Further calls before the next start
+     * do nothing, so a loader can call it from more than one hook.
      */
     default void onServerStopping() {
         if (!ServerSession.beginStopping()) {
@@ -221,9 +220,10 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
 
         AddonReloader.onServerStopping();
         var stoppingServer = this.server();
+        Storage.SHUTTING_DOWN.set(true);
         this.event(UEvent.SERVER_STOPPING).emit(new ServerLifecycleEventPayload.Stopping(stoppingServer));
         ActiveBattles.end(battle -> true, BattleEndReason.SERVER_STOP);
-        Storage.SHUTTING_DOWN.set(true);
+        OccasionManager.onServerStopping();
         var playerList = stoppingServer != null ? stoppingServer.getPlayerList() : null;
         if (playerList != null) {
             for (var player : List.copyOf(playerList.getPlayers())) {
@@ -239,25 +239,15 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
             RuntimeLevels.onServerStopping(stoppingServer);
         }
 
-        var timeout = Settings.get().getShutdownSaveTimeout();
-        try {
-            if (!AtlantisConfig.flushAll().get(timeout, TimeUnit.SECONDS)) {
-                AtlantisLogger.error("Some data failed to save while the server stopped");
-            }
-        } catch (TimeoutException e) {
-            AtlantisLogger.error("Stopped waiting for data to save after {} seconds. Some data may not be saved.", timeout);
-        } catch (ExecutionException e) {
-            AtlantisLogger.error("Some data failed to save while the server stopped: {}", e.getMessage());
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
+        ServerSession.saveData();
     }
 
     /**
      * Fires {@link UEvent#SERVER_STOPPED}, ends the runtime level operations and the runtime addon changes that did not
      * finish, forgets the handshakes and client infos, the requests that server handlers did not answer yet, the
      * synced values of the players, the occasions, the chunk tickets and the files of the world, sets the global synced
-     * values back to their defaults, then resets the server state of the storages for the next server start. On a
+     * values back to their defaults, writes the data that was saved since {@link #onServerStopping()} and waits for it
+     * with the rest of the same time limit, then resets the server state of the storages for the next server start. On a
      * dedicated server, the game ends after the stop, so the storages also release their resources. On a client, they
      * release them when the game closes.
      */
@@ -274,6 +264,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         AtlantisChunkLoader.onServerStopped();
         AtlantisChunkStorage.unload();
         OccasionRecovery.unload();
+        ServerSession.saveData();
         Storage.SHUTTING_DOWN.set(false);
         Storage.SERVER_STARTED.set(false);
 
@@ -337,12 +328,14 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     }
 
     /**
-     * Tells the player data storages that the player left, clears its {@link PlayerReference}, fires
-     * {@link UEvent#LOG_OUT}, then forgets its client info with {@link Handshake} and its synced values with
-     * {@link SyncedValues}, unless it is reconfigured. On both loaders, it runs on the server thread at the start of
-     * {@code PlayerList.remove}, when the player is still in its level. For the players that are online when the
-     * server stops, {@link #onServerStopping()} runs it. It does nothing for a player that is not logged in, so each
-     * login has one logout. It also does nothing for an old connection of a player whose account logged in again on
+     * Runs the logout callbacks of the player data, clears the {@link PlayerReference} of the player, fires
+     * {@link UEvent#LOG_OUT}, tells the player data storages that the player left, then forgets its client info with
+     * {@link Handshake} and its synced values with {@link SyncedValues}, unless it is reconfigured. The data of the
+     * player is in memory while the listeners run, and their changes are in the write of the logout, which also runs if
+     * a listener throws. On both loaders, it runs on the server thread at the start of {@code PlayerList.remove}, when
+     * the player is still in its level. For the players that are online when the server stops,
+     * {@link #onServerStopping()} runs it. It does nothing for a player that is not logged in, so each login has one
+     * logout. It also does nothing for an old connection of a player whose account logged in again on
      * another connection, so that the second login stays online.
      *
      * @param player the player that logged out
@@ -352,15 +345,20 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
             return;
         }
 
-        AtlantisConfig.onPlayerLeave(player);
+        try {
+            AtlantisConfig.onPlayerLeaving(player);
 
-        var reference = PlayerReference.find(player);
-        if (reference != null) {
-            reference.reset();
+            var reference = PlayerReference.find(player);
+            if (reference != null) {
+                reference.reset();
+            }
+
+            RuntimeDimensionTypes.onPlayerLogout(player);
+            this.event(UEvent.LOG_OUT).emit(new PlayerEventPayload.LogOut(player));
+        } finally {
+            AtlantisConfig.onPlayerLeave(player);
         }
 
-        RuntimeDimensionTypes.onPlayerLogout(player);
-        this.event(UEvent.LOG_OUT).emit(new PlayerEventPayload.LogOut(player));
         Handshake.onPlayerLogout(player);
         SyncedValues.onPlayerLogout(player);
     }

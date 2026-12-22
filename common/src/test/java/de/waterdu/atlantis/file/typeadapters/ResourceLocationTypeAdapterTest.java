@@ -2,10 +2,12 @@ package de.waterdu.atlantis.file.typeadapters;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import de.waterdu.atlantis.test.LogCapture;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Items;
+import org.apache.logging.log4j.Level;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -43,10 +45,14 @@ class ResourceLocationTypeAdapterTest {
     }
 
     /**
-     * Checks that an invalid location parses to {@code null}.
+     * Checks that an invalid location parses to {@code null}, and that it is logged.
      */
     @Test
     void invalidLocationDeserializesToNull() {
-        assertThat(this.gson.fromJson("\"not a location\"", ResourceLocation.class)).isNull();
+        try (var log = LogCapture.atlantis()) {
+            assertThat(this.gson.fromJson("\"not a location\"", ResourceLocation.class)).isNull();
+
+            assertThat(log.events(Level.WARN)).singleElement().satisfies(event -> assertThat(event.getMessage().getFormattedMessage()).contains("not a location"));
+        }
     }
 }

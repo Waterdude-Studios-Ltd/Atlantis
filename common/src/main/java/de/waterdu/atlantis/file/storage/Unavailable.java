@@ -40,7 +40,7 @@ public final class Unavailable implements Storage {
     }
 
     /**
-     * Logs that the data of the config is not available, and why.
+     * Logs that the data of the config is not available, and why, and records it as a read failure of the config.
      *
      * @param config the config that uses this storage
      * @param modId the ID of the mod that owns the config
@@ -61,6 +61,7 @@ public final class Unavailable implements Storage {
             T configuration,
             ClassHolder<T> classes
     ) {
+        config.recordReadFailure(path, this.reason);
         AtlantisLogger.error("The data of {} is not available, because {}. Atlantis does not read or write it until the cause is fixed and the server restarts or the addon is reinitialized.", config.name(), this.reason);
     }
 

@@ -4,7 +4,9 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonPrimitive;
+import de.waterdu.atlantis.test.LogCapture;
 import de.waterdu.atlantis.util.java.collection.CompactJsonArrayList;
+import org.apache.logging.log4j.Level;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigInteger;
@@ -67,6 +69,20 @@ class NumberListTypeAdapterTest {
         var list = this.fromJson(NumberListTypeAdapter.INTEGER, "\"1,3-5,9\"");
 
         assertThat(list).isInstanceOf(CompactJsonArrayList.class).containsExactly(1, 3, 4, 5, 9);
+    }
+
+    /**
+     * Checks that a value that is not a number is skipped and logged, and that an empty string logs nothing.
+     */
+    @Test
+    void aSkippedValueIsLogged() {
+        try (var log = LogCapture.atlantis()) {
+            assertThat(this.fromJson(NumberListTypeAdapter.INTEGER, "\"\"")).isEmpty();
+            assertThat(log.events(Level.WARN)).isEmpty();
+
+            assertThat(this.fromJson(NumberListTypeAdapter.INTEGER, "\"1-3, 8o\"")).containsExactly(1, 2, 3);
+            assertThat(log.events(Level.WARN)).singleElement().satisfies(event -> assertThat(event.getMessage().getFormattedMessage()).contains("8o"));
+        }
     }
 
     /**

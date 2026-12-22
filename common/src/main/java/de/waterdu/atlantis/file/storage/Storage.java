@@ -70,6 +70,13 @@ public interface Storage {
     <T extends Configuration> CompletableFuture<Boolean> write(Config<T> config);
 
     /**
+     * Starts the writes that this storage delayed to spread its load, and that still wait. Atlantis calls it when it
+     * waits for the writes: when the server stops, and when an addon is torn down. The default does nothing, for
+     * storages that start each write at once.
+     */
+    default void startDelayedWrites() {}
+
+    /**
      * Writes one data instance of the config.
      *
      * @param config the config of the data
@@ -183,6 +190,42 @@ public interface Storage {
      * @param <T> the configuration type
      */
     default <T extends Configuration> void onPlayerJoin(Config<T> config, ServerPlayer player) {
+        Storage.join(config, player, true);
+    }
+
+    /**
+     * Gets or makes the data of a player who is online while an addon is set up again and whose login is not replayed: as
+     * {@link #onPlayerJoin}, but without the login callback. A storage that overrides {@link #onPlayerJoin} must override
+     * this method too.
+     *
+     * @param config the config of the player data
+     * @param player the player
+     * @param <T> the configuration type
+     */
+    default <T extends Configuration> void onPlayerPresent(Config<T> config, ServerPlayer player) {
+        Storage.join(config, player, false);
+    }
+
+    /**
+     * Checks if the data in memory was made in place of stored data that could not be read. Such data cannot be saved, and
+     * {@link Config#login} drops it, so that the stored data is read again. The default is {@code false}.
+     *
+     * @param uuid the UUID of the instance
+     * @return {@code true} if there is stored data that the instance in memory hides
+     */
+    default boolean coversStoredData(UUID uuid) {
+        return false;
+    }
+
+    /**
+     * Prepares the data of the player in memory, reads or makes it, and continues on the server thread.
+     *
+     * @param config the config of the player data
+     * @param player the player
+     * @param login runs the login callback of the config
+     * @param <T> the configuration type
+     */
+    private static <T extends Configuration> void join(Config<T> config, ServerPlayer player, boolean login) {
         var clazz = config.classes().<T>playerDataClass();
         if (clazz == null) {
             return;
@@ -196,7 +239,7 @@ public interface Storage {
                 return;
             }
 
-            Storage.finishJoin(config, player, data);
+            Storage.finishJoin(config, player, data, login);
         }));
     }
 
@@ -237,22 +280,30 @@ public interface Storage {
 
     /**
      * Runs the login callback for the data of the joining player, or creates, keeps and saves new data if the player
-     * has none. Does nothing if the player disconnected.
+     * has none. Does nothing if the player disconnected, or if the addon of the config was torn down during the read.
      *
      * @param config the config of the player data
      * @param player the player that joins
      * @param data the data that the read gave, or {@code null} if there is none
+     * @param login runs the login callback
      * @param <T> the configuration type
      */
     @SuppressWarnings("unchecked")
-    private static <T extends Configuration> void finishJoin(Config<T> config, ServerPlayer player, @Nullable T data) {
+    private static <T extends Configuration> void finishJoin(Config<T> config, ServerPlayer player, @Nullable T data, boolean login) {
         if (player.hasDisconnected()) {
             AtlantisLogger.debug("The player {} left before the data of {} was read, so its login callback does not run", player.getUUID(), config.name());
             return;
         }
 
+        if (config.isRetired()) {
+            return;
+        }
+
         if (data != null) {
-            config.classes().invokeLoginCallback(config, (PlayerData) data, player);
+            if (login) {
+                config.classes().invokeLoginCallback(config, (PlayerData) data, player);
+            }
+
             return;
         }
 
@@ -264,7 +315,10 @@ public interface Storage {
         try {
             var created = (T) constructor.newInstance(player);
             var kept = (PlayerData) config.putIfAbsent(created);
-            config.classes().invokeLoginCallback(config, kept, player);
+            if (login) {
+                config.classes().invokeLoginCallback(config, kept, player);
+            }
+
             kept.save();
         } catch (InvocationTargetException e) {
             AtlantisLogger.error("The ServerPlayer constructor of data " + config.name() + " failed", e.getCause());

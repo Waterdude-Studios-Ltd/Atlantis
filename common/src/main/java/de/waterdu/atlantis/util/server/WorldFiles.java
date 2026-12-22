@@ -5,6 +5,7 @@ import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.storage.LevelResource;
+import org.jetbrains.annotations.ApiStatus;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -12,6 +13,8 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
 /**
@@ -21,6 +24,7 @@ import java.util.function.Supplier;
 public final class WorldFiles {
 
     private static final String FOLDER = "atlantis";
+    private static final Set<Path> UNREADABLE = ConcurrentHashMap.newKeySet();
 
     private WorldFiles() {
         ExceptionUtils.throwCannotInstantiateClassException();
@@ -47,7 +51,8 @@ public final class WorldFiles {
     }
 
     /**
-     * Reads a file of the world.
+     * Reads a file of the world. A file that cannot be read, or that is empty, is renamed with
+     * {@link #setAside(Path, Throwable)}, so that a later write does not replace it.
      *
      * @param server the server
      * @param name the name of the file
@@ -64,6 +69,37 @@ public final class WorldFiles {
 
         var content = WorldFiles.parse(file, type);
         return content != null ? content : fallback.get();
+    }
+
+    /**
+     * Renames a file that cannot be read with the suffix {@code .broken-<time>}, so that a person can repair it, and
+     * logs the error. If the rename fails, {@link #write(Path, String)} refuses to replace the file until it is read
+     * or removed.
+     *
+     * @param file the file
+     * @param error the error of the read
+     */
+    @ApiStatus.Internal
+    public static void setAside(Path file, Throwable error) {
+        var broken = file.resolveSibling(file.getFileName() + ".broken-" + System.currentTimeMillis());
+        try {
+            Files.move(file, broken);
+            AtlantisLogger.error("Cannot read " + file + ". It is renamed to " + broken.getFileName() + ", and Atlantis starts without its content.", error);
+        } catch (IOException moveError) {
+            UNREADABLE.add(WorldFiles.key(file));
+            AtlantisLogger.error("Cannot read " + file + ". Atlantis starts without its content, and does not save it until the file is repaired or removed.", error);
+            AtlantisLogger.error("Cannot rename " + file, moveError);
+        }
+    }
+
+    /**
+     * Gets the form of a path that is the same for each way to name the file.
+     *
+     * @param file the file
+     * @return the absolute path without redundant parts
+     */
+    private static Path key(Path file) {
+        return file.toAbsolutePath().normalize();
     }
 
     /**
@@ -84,21 +120,30 @@ public final class WorldFiles {
 
     /**
      * Writes text to a file through a temporary file in the same folder, and moves it into place. A failure is
-     * logged.
+     * logged, and leaves no temporary file. A file that could not be read or renamed is not replaced.
      *
      * @param file the file
      * @param text the text to write
      */
     public static void write(Path file, String text) {
+        if (UNREADABLE.contains(WorldFiles.key(file)) && Files.exists(file)) {
+            AtlantisLogger.warn("Did not save {}, because the file cannot be read. Repair or remove it, then start the server again.", file);
+            return;
+        }
+
         try {
             Files.createDirectories(file.getParent());
             var temporary = Files.createTempFile(file.getParent(), file.getFileName().toString(), ".tmp");
-            Files.writeString(temporary, text, StandardCharsets.UTF_8);
-
             try {
-                Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
+                Files.writeString(temporary, text, StandardCharsets.UTF_8);
+
+                try {
+                    Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                } catch (AtomicMoveNotSupportedException e) {
+                    Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
+                }
+            } finally {
+                Files.deleteIfExists(temporary);
             }
         } catch (IOException | RuntimeException e) {
             AtlantisLogger.error("Failed to write " + file, e);
@@ -106,7 +151,7 @@ public final class WorldFiles {
     }
 
     /**
-     * Reads a JSON file. A failure is logged.
+     * Reads a JSON file. A file that fails to read, or that holds no value, is set aside.
      *
      * @param file the file
      * @param type the class of the content
@@ -115,9 +160,15 @@ public final class WorldFiles {
      */
     private static <T> T parse(Path file, Class<T> type) {
         try {
-            return Atlantis.CONFIG.internal().gson().fromJson(Files.readString(file, StandardCharsets.UTF_8), type);
+            var content = Atlantis.CONFIG.internal().gson().fromJson(Files.readString(file, StandardCharsets.UTF_8), type);
+            if (content == null) {
+                throw new IOException("The file is empty");
+            }
+
+            UNREADABLE.remove(WorldFiles.key(file));
+            return content;
         } catch (IOException | RuntimeException e) {
-            AtlantisLogger.error("Failed to read " + file, e);
+            WorldFiles.setAside(file, e);
             return null;
         }
     }

@@ -13,12 +13,14 @@ import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.file.storage.Flatfile;
 import de.waterdu.atlantis.file.storage.Storage;
 import de.waterdu.atlantis.file.storage.Unavailable;
+import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.trident.TridentLogger;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import de.waterdu.atlantis.util.bootstrap.Entrypoint;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import net.minecraft.server.level.ServerPlayer;
 import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
@@ -443,6 +445,38 @@ public final class AtlantisConfigFinder {
     }
 
     /**
+     * Runs the storage join of each player data config of the addon for each online player, as a login does: it reads the
+     * data or makes new data. Trident calls it after a set-up of an addon while the server runs, because the login of
+     * these players came before it.
+     *
+     * @param addonId the ID of the addon
+     * @param login also runs the login callback of the data
+     */
+    public static void joinOnlinePlayers(String addonId, boolean login) {
+        var players = AtlantisConfigFinder.onlinePlayers();
+        for (var config : AtlantisConfig.playerConfigs()) {
+            if (AtlantisConfigFinder.isOwnedBy(addonId, config.owner(), config.classes().getConfigurationClass())) {
+                for (var player : players) {
+                    if (login) {
+                        config.storage().onPlayerJoin(config, player);
+                    } else {
+                        config.storage().onPlayerPresent(config, player);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * @return a copy of the online players, empty if no server runs
+     */
+    private static List<ServerPlayer> onlinePlayers() {
+        var server = Mods.modLoader().server();
+        var players = server == null ? null : server.getPlayerList();
+        return players == null ? List.of() : List.copyOf(players.getPlayers());
+    }
+
+    /**
      * Logs the player data of the removed configs that could not be saved, then releases the storages of the removed
      * configs that no registered config uses.
      *
@@ -478,10 +512,11 @@ public final class AtlantisConfigFinder {
 
     /**
      * Saves and removes the configs of the addon. A config belongs to the addon if the {@code mod} of its annotation is
-     * the ID of the addon, or if the addon owns its class. It writes the data and the queued player data, and waits for
-     * the writes, at most ten seconds. The queued player data is written at once on the calling thread, without a
-     * hand-off to the server thread. It does not write plain configurations, so that changes to their files stay for
-     * the next load. Then it releases the storages that no other config uses, after the writes end, and removes the
+     * the ID of the addon, or if the addon owns its class. It writes the data, the player data that waits for a save and
+     * the player data of the online players, and waits for these writes and for those that already run, at most ten
+     * seconds. The writes start at once from the calling thread, without a hand-off to the server thread and without a
+     * delay between them. It does not write plain configurations, so that changes to their files stay for the next load.
+     * Then it releases the storages that no other config uses, after the writes end, and removes the
      * configs from the found classes and from the backup. The mod with the ID of the addon becomes not ready.
      *
      * @param addonId the ID of the addon
@@ -500,14 +535,17 @@ public final class AtlantisConfigFinder {
             });
         }
 
+        var online = AtlantisConfigFinder.onlinePlayers().stream().map(ServerPlayer::getUUID).toList();
         var saves = new ArrayList<CompletableFuture<Boolean>>();
         for (var config : removed) {
             try {
                 if (config.isPlayerData()) {
-                    saves.add(config.flushNow());
+                    config.queueLoaded(online);
                 } else if (config.isData()) {
-                    saves.add(config.write());
+                    config.write();
                 }
+
+                saves.add(config.retire());
             } catch (RuntimeException e) {
                 TridentLogger.error("Cannot save " + config.name() + " of addon " + addonId, e);
             }

@@ -31,6 +31,8 @@ public final class ServerSession {
 
     private static final Map<UUID, Object> ONLINE = new ConcurrentHashMap<>();
     private static final AtomicBoolean STOPPING = new AtomicBoolean(false);
+    private static volatile long saveBudget;
+    private static volatile boolean saveTimedOut;
     private static volatile CompletableFuture<Void> stopped = CompletableFuture.completedFuture(null);
 
     private ServerSession() {
@@ -57,7 +59,39 @@ public final class ServerSession {
      * @return {@code true} if this call starts the stop
      */
     static boolean beginStopping() {
-        return STOPPING.compareAndSet(false, true);
+        if (!STOPPING.compareAndSet(false, true)) {
+            return false;
+        }
+
+        ServerSession.saveBudget = TimeUnit.SECONDS.toNanos(Settings.get().getShutdownSaveTimeout());
+        ServerSession.saveTimedOut = false;
+        return true;
+    }
+
+    /**
+     * Writes the queued data of every config and waits for all writes with {@link AtlantisConfig#flushAll()}. All calls
+     * of one stop together wait at most {@link Settings#getShutdownSaveTimeout()} seconds. A failure is logged and never
+     * thrown, so that the rest of the stop runs. The end of the time limit is logged once.
+     */
+    static void saveData() {
+        var start = System.nanoTime();
+        try {
+            if (!AtlantisConfig.flushAll().get(ServerSession.saveBudget, TimeUnit.NANOSECONDS)) {
+                AtlantisLogger.error("Some data failed to save while the server stopped");
+            }
+        } catch (TimeoutException e) {
+            if (!ServerSession.saveTimedOut) {
+                AtlantisLogger.error("Stopped waiting for data to save after {} seconds. Some data may not be saved.", Settings.get().getShutdownSaveTimeout());
+            }
+
+            ServerSession.saveTimedOut = true;
+        } catch (ExecutionException | RuntimeException e) {
+            AtlantisLogger.error("Some data failed to save while the server stopped: {}", e.getMessage());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            ServerSession.saveBudget = Math.max(0, ServerSession.saveBudget - (System.nanoTime() - start));
+        }
     }
 
     /**

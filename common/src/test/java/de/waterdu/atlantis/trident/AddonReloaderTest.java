@@ -3,6 +3,10 @@ package de.waterdu.atlantis.trident;
 import com.mojang.brigadier.CommandDispatcher;
 import de.waterdu.atlantis.client.AtlantisClient;
 import de.waterdu.atlantis.client.ClientDelegate;
+import de.waterdu.atlantis.file.AtlantisConfig;
+import de.waterdu.atlantis.file.AtlantisConfigFinder;
+import de.waterdu.atlantis.file.AtlantisConfigProxy;
+import de.waterdu.atlantis.file.ConfigFixtures.SamplePlayerData;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
 import de.waterdu.atlantis.network.internal.AddonSchemas;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
@@ -28,6 +32,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -118,6 +123,29 @@ public class AddonReloaderTest {
                 static void setup() {
                     CommandRegistry.register(dispatcher -> dispatcher.register(Commands.literal("reinit_one").executes(context -> 1)));
                     CommandRegistry.register(dispatcher -> dispatcher.register(Commands.literal("reinit_two").executes(context -> 2)));
+                }
+            }
+            """;
+
+    private static final String PLAYER_DATA = """
+            package p;
+
+            import de.waterdu.atlantis.file.ConfigFixtures.SamplePlayerData;
+            import de.waterdu.atlantis.file.auto.FileBackedObject;
+            import de.waterdu.atlantis.trident.AddonReloaderTest;
+            import net.minecraft.server.level.ServerPlayer;
+
+            @FileBackedObject(mod = "p", path = "progress")
+            public class Progress extends SamplePlayerData {
+                public Progress() {}
+
+                public Progress(ServerPlayer player) {
+                    super(player.getUUID());
+                }
+
+                @Override
+                public void onLogin(ServerPlayer player) {
+                    AddonReloaderTest.CALLS.add("p.login");
                 }
             }
             """;
@@ -330,6 +358,56 @@ public class AddonReloaderTest {
         assertThat(dispatcher.getRoot().getChild("reinit_one")).isNotNull();
         assertThat(dispatcher.getRoot().getChild("reinit_two")).isNotNull();
         Mockito.verify(commands, Mockito.times(1)).sendCommands(player);
+    }
+
+    /**
+     * Checks that a player who is online during a reinit has their player data after it: the changes that nothing
+     * saved are written at the teardown, and the new generation reads them. The login callback runs once if the login
+     * events are replayed, and not at all if they are not.
+     *
+     * @param replay {@code true} if the addon has its login events replayed
+     * @param loader the test loader
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aReinitReadsTheDataOfTheOnlinePlayers(boolean replay, TestModLoader loader) throws Exception {
+        TridentTest.jar(loader, "p.jar", """
+                {"id": "p", "version": "1.0.0", "reloadable": true, "reloadReplaysLogins": %s}
+                """.formatted(replay), TridentTest.compile(Map.of("p.Main", MAIN.formatted("p"), "p.Progress", PLAYER_DATA)));
+        TridentTest.bootstrap(loader);
+        var uuid = UUID.randomUUID();
+        var server = Mockito.mock(MinecraftServer.class);
+        var players = Mockito.mock(PlayerList.class);
+        var player = Mockito.mock(ServerPlayer.class);
+        var commands = Mockito.mock(Commands.class);
+        Mockito.when(commands.getDispatcher()).thenReturn(new CommandDispatcher<>());
+        Mockito.when(server.getCommands()).thenReturn(commands);
+        Mockito.when(player.getUUID()).thenReturn(uuid);
+        Mockito.when(players.getPlayers()).thenReturn(List.of(player));
+        Mockito.when(server.getPlayerList()).thenReturn(players);
+        Mockito.when(server.isSameThread()).thenReturn(true);
+        Mockito.when(server.isRunning()).thenReturn(true);
+        Mockito.doAnswer(invocation -> {
+            invocation.<Runnable>getArgument(0).run();
+            return null;
+        }).when(server).tell(Mockito.any());
+        loader.server(server);
+        AddonReloader.onServerStarting();
+        AtlantisConfigFinder.find();
+        AtlantisConfigFinder.init(true);
+        AtlantisConfig.onPlayerJoin(player);
+        var type = Class.forName("p.Progress", false, Trident.classLoader()).asSubclass(SamplePlayerData.class);
+        var before = AtlantisConfigProxy.of("p").loadedData(type, uuid);
+        before.value = 5;
+        CALLS.clear();
+
+        var result = AddonReloader.reinit("p", false).get(30, TimeUnit.SECONDS);
+
+        assertThat(result.success()).as(String.join("\n", result.messages())).isTrue();
+        var after = AtlantisConfigProxy.of("p").loadedData(type, uuid);
+        assertThat(after).isNotNull().isNotSameAs(before);
+        assertThat(after.value).isEqualTo(5);
+        assertThat(CALLS).filteredOn("p.login"::equals).hasSize(replay ? 1 : 0);
     }
 
     /**

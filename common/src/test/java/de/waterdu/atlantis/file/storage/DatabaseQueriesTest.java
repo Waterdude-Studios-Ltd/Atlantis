@@ -3,6 +3,8 @@ package de.waterdu.atlantis.file.storage;
 import de.waterdu.atlantis.file.StorageTestConfigs;
 import de.waterdu.atlantis.file.storage.DatabaseFixtures.AutoIncrementRecord;
 import de.waterdu.atlantis.file.storage.DatabaseFixtures.KeywordRecord;
+import de.waterdu.atlantis.file.storage.DatabaseFixtures.NullableRecord;
+import de.waterdu.atlantis.file.storage.DatabaseFixtures.PlayerRecord;
 import de.waterdu.atlantis.file.storage.DatabaseFixtures.Record;
 import de.waterdu.atlantis.file.storage.DatabaseFixtures.ShrunkRecord;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
@@ -12,6 +14,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -88,16 +91,44 @@ class DatabaseQueriesTest {
     }
 
     /**
-     * Checks that the insert statement has one parameter per column and updates every column except the primary key.
+     * Checks that an added column whose field can be {@code null} is marked until its rows have the default value, and
+     * that a primitive field needs no mark.
      */
     @Test
-    void insertHasParametersAndUpdatesEveryNonKeyColumn() {
+    void addedColumnsOfNullableFieldsAreMarked() {
+        var schema = schema(NullableRecord.class);
+        var queries = Database.Queries.of(DB, schema);
+
+        assertThat(queries.addColumn(element(schema, "text"))).isEqualTo("ALTER TABLE " + TABLE + " ADD COLUMN `text` TEXT COMMENT 'atlantis:fill'");
+        assertThat(queries.fillColumn(element(schema, "text"))).isEqualTo("UPDATE " + TABLE + " SET `text` = ? WHERE `text` IS NULL");
+        assertThat(queries.finishColumn(element(schema, "text"), "varchar(50)", "it's")).isEqualTo("ALTER TABLE " + TABLE + " MODIFY COLUMN `text` varchar(50) NULL DEFAULT (_utf8mb4 X'69742773')");
+        assertThat(queries.addColumn(element(schema, "primitive"))).isEqualTo("ALTER TABLE " + TABLE + " ADD COLUMN `primitive` INT");
+    }
+
+    /**
+     * Checks that the name of player data is not unique, although its field declares a unique key, and that the index
+     * of an older version is dropped.
+     */
+    @Test
+    void theNameOfPlayerDataIsNotUnique() {
+        var schema = schema(PlayerRecord.class);
+
+        assertThat(element(schema, "name").uniqueKey()).isFalse();
+        assertThat(Database.Queries.uniqueIndexesToDrop(schema, Map.of("name", List.of("name")))).containsExactly("name");
+    }
+
+    /**
+     * Checks that the insert has one parameter per column and never changes a row that exists, and that the update sets
+     * every column except the UUID, in the row of the UUID only.
+     */
+    @Test
+    void insertAndUpdateHaveOneParameterPerColumn() {
         var queries = queries(Record.class);
 
         assertThat(queries.insertElement).isEqualTo("INSERT INTO " + TABLE
-                + " (`uuid`, `name`, `level`, `score`, `flag`, `note`, `payload`, `tags`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-                + " ON DUPLICATE KEY UPDATE `name` = VALUES(`name`), `level` = VALUES(`level`), `score` = VALUES(`score`),"
-                + " `flag` = VALUES(`flag`), `note` = VALUES(`note`), `payload` = VALUES(`payload`), `tags` = VALUES(`tags`)");
+                + " (`uuid`, `name`, `level`, `score`, `flag`, `note`, `payload`, `tags`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+        assertThat(queries.updateElement).isEqualTo("UPDATE " + TABLE
+                + " SET `name` = ?, `level` = ?, `score` = ?, `flag` = ?, `note` = ?, `payload` = ?, `tags` = ? WHERE `uuid` = ?");
     }
 
     /**
@@ -148,6 +179,21 @@ class DatabaseQueriesTest {
     }
 
     /**
+     * Checks that a {@code null} field with the JSON encoder also gives the text {@code null} when its column was added
+     * later and can hold {@code NULL}, so that it differs from a row that is older than the column.
+     */
+    @Test
+    void aNullJsonFieldInAnAddedColumnGivesTheTextNull() {
+        var config = StorageTestConfigs.register(Record.class, "records", new Volatile());
+        var record = record();
+        record.tags = null;
+
+        var values = queries(Record.class).values(config, record, schema(Record.class), Set.of("tags"));
+
+        assertThat(values.get(7)).isEqualTo("null");
+    }
+
+    /**
      * Checks that a {@code null} field with another encoder fails the write when its column cannot hold {@code NULL},
      * with a message that names the field.
      */
@@ -190,9 +236,10 @@ class DatabaseQueriesTest {
 
         assertThat(schema.autoIncrementElements()).isEqualTo(1);
         assertThat(queries.createTable).contains("`id` INT NOT NULL AUTO_INCREMENT PRIMARY KEY");
-        assertThat(queries.insertElement).isEqualTo("INSERT INTO `" + DB + "`.`mod_auto` (`uuid`, `name`) VALUES (?, ?)"
-                + " ON DUPLICATE KEY UPDATE `uuid` = VALUES(`uuid`), `name` = VALUES(`name`)");
+        assertThat(queries.insertElement).isEqualTo("INSERT INTO `" + DB + "`.`mod_auto` (`uuid`, `name`) VALUES (?, ?)");
+        assertThat(queries.updateElement).isEqualTo("UPDATE `" + DB + "`.`mod_auto` SET `name` = ? WHERE `uuid` = ?");
         assertThat(queries.values(config, record, schema)).containsExactly(record.uuid().toString(), "");
+        assertThat(Database.Queries.updateValues(schema, queries.values(config, record, schema), record.uuid())).containsExactly("", record.uuid().toString());
     }
 
     /**

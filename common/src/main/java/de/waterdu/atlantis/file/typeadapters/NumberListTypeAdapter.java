@@ -9,6 +9,7 @@ import com.google.gson.JsonPrimitive;
 import com.google.gson.JsonSerializationContext;
 import com.google.gson.JsonSerializer;
 import com.google.gson.reflect.TypeToken;
+import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.util.java.JsonUtils;
 import de.waterdu.atlantis.util.java.collection.CompactJsonArrayList;
 
@@ -91,7 +92,7 @@ public class NumberListTypeAdapter<T extends Number> implements JsonSerializer<L
     /**
      * Reads a JSON array, or a comma-separated string with ranges such as {@code 1-3} or {@code -5--3} for
      * whole-number types. A value with a minus sign in front, such as {@code -5}, is one number. Values that fail to
-     * parse are skipped.
+     * parse are skipped and logged, because the next save removes them from the file.
      *
      * @param json the JSON array or string
      * @param typeOfT the type to read
@@ -118,7 +119,11 @@ public class NumberListTypeAdapter<T extends Number> implements JsonSerializer<L
                     } else {
                         values.add(this.decoder.apply(token));
                     }
-                } catch (Exception ignored) {}
+                } catch (Exception e) {
+                    if (!token.isEmpty()) {
+                        AtlantisLogger.warn("Skipped \"{}\" in the list of numbers \"{}\", because it is not valid. The next save removes it from the file.", token, value);
+                    }
+                }
             }
             return values;
         } else {

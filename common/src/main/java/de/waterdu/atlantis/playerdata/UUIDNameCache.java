@@ -5,7 +5,9 @@ import de.waterdu.atlantis.file.auto.FileBackedObject;
 import de.waterdu.atlantis.file.datatypes.Configuration;
 import net.minecraft.Util;
 import net.minecraft.world.entity.player.Player;
+import org.jspecify.annotations.Nullable;
 
+import java.util.Comparator;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -94,6 +96,31 @@ public class UUIDNameCache implements Configuration {
     public static UUID get(String name) {
         UUIDNameCache.invert();
         return UUIDNameCache.get().map.getOrDefault(name, Util.NIL_UUID);
+    }
+
+    /**
+     * Finds the player who has the name now, as far as this server knows. An entry changes only when a player joins this
+     * server.
+     *
+     * @param name the name. An entry with the same case is preferred, else the case does not matter, as in Minecraft.
+     * @return the UUID, or {@code null} when the name is not in the cache or the cache is not loaded
+     */
+    public static @Nullable UUID find(String name) {
+        var cache = Atlantis.CONFIG.<UUIDNameCache>orElse(UUIDNameCache.class, null);
+        if (cache == null) {
+            return null;
+        }
+
+        var exact = cache.map.get(name);
+        if (exact != null) {
+            return exact;
+        }
+
+        return cache.map.entrySet().stream()
+                .filter(entry -> entry.getKey().equalsIgnoreCase(name))
+                .map(Map.Entry::getValue)
+                .min(Comparator.comparing(UUID::toString))
+                .orElse(null);
     }
 
     /**

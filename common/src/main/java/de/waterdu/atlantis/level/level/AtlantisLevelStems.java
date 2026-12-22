@@ -4,7 +4,6 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.serialization.Lifecycle;
-import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.mod.impl.common.event.registry.RegistryInjectEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
@@ -85,7 +84,7 @@ public final class AtlantisLevelStems {
 
     /**
      * Reads the saved level stems of a world and makes them the saved keys. A missing file means no saved keys; a file
-     * that cannot be read is logged and means no saved keys.
+     * that cannot be read is renamed with {@link WorldFiles#setAside} and means no saved keys.
      *
      * @param worldFolder the folder of the world
      */
@@ -219,7 +218,7 @@ public final class AtlantisLevelStems {
 
             return Set.copyOf(keys);
         } catch (IOException | RuntimeException e) {
-            AtlantisLogger.error("Failed to read " + file, e);
+            WorldFiles.setAside(file, e);
             return Set.of();
         }
     }

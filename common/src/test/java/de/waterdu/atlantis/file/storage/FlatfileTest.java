@@ -804,6 +804,63 @@ class FlatfileTest {
         }
 
         /**
+         * Checks that a delete of an instance that moved to another file since its last write removes its old file
+         * too, so that the next start does not load the deleted instance.
+         *
+         * @throws InterruptedException if the wait for a write is interrupted
+         */
+        @Test
+        void aDeleteAfterAMoveRemovesTheOldFile() throws InterruptedException {
+            var config = StorageTestConfigs.register(ConfigFixtures.MovableData.class, "moved_deleted", new Flatfile());
+            var data = new ConfigFixtures.MovableData();
+            config.put(data);
+            await(config.storage().writeSpecific(config, data));
+            var first = modDir().resolve("moved_deleted/first/" + data.uuid() + ".json");
+            assertThat(first).exists();
+            data.folder = "second";
+
+            assertThat(await(config.remove(data.uuid()))).isSameAs(data);
+
+            assertThat(first).doesNotExist();
+            assertThat(await(config.read())).isTrue();
+            assertThat(config.all()).isEmpty();
+        }
+
+        /**
+         * Checks that a slow write of an instance from before it moved to another file does not remove the file of a
+         * newer write.
+         *
+         * @throws Exception if a wait fails
+         */
+        @Test
+        void aSlowWriteFromBeforeAMoveDoesNotWin() throws Exception {
+            var config = StorageTestConfigs.register(ConfigFixtures.MovableData.class, "moved_slow", new Flatfile());
+            var data = new ConfigFixtures.MovableData();
+            config.put(data);
+            var first = modDir().resolve("moved_slow/first/" + data.uuid() + ".json");
+            var second = modDir().resolve("moved_slow/second/" + data.uuid() + ".json");
+            var lock = Flatfile.lockOf(first.toFile());
+            CompletableFuture<Boolean> slow;
+            CompletableFuture<Boolean> newer;
+            lock.lock();
+            try {
+                slow = config.storage().writeSpecific(config, data);
+                awaitUntil("the first write waits for its file", lock::hasQueuedThreads);
+                data.folder = "second";
+                data.value = 2;
+                newer = config.storage().writeSpecific(config, data);
+                Thread.sleep(300);
+            } finally {
+                lock.unlock();
+            }
+
+            assertThat(await(slow)).isTrue();
+            assertThat(await(newer)).isTrue();
+            awaitUntil("the old file is removed", () -> !Files.exists(first));
+            assertThat(read(second)).contains("\"value\": 2");
+        }
+
+        /**
          * Checks that a write of an instance whose directory leaves the data directory fails and writes no file.
          *
          * @throws InterruptedException if the wait for the write is interrupted

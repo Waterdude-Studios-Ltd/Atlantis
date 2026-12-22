@@ -1,12 +1,16 @@
 package de.waterdu.atlantis.file.storage;
 
+import de.waterdu.atlantis.file.AtlantisConfigFinder;
+import de.waterdu.atlantis.file.Config;
 import de.waterdu.atlantis.file.ConfigFixtures.SamplePlayerData;
 import de.waterdu.atlantis.file.StorageTestConfigs;
+import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.test.TestModLoader;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.players.PlayerList;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -120,6 +124,41 @@ class PlayerJoinThreadTest {
 
         assertThat(CountingData.LOGINS).as("no new data for a failed read").hasValue(1);
         assertThat(unavailable.storage().write(unavailable)).isCompletedWithValue(false);
+    }
+
+    /**
+     * Checks that a storage that has its own join runs it also for a player who is online when an addon is set up again,
+     * if the login is replayed.
+     *
+     * @param loader the test mod loader
+     */
+    @Test
+    void aStorageWithItsOwnJoinRunsItAtASetUp(TestModLoader loader) {
+        var player = player(UUID.randomUUID(), false);
+        var players = mock(PlayerList.class);
+        when(players.getPlayers()).thenReturn(List.of(player));
+        var server = this.server(true);
+        when(server.getPlayerList()).thenReturn(players);
+        loader.server(server);
+        var joins = new AtomicInteger();
+        StorageTestConfigs.registerFor("own_join", CountingData.class, "own", new Volatile() {
+
+            /**
+             * Counts the join.
+             *
+             * @param config the config of the player data
+             * @param player the player that joins
+             * @param <T> the configuration type
+             */
+            @Override
+            public <T extends Configuration> void onPlayerJoin(Config<T> config, ServerPlayer player) {
+                joins.incrementAndGet();
+            }
+        });
+
+        AtlantisConfigFinder.joinOnlinePlayers("own_join", true);
+
+        assertThat(joins).hasValue(1);
     }
 
     /**

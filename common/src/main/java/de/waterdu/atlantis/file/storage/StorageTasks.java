@@ -47,6 +47,56 @@ final class StorageTasks {
     }
 
     /**
+     * Wraps a read so that an error that it does not catch fails the future. A read must never give a value such as
+     * {@code null} for an error, because the caller takes it for "nothing is stored" and saves new data over the
+     * stored data.
+     *
+     * @param result the future that the read completes
+     * @param description what the read does, for the error message
+     * @param task the read to wrap
+     * @param <R> the result type
+     * @return the wrapped read
+     */
+    static <R> Runnable guardedRead(CompletableFuture<R> result, String description, Runnable task) {
+        return () -> {
+            try {
+                task.run();
+            } catch (Throwable e) {
+                AtlantisLogger.error("Failed to {}: {}", description, e.toString());
+                AtlantisLogger.debugBuilder().withThrowable(e).log();
+                result.completeExceptionally(e);
+            }
+        };
+    }
+
+    /**
+     * Throws the error again if the virtual machine cannot go on after it, such as an {@link OutOfMemoryError}. A
+     * {@link StackOverflowError} is not such an error: the data that caused it is the fault. Call it after the failure
+     * is recorded.
+     *
+     * @param error the error
+     */
+    static void rethrowFatal(Throwable error) {
+        if (error instanceof VirtualMachineError fatal && !(error instanceof StackOverflowError)) {
+            throw fatal;
+        }
+    }
+
+    /**
+     * Gets the message of an error of a read. The message of an {@link Error}, such as the name of a missing class,
+     * says nothing without its type.
+     *
+     * @param error the error
+     * @return the message
+     */
+    static String messageOf(Throwable error) {
+        if (error instanceof Error) {
+            return error.toString();
+        }
+        return error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
+    }
+
+    /**
      * Serializes data on the calling thread, so that the storage writes a snapshot. The snapshot cannot change when
      * other code changes the data during the write.
      *

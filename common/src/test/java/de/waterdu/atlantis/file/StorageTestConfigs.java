@@ -1,10 +1,13 @@
 package de.waterdu.atlantis.file;
 
+import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.file.ConfigFixtures.SampleAon;
 import de.waterdu.atlantis.file.ConfigFixtures.SampleConfiguration;
 import de.waterdu.atlantis.file.ConfigFixtures.SampleData;
 import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.file.storage.Storage;
+import de.waterdu.atlantis.file.storage.Volatile;
+import de.waterdu.atlantis.playerdata.UUIDNameCache;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -98,6 +101,15 @@ public final class StorageTestConfigs {
      */
     public static <T extends Configuration> Config<T> registerAon(Class<T> clazz, String path, Storage storage) {
         return ConfigTestSupport.register(clazz, path, storage, true);
+    }
+
+    /**
+     * Registers an empty {@link UUIDNameCache} in memory, which player data with a name needs, and marks the configs of
+     * Atlantis as ready.
+     */
+    public static void nameCache() {
+        ConfigTestSupport.registerFor(Atlantis.ID, UUIDNameCache.class, "uuids.json", new Volatile());
+        AtlantisConfig.postRegistration(Atlantis.ID);
     }
 
     /**

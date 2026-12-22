@@ -16,6 +16,8 @@ import de.waterdu.atlantis.file.FieldHolder;
 import de.waterdu.atlantis.file.ReadFailureException;
 import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.file.datatypes.Data;
+import de.waterdu.atlantis.file.datatypes.PlayerData;
+import de.waterdu.atlantis.playerdata.UUIDNameCache;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.text.TextUtils;
 import org.jspecify.annotations.Nullable;
@@ -24,6 +26,7 @@ import java.io.File;
 import java.io.InvalidClassException;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -31,9 +34,12 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -49,6 +55,8 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public class Database implements Storage {
 
+    private static final int DUPLICATE_KEY = 1062;
+    private static final int DUPLICATE_INDEX = 1061;
 
     private final HikariConfig config;
     private final StorageTasks.Sequencer sequencer = new StorageTasks.Sequencer();
@@ -56,7 +64,8 @@ public class Database implements Storage {
     private Schema schema;
     private @Nullable Queries queries;
     private volatile Set<String> nullableColumns = Set.of();
-    private final Set<UUID> failedRows = ConcurrentHashMap.newKeySet();
+    private final RowStates rows = new RowStates();
+    private final Set<CompletableFuture<?>> deletes = ConcurrentHashMap.newKeySet();
 
     /**
      * @param properties data source properties in the form {@code key=value}
@@ -210,6 +219,7 @@ public class Database implements Storage {
 
         if (this.hikari != null) {
             DatabasePools.release(this.hikari);
+            this.hikari = null;
         }
 
         this.hikari = DatabasePools.acquire(this.config);
@@ -244,8 +254,8 @@ public class Database implements Storage {
     }
 
     /**
-     * Makes sure that the table has a unique index on the {@code uuid} column alone, which the insert needs to update
-     * a row instead of adding a second one. If there is none, it adds one. A table that already has rows with the
+     * Makes sure that the table has a unique index on the {@code uuid} column alone, so that two servers cannot add two
+     * rows for one instance. If there is none, it adds one. A table that already has rows with the
      * same UUID cannot get the index, and the registration fails.
      *
      * @param config the config that uses this storage
@@ -283,11 +293,16 @@ public class Database implements Storage {
      * Makes the table fit the data class, so that a class can change after its table exists:
      * <ul>
      *     <li>Adds a column for each field of the schema that the table does not have yet. The new columns can hold
-     *     {@code NULL}, so that the rows that exist get a value. Such a value reads as the default value of the
-     *     field.</li>
+     *     {@code NULL}, so that the rows that exist get a value. Such a value reads as the default value of the field
+     *     (see {@link #decodeRow}).</li>
+     *     <li>Fills a new column whose field has {@code notNull = false} with the default value of the field in the rows
+     *     that exist, because {@code NULL} is a value of such a field. The comment {@link Queries#FILL_COMMENT} marks
+     *     the column until this is done, so a start that was interrupted does it again. A column with a unique key
+     *     stays {@code NULL}.</li>
      *     <li>Lets a column hold {@code NULL} when its field has {@code notNull = false} now.</li>
      *     <li>Keeps a column that no field uses, but lets it hold {@code NULL} if it has no default, so that inserts
      *     without it work.</li>
+     *     <li>Adds a plain index on the name of player data, with {@link #addNameIndex}.</li>
      *     <li>Drops a unique index on one column whose field no longer has {@code uniqueKey}, or which no field uses.
      *     The index on {@code uuid}, the primary key and indexes on more than one column stay.</li>
      * </ul>
@@ -300,10 +315,14 @@ public class Database implements Storage {
      */
     private <T extends Configuration> void reconcileTable(Config<T> config, Connection connection) throws SQLException {
         var columns = new ArrayList<Column>();
+        var toFill = new HashMap<String, String>();
         try (var stmt = this.prepareStatement(connection, Queries.SELECT_COLUMN_DETAILS, List.of(this.queries.database, this.queries.table))) {
             try (var rs = stmt.executeQuery()) {
                 while (rs.next()) {
                     columns.add(new Column(rs.getString(1).toLowerCase(), "YES".equalsIgnoreCase(rs.getString(2)), rs.getString(3), "PRI".equalsIgnoreCase(rs.getString(4)), rs.getBoolean(5)));
+                    if (Queries.FILL_COMMENT.equals(rs.getString(6))) {
+                        toFill.put(rs.getString(1).toLowerCase(), rs.getString(3));
+                    }
                 }
             }
         }
@@ -328,12 +347,22 @@ public class Database implements Storage {
             }
         }
 
+        if (config.isPlayerData()) {
+            this.addNameIndex(config, connection, columns);
+        }
+
         for (var index : Queries.uniqueIndexesToDrop(this.schema, uniqueIndexes)) {
             try (var stmt = this.createStatement(connection)) {
                 stmt.execute(this.queries.dropIndex(index));
                 AtlantisLogger.info("Dropped the unique index {} from the table of {}, because the data class no longer declares it", index, config.name());
             } catch (SQLException e) {
                 AtlantisLogger.error("Failed to drop the unique index {} from the table of {}: {}", index, config.name(), e.getMessage());
+                if (config.isPlayerData() && uniqueIndexes.get(index).contains("name")) {
+                    AtlantisLogger.error(
+                            "Until this index is gone, a player who takes the old name of another player cannot save {}. Give the database user the ALTER right and start the server again, or run: {}",
+                            config.name(), this.queries.dropIndex(index)
+                    );
+                }
             }
         }
 
@@ -358,12 +387,100 @@ public class Database implements Storage {
             if (!existing.contains(element.name)) {
                 try (var stmt = this.createStatement(connection)) {
                     stmt.execute(this.queries.addColumn(element));
+                    if (Queries.needsFill(element)) {
+                        toFill.put(element.name, element.type);
+                    }
+
                     AtlantisLogger.info("Added column {} to the table of {}", element.name, config.name());
                 } catch (SQLException e) {
                     AtlantisLogger.error("Failed to add column {} to the table of {}: {}", element.name, config.name(), e.getMessage());
                     throw e;
                 }
             }
+
+            if (toFill.containsKey(element.name)) {
+                this.fillColumn(config, connection, element, toFill.get(element.name));
+            }
+        }
+    }
+
+    /**
+     * Adds a plain index on the name of player data, which the lookup by name uses. The name is not unique, because a
+     * player can take the old name of another player. A name with a type that cannot have such an index is left as it is.
+     * A failure is logged, and the lookup works without the index.
+     *
+     * @param config the config that uses this storage
+     * @param connection the connection to use
+     * @param columns the columns that the table had before this start
+     * @param <T> the configuration type
+     * @throws SQLException if the indexes cannot be read
+     */
+    private <T extends Configuration> void addNameIndex(Config<T> config, Connection connection, List<Column> columns) throws SQLException {
+        var name = this.schema.element("name");
+        if (name == null || name.primaryKey) {
+            return;
+        }
+
+        var type = columns.stream().filter(column -> column.name().equals("name")).map(Column::type).findFirst().orElse(name.type);
+        if (!Queries.canHaveIndex(type)) {
+            AtlantisLogger.info("The name column of the table of {} has the type {} and cannot have an index, so a lookup by name reads the whole table. Use a VARCHAR type to change this", config.name(), type);
+            return;
+        }
+
+        try (var stmt = this.prepareStatement(connection, Queries.SELECT_PLAIN_NAME_INDEX, List.of(this.queries.database, this.queries.table))) {
+            try (var rs = stmt.executeQuery()) {
+                if (rs.next()) {
+                    return;
+                }
+            }
+        }
+
+        try (var stmt = this.createStatement(connection)) {
+            stmt.execute(this.queries.addNameIndex);
+            AtlantisLogger.info("Added an index on name to the table of {}", config.name());
+        } catch (SQLException e) {
+            if (e.getErrorCode() != DUPLICATE_INDEX) {
+                AtlantisLogger.warn("Failed to add an index on name to the table of {}, so a lookup by name reads the whole table: {}", config.name(), e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * Sets a new column to the default value of its field in the rows that hold {@code NULL}, then removes the mark of
+     * the column. The value also becomes the default of the column, so that a row that an older version of the class
+     * inserts without the column gets it. A database that does not support such a default, such as MySQL before 8.0.13,
+     * keeps the column without one.
+     *
+     * @param config the config that uses this storage
+     * @param connection the connection to use
+     * @param element the column
+     * @param type the type that the column has in the table, which stays
+     * @param <T> the configuration type
+     * @throws SQLException if the column cannot be changed. The registration fails then, so that no write stores a
+     *     {@code NULL} that a later fill would replace.
+     */
+    private <T extends Configuration> void fillColumn(Config<T> config, Connection connection, Schema.Element element, String type) throws SQLException {
+        try {
+            var value = Queries.encode(element, config, config.get());
+            if (value != null) {
+                try (var stmt = this.prepareStatement(connection, this.queries.fillColumn(element), List.of(value))) {
+                    stmt.executeUpdate();
+                }
+
+                try (var stmt = this.createStatement(connection)) {
+                    stmt.execute(this.queries.finishColumn(element, type, value));
+                    return;
+                } catch (SQLException e) {
+                    AtlantisLogger.debug("The database keeps column {} of the table of {} without a default value: {}", element.name, config.name(), e.getMessage());
+                }
+            }
+
+            try (var stmt = this.createStatement(connection)) {
+                stmt.execute(this.queries.relaxColumn(new Column(element.name, true, type, false, false)));
+            }
+        } catch (SQLException e) {
+            AtlantisLogger.error("Failed to fill column {} of the table of {} with its default value: {}", element.name, config.name(), e.getMessage());
+            throw e;
         }
     }
 
@@ -416,15 +533,19 @@ public class Database implements Storage {
     }
 
     /**
-     * Inserts the data instance into the table, or updates the row if the key already exists. The query and its
-     * values are created on the calling thread, and the query runs on {@link Atlantis#THREAD_POOL}. Writes and deletes
-     * of the same row run one at a time, and a write of an older snapshot than the last write or delete of the row is
-     * skipped. A row that failed to decode is not written until it reads again.
+     * Updates the row with the UUID of the data instance, or inserts a row if there is none. It never changes the row of
+     * another UUID: if another row already has the value of a unique column, the write fails. The values are created on
+     * the calling thread, and the queries run on {@link Atlantis#THREAD_POOL}. Writes and deletes of the same row run
+     * one at a time, and a write of an older snapshot than the last write or delete of the row is skipped.
+     * <p>
+     * A row that failed to decode is not written until it reads again. If the query of the last read of the row failed,
+     * the write only inserts a new row, because the instance can be new data that code made in place of the stored data.
+     * If there is a row, the write fails until the row is read. See {@link RowStates}.
      *
      * @param config the config of the data
      * @param data the data instance to write
      * @param <T> the configuration type
-     * @return a future of {@code true} if the query was successful or the write was skipped as old
+     * @return a future of {@code true} if the row was written or the write was skipped as old
      */
     @Override
     public <T extends Configuration> CompletableFuture<Boolean> writeSpecific(Config<T> config, T data) {
@@ -434,7 +555,8 @@ public class Database implements Storage {
             return result;
         }
 
-        if (this.failedRows.contains(data.uuid())) {
+        var state = this.rows.of(data.uuid());
+        if (state == RowStates.State.BROKEN) {
             AtlantisLogger.warn("Did not save {} to row {}, because the row failed to read. Fix the row and read it again, or delete it", config.name(), data.uuid());
             result.complete(false);
             return result;
@@ -447,31 +569,148 @@ public class Database implements Storage {
             return result;
         }
 
-        var key = Database.rowKey(config, data.uuid());
+        this.submitWrite(config, data, values, ticket, result, state != RowStates.State.KNOWN, true);
+        return result;
+    }
+
+    /**
+     * Writes the row on {@link Atlantis#THREAD_POOL} and completes the future with the result.
+     *
+     * @param config the config of the data
+     * @param data the data instance
+     * @param values the values of {@link Queries#insertElement}
+     * @param ticket the ticket of the snapshot
+     * @param result completes with the result of the write
+     * @param insertOnly refuses to change a row that exists, because the last read of it failed
+     * @param retry writes once more if another row has the value of a unique column while deletes run, because the row
+     *     can be one that a delete is about to remove
+     * @param <T> the configuration type
+     */
+    private <T extends Configuration> void submitWrite(Config<T> config, T data, List<@Nullable String> values, long ticket, CompletableFuture<Boolean> result, boolean insertOnly, boolean retry) {
+        var uuid = data.uuid();
+        var key = Database.rowKey(config, uuid);
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "save an instance of " + config.name(), () -> {
             var lock = this.sequencer.lockOf(key);
             lock.lock();
             try (var connection = this.connection()) {
                 if (this.sequencer.isStale(key, ticket)) {
-                    AtlantisLogger.debug("Skipped an old snapshot of {} for row {}, a newer one or a delete came first", config.name(), data.uuid());
+                    AtlantisLogger.debug("Skipped an old snapshot of {} for row {}, a newer one or a delete came first", config.name(), uuid);
                     result.complete(true);
                     return;
                 }
 
-                try (var stmt = this.prepareStatement(connection, this.queries.insertElement, values)) {
-                    stmt.execute();
-                    this.sequencer.record(key, ticket);
-                    result.complete(true);
+                if (!insertOnly) {
+                    this.writeRow(connection, uuid, values);
+                    this.rows.written(uuid, () -> config.uuidDataMap().get(uuid) == data);
+                } else if (this.insertRow(connection, uuid, values)) {
+                    this.markKnown(config, uuid);
+                } else {
+                    this.rows.covered(uuid);
+                    AtlantisLogger.warn("Did not save {} to row {}, because the row holds data that could not be read when this data was made. The row stays as it is, and is used again at the next login of the player or the next start", config.name(), uuid);
+                    result.complete(false);
+                    return;
                 }
+
+                this.sequencer.record(key, ticket);
+                result.complete(true);
             } catch (SQLException | IllegalArgumentException e) {
-                AtlantisLogger.error("SQL error in writeSpecific on {}: {}", config.name(), e.getMessage());
+                var running = List.copyOf(this.deletes);
+                if (retry && Database.isDuplicateKey(e) && !running.isEmpty()) {
+                    CompletableFuture.allOf(running.toArray(CompletableFuture[]::new))
+                            .whenComplete((done, err) -> this.submitWrite(config, data, values, ticket, result, insertOnly, false));
+                    return;
+                }
+
+                AtlantisLogger.error("Did not save {} to row {}: {}", config.name(), uuid, e.getMessage());
                 result.complete(false);
             } finally {
                 lock.unlock();
             }
         }));
+    }
 
-        return result;
+    /**
+     * Updates the row with the UUID, or inserts it if there is none. The insert can fail because the row exists after
+     * all: another server added it, or the connection counts only changed rows ({@code useAffectedRows}). Then it
+     * updates the row again.
+     *
+     * @param connection the connection to use
+     * @param uuid the UUID of the row
+     * @param values the values of {@link Queries#insertElement}
+     * @throws SQLException if a query fails, or if another row has the value of a unique column
+     */
+    private void writeRow(Connection connection, UUID uuid, List<@Nullable String> values) throws SQLException {
+        var update = Queries.updateValues(this.schema, values, uuid);
+        if (this.executeUpdate(connection, this.queries.updateElement, update) > 0) {
+            return;
+        }
+
+        if (!this.insertRow(connection, uuid, values)) {
+            this.executeUpdate(connection, this.queries.updateElement, update);
+        }
+    }
+
+    /**
+     * Inserts the row.
+     *
+     * @param connection the connection to use
+     * @param uuid the UUID of the row
+     * @param values the values of {@link Queries#insertElement}
+     * @return {@code false} if the table has a row with the UUID already, which stays as it is
+     * @throws SQLException if a query fails, or if another row has the value of a unique column
+     */
+    private boolean insertRow(Connection connection, UUID uuid, List<@Nullable String> values) throws SQLException {
+        try {
+            this.executeUpdate(connection, this.queries.insertElement, values);
+            return true;
+        } catch (SQLException e) {
+            if (Database.isDuplicateKey(e) && this.hasRow(connection, uuid)) {
+                return false;
+            }
+
+            throw e;
+        }
+    }
+
+    /**
+     * Runs a statement that changes rows.
+     *
+     * @param connection the connection to use
+     * @param sql the statement
+     * @param values the values of the parameters
+     * @return the number of rows
+     * @throws SQLException if the statement fails
+     */
+    private int executeUpdate(Connection connection, String sql, List<@Nullable String> values) throws SQLException {
+        try (var stmt = this.prepareStatement(connection, sql, values)) {
+            return stmt.executeUpdate();
+        }
+    }
+
+    /**
+     * Checks if the table has a row with the UUID.
+     *
+     * @param connection the connection to use
+     * @param uuid the UUID
+     * @return {@code true} if there is a row
+     * @throws SQLException if the query fails
+     */
+    private boolean hasRow(Connection connection, UUID uuid) throws SQLException {
+        try (var stmt = this.prepareStatement(connection, this.queries.selectElementUUID, List.of(uuid.toString()))) {
+            try (var rs = stmt.executeQuery()) {
+                return rs.next();
+            }
+        }
+    }
+
+    /**
+     * Checks if a statement failed because another row has the value of a unique column.
+     *
+     * @param error the error of the statement
+     * @return {@code true} for the MySQL error 1062
+     */
+    private static boolean isDuplicateKey(Exception error) {
+        return error instanceof SQLException sql && sql.getErrorCode() == DUPLICATE_KEY;
     }
 
     /**
@@ -504,7 +743,6 @@ public class Database implements Storage {
         if (config.container().isData()) {
             config.clearAll();
             config.clearReadFailures();
-            this.failedRows.clear();
             return this.readAll(config, null, null);
         } else {
             result.complete(false);
@@ -516,7 +754,9 @@ public class Database implements Storage {
     /**
      * Reads every row of the table and puts the decoded instances in memory. This runs on
      * {@link Atlantis#THREAD_POOL}. A row with a column that fails to decode stays out of memory, is recorded in
-     * {@link Config#readFailures()}, and is not written until it reads again.
+     * {@link Config#readFailures()}, and is not written until it reads again. A query that fails is recorded with the
+     * name of the table. Until the next successful read, a write then only changes a row that was read or written since
+     * the start of this read, and inserts new rows (see {@link RowStates}).
      *
      * @param config the config to read
      * @param dir ignored
@@ -532,23 +772,29 @@ public class Database implements Storage {
             return result;
         }
 
+        var fullRead = this.rows.startFullRead();
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "read " + config.name(), () -> {
+            var present = new HashSet<UUID>();
             try (var connection = this.connection()) {
                 try (var stmt = this.prepareStatement(connection, this.queries.selectAll, List.of())) {
                     var failed = 0;
                     try (var rs = stmt.executeQuery()) {
                         while (rs.next()) {
+                            var uuid = Database.parseUuid(rs.getString("uuid"));
+                            if (uuid != null) {
+                                present.add(uuid);
+                            }
+
                             try {
-                                var data = this.decodeRow(config, rs);
-                                if (data != null) {
-                                    config.putUnsafe(data, false);
-                                }
+                                this.putRow(config, this.decodeRow(config, rs));
                             } catch (ReadFailureException e) {
                                 failed++;
                             }
                         }
                     }
 
+                    this.rows.endFullRead(fullRead, present).forEach(uuid -> config.clearReadFailure(this.schema.table() + "/" + uuid));
+                    config.clearReadFailure(this.schema.table());
                     if (failed > 0) {
                         AtlantisLogger.error("Read {} without {} rows that failed to read", config.name(), failed);
                     } else {
@@ -559,6 +805,8 @@ public class Database implements Storage {
                 }
             } catch (SQLException e) {
                 AtlantisLogger.error("SQL error in readAll on {}: {}", config.name(), e.getMessage());
+                this.rows.failFullRead(fullRead);
+                config.recordReadFailure(this.schema.table(), e.getMessage());
                 result.complete(false);
             }
         }));
@@ -581,7 +829,8 @@ public class Database implements Storage {
     /**
      * Reads the row with the given UUID and puts the decoded instance in memory. This runs on
      * {@link Atlantis#THREAD_POOL}. A row that fails to decode stays as it is, is recorded in
-     * {@link Config#readFailures()}, and is not written until it reads again or a person deletes it.
+     * {@link Config#readFailures()}, and is not written until it reads again or a person deletes it. A query that fails
+     * is recorded too, so that no write replaces the row that it did not read (see {@link #writeSpecific}).
      *
      * @param config the config of the data
      * @param uuid the UUID of the instance
@@ -598,18 +847,19 @@ public class Database implements Storage {
             return result;
         }
 
-        Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "read an instance of " + config.name(), () -> {
+        Atlantis.THREAD_POOL.submit(StorageTasks.guardedRead(result, "read an instance of " + config.name(), () -> {
             try (var connection = this.connection()) {
                 try (var stmt = this.prepareStatement(connection, this.queries.selectElementUUID, List.of(uuid.toString()))) {
-                    this.readOne(config, stmt, "UUID " + uuid, result);
+                    this.readOne(config, stmt, uuid, "UUID " + uuid, result);
                 }
-            } catch (SQLException e) {
+            } catch (SQLException | RuntimeException e) {
                 AtlantisLogger.error("SQL error in readFromUUID on {}: {}", config.name(), e.getMessage());
+                this.markUnread(config, uuid, e);
                 result.completeExceptionally(e);
             }
 
-            if (!result.isCompletedExceptionally()) {
-                this.forgetFailure(config, uuid);
+            if (!result.isCompletedExceptionally() && result.join() == null) {
+                this.markKnown(config, uuid);
             }
         }));
 
@@ -617,8 +867,70 @@ public class Database implements Storage {
     }
 
     /**
+     * Records that the query of a read of a row failed, unless an instance is in memory.
+     *
+     * @param config the config of the data
+     * @param uuid the UUID of the row
+     * @param error the error of the query
+     * @param <T> the configuration type
+     */
+    private <T extends Configuration> void markUnread(Config<T> config, UUID uuid, Throwable error) {
+        if (this.rows.unread(uuid, () -> config.uuidDataMap().containsKey(uuid))) {
+            config.recordReadFailure(this.schema.table() + "/" + uuid, StorageTasks.messageOf(error));
+        }
+    }
+
+    /**
+     * Records that the content of a row is known, and removes its recorded failure.
+     *
+     * @param config the config of the data
+     * @param uuid the UUID of the row
+     * @param <T> the configuration type
+     */
+    private <T extends Configuration> void markKnown(Config<T> config, UUID uuid) {
+        if (this.rows.known(uuid)) {
+            config.clearReadFailure(this.schema.table() + "/" + uuid);
+        }
+    }
+
+    /**
+     * Puts the instance of a row in memory, unless another instance is there, and records what is known about the row.
+     *
+     * @param config the config of the data
+     * @param data the instance of the row
+     * @param <T> the configuration type
+     * @return the instance in memory
+     */
+    private <T extends Configuration> T putRow(Config<T> config, T data) {
+        var uuid = data.uuid();
+        var loaded = StorageTasks.putAndGetLoaded(config, data);
+        if (this.rows.found(uuid, () -> config.uuidDataMap().get(uuid) == data)) {
+            config.clearReadFailure(this.schema.table() + "/" + uuid);
+        }
+
+        return loaded;
+    }
+
+    /**
+     * Checks if code made the data in memory in place of a stored row that could not be read. The data cannot be saved, so
+     * a login drops it and reads the row.
+     *
+     * @param uuid the UUID of the instance
+     * @return {@code true} if there is such a row
+     */
+    @Override
+    public boolean coversStoredData(UUID uuid) {
+        return this.rows.of(uuid) == RowStates.State.COVERED;
+    }
+
+    /**
      * Reads the row with the given name and puts the decoded instance in memory. This runs on
      * {@link Atlantis#THREAD_POOL}. A row that fails to decode is kept and recorded, as {@link #readFromUUID} does.
+     * <p>
+     * Two rows of player data can have one name, because a player can take the old name of another player. Thus a player
+     * name is looked up in {@link UUIDNameCache} first, and the row of that player is read. If the cache does not know the
+     * name, the row with the lowest UUID is read. With several servers on one database, the cache of a server that the new
+     * owner of a name never joined still names the old owner.
      *
      * @param config the config of the data
      * @param name the name of the instance
@@ -635,10 +947,16 @@ public class Database implements Storage {
             return result;
         }
 
-        Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "read an instance of " + config.name(), () -> {
+        var player = config.isPlayerData() ? UUIDNameCache.find(name) : null;
+        if (player != null) {
+            return this.readFromUUID(config, player);
+        }
+
+        var select = config.isPlayerData() ? this.queries.selectPlayerName : this.queries.selectElementName;
+        Atlantis.THREAD_POOL.submit(StorageTasks.guardedRead(result, "read an instance of " + config.name(), () -> {
             try (var connection = this.connection()) {
-                try (var stmt = this.prepareStatement(connection, this.queries.selectElementName, List.of(name))) {
-                    this.readOne(config, stmt, "name " + name, result);
+                try (var stmt = this.prepareStatement(connection, select, List.of(name))) {
+                    this.readOne(config, stmt, null, "name " + name, result);
                 }
             } catch (SQLException e) {
                 AtlantisLogger.error("SQL error in readFromName on {}: {}", config.name(), e.getMessage());
@@ -650,28 +968,32 @@ public class Database implements Storage {
     }
 
     /**
-     * Runs the query of one row and completes the future with the decoded instance, which it puts in memory.
+     * Runs the query of one row and completes the future with the decoded instance, which it puts in memory. If another
+     * instance is in memory, a recorded failure of the row stays, because that instance can be new data that code made
+     * while the row could not be read.
      *
      * @param config the config of the data
      * @param stmt the query of the row
+     * @param uuid the UUID of the row, or {@code null} if it is not known
      * @param key what identifies the row, for the log
      * @param result completes with the instance, with {@code null} if there is no row, or with a
      *     {@link ReadFailureException} if the row fails to decode
      * @param <T> the configuration type
      * @throws SQLException if the query fails
      */
-    private <T extends Configuration> void readOne(Config<T> config, PreparedStatement stmt, String key, CompletableFuture<T> result) throws SQLException {
+    private <T extends Configuration> void readOne(Config<T> config, PreparedStatement stmt, @Nullable UUID uuid, String key, CompletableFuture<T> result) throws SQLException {
         try (var rs = stmt.executeQuery()) {
             if (rs.next()) {
                 var data = this.decodeRow(config, rs);
-                if (data != null) {
-                    this.forgetFailure(config, data.uuid());
-                    result.complete(StorageTasks.putAndGetLoaded(config, data));
-                    AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully read specific {} for {}", config.name(), key);
-                    return;
-                }
+                result.complete(this.putRow(config, data));
+                AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully read specific {} for {}", config.name(), key);
+                return;
             }
         } catch (ReadFailureException e) {
+            if (uuid != null) {
+                this.markUnread(config, uuid, e);
+            }
+
             result.completeExceptionally(e);
             return;
         }
@@ -681,23 +1003,28 @@ public class Database implements Storage {
     }
 
     /**
-     * Creates an instance from the current row. SQL {@code NULL} sets {@code null} in a field that is not primitive,
-     * and keeps the default value of a primitive field. A column that fails to decode fails the whole row: the row is
-     * logged and recorded, so that no write replaces it.
+     * Creates an instance from the current row. SQL {@code NULL} sets {@code null} in a field with
+     * {@code notNull = false}. In any other field, and in a primitive field, it keeps the default value: the row is older
+     * than the column, because {@link Queries#values} never stores {@code NULL} for such a JSON field.
+     * <p>
+     * A column that fails to decode, also with an {@link Error}, or a constructor that fails, fails the whole row: the
+     * row is logged and recorded, so that no write replaces it.
      *
      * @param config the config of the data
      * @param rs the result set, at the row to decode
      * @param <T> the configuration type
-     * @return the instance, or {@code null} if the class has no public zero-argument constructor
-     * @throws ReadFailureException if a column fails to decode
+     * @return the instance
+     * @throws ReadFailureException if a column fails to decode, or the instance cannot be created
      */
-    private <T extends Configuration> @Nullable T decodeRow(Config<T> config, ResultSet rs) {
+    private <T extends Configuration> T decodeRow(Config<T> config, ResultSet rs) {
         T data;
         try {
             data = config.classes().getConfigurationClass().getConstructor().newInstance();
-        } catch (InstantiationException | IllegalAccessException | InvocationTargetException | NoSuchMethodException e) {
-            AtlantisLogger.error("Failed to instantiate object with zero-args constructor on {}: {}", config.name(), e.getMessage());
-            return null;
+        } catch (Throwable e) {
+            var cause = e instanceof InvocationTargetException && e.getCause() != null ? e.getCause() : e;
+            var failure = this.failRead(config, rs, "the zero-argument constructor", cause);
+            StorageTasks.rethrowFatal(cause);
+            throw failure;
         }
 
         for (var element : this.schema.elements) {
@@ -705,14 +1032,16 @@ public class Database implements Storage {
                 var raw = element.decoder.extract(rs, element.name);
                 var field = element.field.field();
                 if (rs.wasNull()) {
-                    if (!field.getType().isPrimitive()) {
+                    if (!element.notNull && !field.getType().isPrimitive()) {
                         field.set(data, null);
                     }
                 } else {
                     field.set(data, element.decoder.decode(config, element.field, raw));
                 }
-            } catch (Exception e) {
-                throw this.failRead(config, rs, element.name, e);
+            } catch (Throwable e) {
+                var failure = this.failRead(config, rs, "column " + element.name, e);
+                StorageTasks.rethrowFatal(e);
+                throw failure;
             }
         }
 
@@ -720,17 +1049,16 @@ public class Database implements Storage {
     }
 
     /**
-     * Logs a row with a column that failed to decode and records it, so that no write replaces it. The row stays as
-     * it is.
+     * Logs a row that failed to decode and records it, so that no write replaces it. The row stays as it is.
      *
      * @param config the config of the data
      * @param rs the result set, at the row
-     * @param column the column that failed to decode
+     * @param part what failed, such as a column
      * @param error the error of the decode
      * @param <T> the configuration type
      * @return the failure
      */
-    private <T extends Configuration> ReadFailureException failRead(Config<T> config, ResultSet rs, String column, Exception error) {
+    private <T extends Configuration> ReadFailureException failRead(Config<T> config, ResultSet rs, String part, Throwable error) {
         String uuid;
         try {
             uuid = rs.getString("uuid");
@@ -739,28 +1067,15 @@ public class Database implements Storage {
         }
 
         var path = this.schema.table() + "/" + uuid;
-        var message = "column " + column + ": " + (error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
+        var message = part + ": " + StorageTasks.messageOf(error);
         var parsed = Database.parseUuid(uuid);
         if (parsed != null) {
-            this.failedRows.add(parsed);
+            this.rows.broken(parsed);
         }
 
         config.recordReadFailure(path, message);
         AtlantisLogger.error("Failed to read {} from row {}: {}. The row stays as it is, and is not saved over until it reads", config.name(), path, message);
         return new ReadFailureException(path, message);
-    }
-
-    /**
-     * Removes the recorded failure of a row, after the row read or a person deleted it.
-     *
-     * @param config the config of the data
-     * @param uuid the UUID of the row
-     * @param <T> the configuration type
-     */
-    private <T extends Configuration> void forgetFailure(Config<T> config, UUID uuid) {
-        if (this.failedRows.remove(uuid)) {
-            config.clearReadFailure(this.schema.table() + "/" + uuid);
-        }
     }
 
     /**
@@ -814,6 +1129,9 @@ public class Database implements Storage {
             return result;
         }
 
+        this.deletes.add(result);
+        result.whenComplete((removed, err) -> this.deletes.remove(result));
+
         var key = Database.rowKey(config, uuid);
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "delete an instance of " + config.name(), () -> {
             var lock = this.sequencer.lockOf(key);
@@ -822,6 +1140,7 @@ public class Database implements Storage {
                 try (var stmt = this.prepareStatement(connection, this.queries.deleteElementUUID, List.of(uuid.toString()))) {
                     stmt.execute();
                     this.sequencer.record(key, StorageTasks.Sequencer.ticket());
+                    this.markKnown(config, uuid);
                     T removed = config.evict(uuid);
                     result.complete(removed);
                 }
@@ -936,7 +1255,9 @@ public class Database implements Storage {
         /**
          * Creates the schema from the fields of the type and of its superclasses that have
          * {@link DatabaseSerializable}. The fields of a superclass come first. The table name gets the mod ID as a
-         * prefix if the settings enable it.
+         * prefix if the settings enable it. A {@code uniqueKey} on the name of {@link PlayerData} is ignored and
+         * logged: a name can move to another player while the row of its old owner still holds it, and that player
+         * could then not save.
          *
          * @param originalModId the ID of the mod that owns the config
          * @param table the table name without the prefix
@@ -953,6 +1274,11 @@ public class Database implements Storage {
                 if (annotation != null && names.add(field.getName().toLowerCase())) {
                     field.setAccessible(true);
                     var element = Element.of(field, annotation);
+                    if (PlayerData.class.isAssignableFrom(type) && element.name.equals("name") && element.uniqueKey && !element.primaryKey) {
+                        AtlantisLogger.warn("Ignored uniqueKey on the name of the player data {}, because a player name can move to another player", type.getName());
+                        element = element.withoutUniqueKey();
+                    }
+
                     elements.add(element);
 
                     if (element.autoIncrement) {
@@ -1062,6 +1388,13 @@ public class Database implements Storage {
                         annotation.notNull()
                 );
             }
+
+            /**
+             * @return a copy of this column that is not unique
+             */
+            Element withoutUniqueKey() {
+                return new Element(this.field, this.name, this.type, this.encoder, this.decoder, this.primaryKey, this.autoIncrement, false, this.notNull);
+            }
         }
     }
 
@@ -1072,7 +1405,14 @@ public class Database implements Storage {
      */
     public static final class Queries {
 
-        static final String SELECT_COLUMN_DETAILS = "SELECT COLUMN_NAME, IS_NULLABLE, COLUMN_TYPE, COLUMN_KEY, (COLUMN_DEFAULT IS NOT NULL OR EXTRA LIKE '%auto_increment%') FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?";
+        /**
+         * The comment of a new column whose existing rows do not have the default value of the field yet.
+         */
+        static final String FILL_COMMENT = "atlantis:fill";
+
+        static final String SELECT_PLAIN_NAME_INDEX = "SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND NON_UNIQUE = 1 AND SEQ_IN_INDEX = 1 AND LOWER(COLUMN_NAME) = 'name'";
+
+        static final String SELECT_COLUMN_DETAILS = "SELECT COLUMN_NAME, IS_NULLABLE, COLUMN_TYPE, COLUMN_KEY, (COLUMN_DEFAULT IS NOT NULL OR EXTRA LIKE '%auto_increment%'), COLUMN_COMMENT FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?";
         static final String SELECT_UNIQUE_INDEXES = "SELECT INDEX_NAME, COLUMN_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND NON_UNIQUE = 0 AND INDEX_NAME <> 'PRIMARY' ORDER BY INDEX_NAME, SEQ_IN_INDEX";
         static final String SELECT_UNIQUE_UUID_INDEX = "SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND NON_UNIQUE = 0 GROUP BY INDEX_NAME HAVING COUNT(*) = 1 AND LOWER(MAX(COLUMN_NAME)) = 'uuid'";
 
@@ -1081,11 +1421,14 @@ public class Database implements Storage {
         public final String createDatabase;
         public final String createTable;
         public final String insertElement;
+        public final String updateElement;
         public final String selectElementUUID;
         public final String deleteElementUUID;
         public final String selectElementName;
         public final String selectAll;
         public final String selectDuplicateUuid;
+        final String addNameIndex;
+        final String selectPlayerName;
 
         /**
          * Completes every query for the database and the schema.
@@ -1125,24 +1468,38 @@ public class Database implements Storage {
                     names.add(name);
                     parameters.add("?");
 
-                    if (!element.primaryKey) {
-                        updates.add(name + " = VALUES(" + name + ")");
+                    if (!element.name.equals("uuid")) {
+                        updates.add(name + " = ?");
                     }
                 }
             }
 
-            if (updates.isEmpty() && !names.isEmpty()) {
-                updates.add(names.get(0) + " = VALUES(" + names.get(0) + ")");
+            if (updates.isEmpty()) {
+                updates.add(Queries.quote("uuid") + " = " + Queries.quote("uuid"));
             }
 
             this.createDatabase = "CREATE DATABASE IF NOT EXISTS " + Queries.quote(database);
             this.createTable = "CREATE TABLE IF NOT EXISTS " + table + " (" + String.join(", ", create) + ")";
-            this.insertElement = "INSERT INTO " + table + " (" + String.join(", ", names) + ") VALUES (" + String.join(", ", parameters) + ") ON DUPLICATE KEY UPDATE " + String.join(", ", updates);
+            this.insertElement = "INSERT INTO " + table + " (" + String.join(", ", names) + ") VALUES (" + String.join(", ", parameters) + ")";
+            this.updateElement = "UPDATE " + table + " SET " + String.join(", ", updates) + " WHERE " + Queries.quote("uuid") + " = ?";
             this.selectElementUUID = "SELECT * FROM " + table + " WHERE " + Queries.quote("uuid") + " = ?";
             this.deleteElementUUID = "DELETE FROM " + table + " WHERE " + Queries.quote("uuid") + " = ?";
             this.selectElementName = "SELECT * FROM " + table + " WHERE " + Queries.quote("name") + " = ?";
             this.selectAll = "SELECT * FROM " + table;
             this.selectDuplicateUuid = "SELECT " + Queries.quote("uuid") + " FROM " + table + " GROUP BY " + Queries.quote("uuid") + " HAVING COUNT(*) > 1 LIMIT 1";
+            this.addNameIndex = "ALTER TABLE " + table + " ADD INDEX " + Queries.quote("atlantis_name") + " (" + Queries.quote("name") + ")";
+            this.selectPlayerName = this.selectElementName + " ORDER BY " + Queries.quote("uuid") + " LIMIT 1";
+        }
+
+        /**
+         * Checks if a column can have a plain index on its whole value.
+         *
+         * @param type the SQL type
+         * @return {@code false} for JSON, text and binary types without a fixed maximum length
+         */
+        static boolean canHaveIndex(String type) {
+            var upper = type.toUpperCase(Locale.ROOT);
+            return !upper.contains("JSON") && !upper.contains("TEXT") && !upper.contains("BLOB");
         }
 
         /**
@@ -1198,7 +1555,7 @@ public class Database implements Storage {
 
         /**
          * Finds the unique indexes that the data class no longer declares: indexes on one column whose field has no
-         * {@code uniqueKey}, or which no field uses. The index on {@code uuid} stays, because the insert needs it.
+         * {@code uniqueKey}, or which no field uses. The index on {@code uuid} stays, because each instance has one row.
          * Indexes on more than one column stay, because Atlantis does not make them.
          *
          * @param schema the schema of the data class
@@ -1250,7 +1607,8 @@ public class Database implements Storage {
 
         /**
          * Creates the statement that adds the column to the table. The column can hold {@code NULL}, so that the rows
-         * that exist get a value, and it is not a primary key.
+         * that exist get a value, and it is not a primary key. A column that {@link #needsFill} gets the comment
+         * {@link #FILL_COMMENT}.
          *
          * @param element the column to add
          * @return the statement
@@ -1261,7 +1619,86 @@ public class Database implements Storage {
             if (element.uniqueKey && !element.primaryKey) {
                 column.append(" ").append(Keywords.UNIQUE_KEY);
             }
+
+            if (Queries.needsFill(element)) {
+                column.append(" COMMENT '").append(FILL_COMMENT).append("'");
+            }
+
             return column.toString();
+        }
+
+        /**
+         * Checks if the rows that exist need the default value of the field when the column is added. A field with
+         * {@code notNull = false} reads {@code NULL} as {@code null}, so the default must be stored. Rows cannot share
+         * a default value in a column with a unique key.
+         *
+         * @param element the new column
+         * @return {@code true} if the column must be filled
+         */
+        static boolean needsFill(Schema.Element element) {
+            return !element.notNull && !element.uniqueKey && !element.autoIncrement && !element.field.field().getType().isPrimitive();
+        }
+
+        /**
+         * Creates the statement that sets the column in each row that holds {@code NULL}. Its parameter is the value.
+         *
+         * @param element the column
+         * @return the statement
+         */
+        String fillColumn(Schema.Element element) {
+            var name = Queries.quote(element.name);
+            return "UPDATE " + this.qualifiedTable() + " SET " + name + " = ? WHERE " + name + " IS NULL";
+        }
+
+        /**
+         * Creates the statement that removes the comment {@link #FILL_COMMENT} of the column and gives the column a
+         * default value. A definition cannot have parameters, so the value is written as hexadecimal digits.
+         *
+         * @param element the column
+         * @param type the type that the column has in the table
+         * @param value the encoded default value of the field
+         * @return the statement
+         */
+        String finishColumn(Schema.Element element, String type, String value) {
+            var digits = HexFormat.of().formatHex(value.getBytes(StandardCharsets.UTF_8));
+            return "ALTER TABLE " + this.qualifiedTable() + " MODIFY COLUMN " + Queries.quote(element.name) + " " + type + " NULL DEFAULT (_utf8mb4 X'" + digits + "')";
+        }
+
+        /**
+         * Gets the values for the parameters of {@link #updateElement} from the values of {@link #insertElement}.
+         *
+         * @param schema the schema of the table
+         * @param values the values of the insert, in column order
+         * @param uuid the UUID of the row
+         * @return the values of every column except the UUID, then the UUID
+         */
+        static List<@Nullable String> updateValues(Schema schema, List<@Nullable String> values, UUID uuid) {
+            var update = new ArrayList<@Nullable String>();
+            var index = 0;
+            for (var element : schema.elements) {
+                if (element.autoIncrement) {
+                    continue;
+                }
+
+                if (!element.name.equals("uuid")) {
+                    update.add(values.get(index));
+                }
+
+                index++;
+            }
+
+            update.add(uuid.toString());
+            return update;
+        }
+
+        /**
+         * Checks if a column can hold the text {@code null}.
+         *
+         * @param type the SQL type, in upper case
+         * @return {@code true} for JSON, text and binary types
+         */
+        private static boolean holdsText(String type) {
+            return type.contains("JSON") || type.contains("TEXT") || type.contains("CHAR") || type.contains("BLOB");
         }
 
         /**
@@ -1294,9 +1731,11 @@ public class Database implements Storage {
 
         /**
          * Encodes the field values of the data for the parameters of {@link #insertElement}, in order.
-         * Auto-increment columns are skipped. A {@code null} field gives a {@code null} value, which is stored as SQL
-         * {@code NULL}, if its column can hold {@code NULL}. If it cannot, a field with the JSON encoder gives the
-         * text {@code null}, which reads back as {@code null}, and any other field fails the write.
+         * Auto-increment columns are skipped. A {@code null} field with the JSON encoder gives the text {@code null},
+         * which reads back as {@code null}, unless the field has {@code notNull = false}: in a column that was added
+         * later, SQL {@code NULL} means that the row is older than the column. Any other {@code null} field gives a
+         * {@code null} value, which is stored as SQL {@code NULL}, if its column can hold {@code NULL}, and fails the
+         * write if it cannot.
          *
          * @param config the config of the data
          * @param data the data instance
@@ -1315,8 +1754,9 @@ public class Database implements Storage {
                 if (!element.autoIncrement) {
                     var value = Queries.encode(element, config, data);
                     var nullable = nullableColumns != null ? nullableColumns.contains(element.name) : !element.notNull;
-                    if (value == null && !nullable) {
-                        if (element.encoder != DatabaseEncoders.getEncoder(DatabaseEncoders.Defaults.JSON)) {
+                    var json = element.encoder == DatabaseEncoders.getEncoder(DatabaseEncoders.Defaults.JSON);
+                    if (value == null && (!nullable || json && element.notNull && Queries.holdsText(element.type))) {
+                        if (!json) {
                             throw new IllegalArgumentException("Field " + element.name + " of " + config.name() + " is null, but its column cannot hold NULL");
                         }
 

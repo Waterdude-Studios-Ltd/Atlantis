@@ -1271,10 +1271,11 @@ public final class AddonReloader {
     }
 
     /**
-     * Sets the addon up: calls its {@link Addon.Setup} and entrypoints, registers its configs, replays the lifecycle
-     * events that it missed and restores its state. If a step fails, it calls {@link Addon.Teardown} if the setup
-     * method ran, and undoes the registrations of the addon. An addon whose addon dependencies are not set up stays
-     * torn down. The state of an addon that stays torn down or fails is kept for its next setup.
+     * Sets the addon up: calls its {@link Addon.Setup} and entrypoints, registers its configs, reads the player data of
+     * the online players, replays the lifecycle events that it missed and restores its state. If a step fails, it calls
+     * {@link Addon.Teardown} if the setup method ran, and undoes the registrations of the addon. An addon whose addon
+     * dependencies are not set up stays torn down. The state of an addon that stays torn down or fails is kept for its
+     * next setup.
      *
      * @param container the addon
      * @param persisted the state that the addon saved with {@link Addon.Persist}, or {@code null} to use a state that
@@ -1333,7 +1334,10 @@ public final class AddonReloader {
                         ListenerEvent.of(UEvent.SERVER_STARTED).emitTo(id, new ServerLifecycleEventPayload.Started(server));
                     }
 
-                    if (container.metadata().reloadReplaysLogins() && Settings.get().isTridentReloadReplayLogins()) {
+                    var replaysLogins = container.metadata().reloadReplaysLogins() && Settings.get().isTridentReloadReplayLogins();
+                    AtlantisConfigFinder.joinOnlinePlayers(id, replaysLogins);
+
+                    if (replaysLogins) {
                         for (var player : List.copyOf(server.getPlayerList().getPlayers())) {
                             ListenerEvent.of(UEvent.LOG_IN).emitTo(id, new PlayerEventPayload.LogIn(player));
                         }

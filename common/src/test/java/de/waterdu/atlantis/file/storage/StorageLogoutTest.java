@@ -13,12 +13,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static de.waterdu.atlantis.file.StorageTestConfigs.await;
 import static de.waterdu.atlantis.file.StorageTestConfigs.awaitUntil;
@@ -230,6 +232,35 @@ class StorageLogoutTest {
     }
 
     /**
+     * Checks that the autosave takes an instance from the queue only under the lock of the config, which a login holds
+     * while it checks for unsaved data. A put listener runs under that lock. While it runs, the autosave of another
+     * thread must wait, and the unsaved instance must stay in the queue.
+     *
+     * @throws Exception if the wait for the autosave is interrupted
+     */
+    @Test
+    void theAutosaveTakesTheQueueUnderTheLock() throws Exception {
+        var config = StorageTestConfigs.register(SamplePlayerData.class, "players", new WriteResults(true));
+        var data = new SamplePlayerData(UUID.randomUUID());
+        config.put(data);
+        config.write(data);
+        var autosave = new Thread(config::asyncSave);
+        var queued = new AtomicReference<Set<UUID>>();
+        config.addPutListener(put -> {
+            autosave.start();
+            awaitUntil("the autosave waits or ends", () -> autosave.getState() == Thread.State.WAITING || !autosave.isAlive());
+            queued.set(config.queuedSaves());
+            return false;
+        });
+
+        config.put(new SamplePlayerData(UUID.randomUUID()));
+        autosave.join();
+
+        assertThat(queued.get()).containsExactly(data.uuid());
+        assertThat(config.queuedSaves()).isEmpty();
+    }
+
+    /**
      * Creates a mocked player with the given UUID.
      *
      * @param uuid the UUID of the player
@@ -256,6 +287,13 @@ class StorageLogoutTest {
          */
         WriteResults(boolean result) {
             this.result = result;
+        }
+
+        /**
+         * @return the number of specific writes
+         */
+        int writes() {
+            return this.writes.get();
         }
 
         /**
