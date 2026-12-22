@@ -48,6 +48,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Lets the unit tests of an addon build its pages and run its code without a server. Call {@link #bootstrap()} first,
@@ -98,6 +99,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class AddonTesting {
 
     private static final String POKEMON_ID = "atlantis_test_pokemon";
+    /**
+     * The time between two clicks of a test, in milliseconds. It is longer than the longest pause that a confirmed button
+     * needs, and shorter than the time that it waits.
+     */
+    private static final long CLICK_PAUSE = 1600;
+    private static final AtomicLong CLICK_TIME = new AtomicLong();
     private static final String LEGACY_CODES = "0123456789abcdefklmnorABCDEFKLMNOR";
     private static final Map<UUID, TestPlayer> PLAYERS = new ConcurrentHashMap<>();
     private static final TestPokemon POKEMON = new TestPokemon();
@@ -220,6 +227,8 @@ public final class AddonTesting {
      * checks the permission gates of an editor page again), then {@link Page#onButtonClick} and the click handlers of
      * the button run, on the calling thread. The click has no shown buttons ({@link Click#buttons()} is
      * {@code null}), so a handler that changes the shown page of the click, such as {@link Click#next()}, fails here.
+     * Each click is a single click, and its time is more than a second after the click before it, so two calls confirm a
+     * button of {@code ConfirmedButtons.confirmed}.
      *
      * @param page the page
      * @param player the player who clicks
@@ -234,7 +243,8 @@ public final class AddonTesting {
             return false;
         }
 
-        var click = new Click(player, null, button.index(), button.page(), button.group(), mouse, style);
+        var time = CLICK_TIME.updateAndGet(last -> Math.max(System.currentTimeMillis(), last + CLICK_PAUSE));
+        var click = new Click(player, null, button.index(), button.page(), button.group(), mouse, style, Click.Rate.SINGLE, time);
         page.onButtonClick(player, button.index(), click);
         for (var task : button.onClickTasks()) {
             task.perform(page, click);

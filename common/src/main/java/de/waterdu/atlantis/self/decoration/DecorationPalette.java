@@ -108,6 +108,18 @@ public record DecorationPalette(DecorationEditor parent) implements Page {
     }
 
     /**
+     * Checks the permission again, as the editor does.
+     *
+     * @param player the player that clicked
+     * @param button the clicked button
+     * @return {@code true} if the player may still edit decorations
+     */
+    @Override
+    public boolean acceptsClick(PlayerReference player, Button button) {
+        return DecorationEditor.mayEdit(player);
+    }
+
+    /**
      * Saves the decorations and maps them, as the editor does, because the admin can leave the editor through the
      * palette.
      *

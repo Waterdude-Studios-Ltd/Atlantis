@@ -1247,6 +1247,17 @@ var rules = Button.builder()
 
 - Put the click logic on the button with `onClick(...)`. Override `Page.onButtonClick` only for clicks in slots
   without a button, such as a canvas.
+- A click runs its handlers only while its page is the open page of the player. After a click, the page takes no click
+  until the handlers ended and the display was updated, so two clicks of one player never run at the same time on a
+  page. A slow handler thus blocks its page: open the next page, or start the slow work and return. After 30 seconds,
+  Atlantis logs a warning and the page takes clicks again.
+- The lock is for one page object. If the player closes the page and opens it again while a slow handler still runs, the
+  new page takes clicks. A handler that gives or takes something thus checks the live state (see [Live state](#live-state)).
+- Each press gives one click. The second click of a double click with the same mouse button is `DOUBLE`, and a third quick
+  click is `SINGLE` again. `onLeftClick(...)` runs only for `SINGLE` clicks. A shift double click is different: at the
+  release, the client sends more shift clicks, for each slot that shows the same item as the clicked slot. Check
+  `click.rate()` or the live state in a handler for shift clicks.
+- `singlePress()` and `presses(n)` count for each open page of each player, also if players share the `Button`.
 - `onClick(...)` runs for each click on the button. Check `click.style().isShift()` and `isNormal()` in the handler.
 - Do not give an action only to a middle click. A client in survival mode sends no middle click in a container. Use a
   shift click, or the drop key (`Click.Style.THROW`).
@@ -1254,13 +1265,15 @@ var rules = Button.builder()
   the configs.
 - A click outside the screen (slot `-999`) has no button. Give its handler to
   `PageOptions.builder().outsideScreenClick(...)`. It runs off the server thread, so put the work in
-  `Concurrency.sync(...)`.
+  `Concurrency.sync(...)`. `Page.onButtonClick` gets the click too, with the index `-999`: check the index before you read
+  a list with it.
 - For a check before each click of any page, use one `UEvent.PRESS_PAGE` listener. It runs before the handlers. A
   result other than `InteractionResult.PASS` stops the click. For permission gates in an editor, use `requires(...)`
   of the editor kit (see [Editors](#editors)).
 - A destructive button, such as "Delete", needs a confirmation. Use `ConfirmedButtons.confirmed(builder, action)` (a
-  second click within three seconds) or `ConfirmedButtons.shiftConfirmed(builder, action)` (a shift click), from
-  `de.waterdu.atlantis.ui.api`. Both add the rule to the lore with the texts of the lang file of Atlantis (see
+  second click within three seconds, but not a double click) or `ConfirmedButtons.shiftConfirmed(builder, action)` (a
+  shift click), from `de.waterdu.atlantis.ui.api`. Give the confirm buttons of a list different names, or refresh the page in
+  the action, so that a shift double click on one cannot reach another. Both add the rule to the lore with the texts of the lang file of Atlantis (see
   [Text](#7-text)). To give the texts from the lang file of the addon, as AquaGyms does:
   `confirmed(builder, Strings.Click.TwiceToConfirm.format(), Strings.Click.AgainToConfirm.format(), action)` and
   `shiftConfirmed(builder, Strings.ForfeitE4Lore.format().prepend(Tags.DARK_GRAY), action)`. A `null` lore adds no
@@ -1309,6 +1322,30 @@ leaves the queue, a leader declines, an admin deletes a gym.
   `dropWaiting(player, Kind.class::isInstance)` removes a waiting page of that kind with the buttons that wait with
   it, on the server thread. `AtlantisUI.close(player)` closes the open page and drops any waiting page.
 
+### The end of a page
+
+Atlantis ends each page once, on the server thread: when the player closes it, when Atlantis or an addon closes it, at a
+logout, a server stop, a respawn, a dimension change, the end credits, the death of a player with a draggable page, and
+before the teardown of the addon.
+
+- **The hooks run in this order:** `onClose`, `UEvent.DESTRUCT_PAGE`, `onChanged(player, inventory, true)` for a draggable
+  page, `afterClose`. In each of them, `player.entity()` gives the player, and the inventory of the player is valid. At
+  a logout and a server stop, the hooks run before the player and the player data are saved, so a change is saved too.
+- **A draggable page gives its items back itself**, in `onChanged` with `closed` set. Atlantis does not do it. Take each
+  item out of the page and give it to `player.entity().getInventory().placeItemBackInInventory(...)`. Do not keep a copy
+  in the page.
+- **Another page is not a close.** When a page replaces the open page, also at an update or a refresh, `onClose` and
+  `afterClose` do not run. A draggable page gets its last `onChanged` then too.
+- **`onClose` can refuse** with `false` only when the player closes the page or leaves the level. The page then opens
+  again with its items. At a logout, a server stop, a teardown, the end credits and `AtlantisUI.close(player)`, the
+  result has no effect. A draggable page also closes at the death of the player and cannot refuse then, because its items
+  must drop with the inventory. Another page stays open behind the death screen and closes at the respawn.
+- **A question page.** `onClose` can open a page such as "Discard changes?" and return `false`. The refused page waits
+  while the question is open, and opens again when the player closes the question. To discard, the question calls
+  `click.closePage()` or `AtlantisUI.close(player)`: the refused page then ends, and gets `onChanged` and `afterClose`,
+  but not `onClose` again. It ends too if another page takes its place as the page that waits.
+- **An exception in a hook** is logged, and the close goes on. The next hooks still run.
+
 ### Lists on more than one page
 
 Do not open the page again to show the next part of a list. Put the buttons on the pages of group 0 with `.page(n)`,
@@ -1328,8 +1365,9 @@ and let Atlantis change the page.
   when the page changes.
 - To come back to the same page from another page, keep `click.page()` when a list button opens the other page, and
   give it to `PageOptions.builder().startPage(...)`.
-- To show a change, use `AtlantisUI.update(player, page)`. It keeps the current pages. `AtlantisUI.open` shows the
-  start page.
+- To show a change, use `AtlantisUI.update(player, page)`. It keeps the current pages if the open menu shows the same
+  page object, or a page of the same class. A page of the editor kit must be the same object. Otherwise, and with
+  `AtlantisUI.open`, the start page shows.
 
 ### Text from chat
 
@@ -1346,7 +1384,8 @@ private static final ChatPrompt URL = ChatPrompt.builder()
 ```
 
 To ask from a page that is not an `EditorPage`, close the page, ask, and open the page again after the answer, or
-after a cancel or a timeout, as `EditorPage` in Atlantis does:
+after a cancel or a timeout, as `EditorPage` in Atlantis does. Open the page for the `PlayerReference`, because the
+player can respawn before the answer, and then has a new `ServerPlayer`:
 
 ```java
 AtlantisUI.close(entity);
@@ -1354,11 +1393,11 @@ var reloading = prompt.toBuilder().endsOnReload().build();
 Runnable ask = () -> reloading.ask(entity, answer -> {
     onAnswer.accept(answer);
     if (reopen) {
-        AtlantisUI.open(entity, this);
+        AtlantisUI.open(player, this);
     }
 }, reason -> {
     if (reason == ChatPrompt.EndReason.CANCELLED || reason == ChatPrompt.EndReason.TIMED_OUT) {
-        AtlantisUI.open(entity, this);
+        AtlantisUI.open(player, this);
     }
 });
 ...

@@ -33,6 +33,8 @@ import de.waterdu.atlantis.gametest.trident.TridentGameTest;
 import de.waterdu.atlantis.gametest.ui.AtlantisUIGameTest;
 import de.waterdu.atlantis.gametest.ui.EditorGameTest;
 import de.waterdu.atlantis.gametest.ui.HiddenInventoryGameTest;
+import de.waterdu.atlantis.gametest.ui.PageClickGameTest;
+import de.waterdu.atlantis.gametest.ui.PageEndGameTest;
 import de.waterdu.atlantis.gametest.util.AdventureGameTest;
 import de.waterdu.atlantis.gametest.util.ItemUtilsGameTest;
 import de.waterdu.atlantis.gametest.util.LevelUtilsGameTest;
@@ -80,6 +82,8 @@ public final class AtlantisGameTests {
             AtlantisUIGameTest.class,
             EditorGameTest.class,
             HiddenInventoryGameTest.class,
+            PageClickGameTest.class,
+            PageEndGameTest.class,
             ChunkLoaderGameTest.class,
             RuntimeLevelGameTest.class,
             RuntimeLevelSafetyGameTest.class,

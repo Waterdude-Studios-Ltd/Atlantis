@@ -6,6 +6,7 @@ import de.waterdu.atlantis.network.ClientInfo;
 import de.waterdu.atlantis.network.internal.Handshake;
 import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.permission.Permissions;
+import de.waterdu.atlantis.ui.api.AtlantisUI;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.entity.PersistentDataHolder;
 import de.waterdu.atlantis.util.entity.PlayerReference;
@@ -14,6 +15,7 @@ import de.waterdu.atlantis.util.text.adventure.Audiences;
 import net.kyori.adventure.audience.Audience;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
@@ -25,7 +27,8 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Implements the player extensions on the server player, including permission checks.
+ * Implements the player extensions on the server player, including permission checks. Ends the Atlantis
+ * pages of a player that dies or sees the end credits.
  */
 @Mixin(value = ServerPlayer.class)
 public abstract class MixinServerPlayer extends Player {
@@ -132,6 +135,29 @@ public abstract class MixinServerPlayer extends Player {
     @Override
     public boolean hasPermission(String node, PermissionDefault fallback) {
         return Permissions.check((ServerPlayer) (Object) this, node, fallback);
+    }
+
+    /**
+     * Ends the Atlantis pages of the player before the end credits remove the player from its level, so that the close
+     * hooks still have the player entity and no page waits during the credits.
+     *
+     * @param ci the callback info
+     */
+    @Inject(method = "showEndCredits", at = @At("HEAD"))
+    private void atlantis$endPagesBeforeCredits(CallbackInfo ci) {
+        AtlantisUI.onPlayerCredits((ServerPlayer) (Object) this);
+    }
+
+    /**
+     * Closes a draggable Atlantis page of the player before the death drops the inventory, so that the close hooks of the
+     * page can still give items back.
+     *
+     * @param source the cause of the death
+     * @param ci the callback info
+     */
+    @Inject(method = "die", at = @At("HEAD"))
+    private void atlantis$closePageAtDeath(DamageSource source, CallbackInfo ci) {
+        AtlantisUI.onPlayerDeath((ServerPlayer) (Object) this);
     }
 
     /**

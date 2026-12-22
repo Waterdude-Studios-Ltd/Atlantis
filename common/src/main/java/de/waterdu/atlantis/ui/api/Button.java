@@ -20,6 +20,8 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.level.block.Block;
+import org.jetbrains.annotations.ApiStatus;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -27,6 +29,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
@@ -116,7 +119,12 @@ public class Button {
     private int page = -1;
 
     /**
-     * Number of repeat presses that are allowed in the current page session.
+     * Names that only one viewer sees in place of {@link Button#name}.
+     */
+    private final Map<UUID, Text> viewerNames = new ConcurrentHashMap<>();
+
+    /**
+     * Number of repeat presses that are allowed in each page session.
      * Integer.MIN_VALUE means no limit.
      */
     private int presses = Integer.MIN_VALUE;
@@ -245,6 +253,7 @@ public class Button {
         }
 
         var stack = this.item.copy();
+        var name = player == null ? this.name : this.viewerNames.getOrDefault(player.uuid(), this.name);
         var placeholders = Settings.get().isUsePlaceholdersInPages();
         List<Object> contexts = this.placeholderContexts;
         if (placeholders && !contexts.contains(player)) {
@@ -255,9 +264,9 @@ public class Button {
         if (this.directName != null) {
             ItemUtils.setDisplayName(stack, this.directName);
         } else if (placeholders) {
-            ItemUtils.setDisplayNameWithPlaceholders(stack, this.name, contexts);
+            ItemUtils.setDisplayNameWithPlaceholders(stack, name, contexts);
         } else {
-            ItemUtils.setDisplayName(stack, this.name);
+            ItemUtils.setDisplayName(stack, name);
         }
 
         if (this.directLore != null) {
@@ -315,6 +324,23 @@ public class Button {
         }
 
         stack.set(DataComponents.LORE, new ItemLore(lines));
+    }
+
+    /**
+     * Sets a name that only one viewer sees, in place of the name of the button.
+     *
+     * @param viewer the UUID of the viewer
+     * @param name the name, as any value that {@link #setName(Object)} accepts, or {@code null} to show the name of the
+     *     button again
+     */
+    void setViewerName(UUID viewer, @Nullable Object name) {
+        if (name == null) {
+            this.viewerNames.remove(viewer);
+        } else {
+            this.viewerNames.put(viewer, TextUtils.asText(name));
+        }
+
+        this.markDirty();
     }
 
     /**
@@ -397,7 +423,8 @@ public class Button {
     }
 
     /**
-     * @param presses the number of presses that the button accepts. {@link Integer#MIN_VALUE} means no limit.
+     * @param presses the number of presses that the button accepts in each page session of each viewer.
+     *     {@link Integer#MIN_VALUE} means no limit.
      */
     public Button setPresses(int presses) {
         this.presses = presses;
@@ -932,7 +959,8 @@ public class Button {
     }
 
     /**
-     * @return the number of presses that the button still accepts, or {@link Integer#MIN_VALUE} for no limit
+     * @return the number of presses that the button accepts in each page session, or {@link Integer#MIN_VALUE} for no
+     *     limit. A click does not change it, because each open page counts its own presses.
      */
     public int presses() {
         return this.presses;
@@ -953,8 +981,8 @@ public class Button {
     }
 
     /**
-     * Adds the given amount to the number of presses that the button accepts. It does not mark the button as
-     * changed.
+     * Adds the given amount to the number of presses that the button accepts in each page session. It does not mark the
+     * button as changed.
      *
      * @param presses the amount to add. A negative amount removes presses.
      * @return this button
@@ -982,22 +1010,26 @@ public class Button {
      */
     public void performOnClick(boolean async, Page page, Click click) {
         if (async) {
-            Concurrency.async(() -> this.performOnClickInternal(page, click));
+            Concurrency.async(() -> this.runClickTasks(page, click));
         } else {
-            Concurrency.sync(() -> this.performOnClickInternal(page, click));
+            Concurrency.sync(() -> this.runClickTasks(page, click));
         }
     }
 
     /**
      * Runs the click tasks of this button on the current thread. For the button outside the screen, it runs the
-     * outside-screen handler of the page options instead.
+     * outside-screen handler of the options that the open menu uses instead, which a {@code CONSTRUCT_PAGE} listener
+     * can replace.
      *
      * @param page the page that was clicked
      * @param click the click
      */
-    private void performOnClickInternal(Page page, Click click) {
+    @ApiStatus.Internal
+    public void runClickTasks(Page page, Click click) {
         if (this.index == AtlantisContainerMenuInternal.OUTSIDE_SCREEN_INDEX) {
-            page.options(click.player()).onClickOutsideScreen(click);
+            var menu = AtlantisUI.currentContainer(click.player());
+            var options = menu != null && menu.atlantisInventory().page() == page ? menu.atlantisInventory().options() : page.options(click.player());
+            options.onClickOutsideScreen(click);
         } else {
             for (var task : this.onClickTasks) {
                 task.perform(page, click);
@@ -1702,7 +1734,8 @@ public class Button {
         }
 
         /**
-         * @param presses the number of presses that the button accepts. {@link Integer#MIN_VALUE} means no limit.
+         * @param presses the number of presses that the button accepts in each page session of each viewer.
+         *     {@link Integer#MIN_VALUE} means no limit.
          */
         public Builder presses(int presses) {
             this.button.presses = presses;

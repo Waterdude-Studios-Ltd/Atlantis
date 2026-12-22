@@ -281,7 +281,8 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     }
 
     /**
-     * Caches the name and address of the player, resets its {@link PlayerReference} and tells the player data storages
+     * Caches the name and address of the player, ends the pages of an older login of the same account with
+     * {@link AtlantisUI#onPlayerLogin}, resets its {@link PlayerReference} and tells the player data storages
      * that it joined. Sends the update notice if Atlantis is outdated, records the client info of its handshake with
      * {@link Handshake}, marks with {@link SyncedValues} that its client gets the full state of the synced values, then
      * fires {@link UEvent#LOG_IN}. On both loaders, it runs on the server thread at the end of
@@ -293,6 +294,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     default void onPlayerLogin(ServerPlayer player) {
         ServerSession.login(player);
         UUIDNameCache.add(player);
+        AtlantisUI.onPlayerLogin(player);
 
         var reference = PlayerReference.find(player);
         if (reference != null) {
@@ -333,14 +335,15 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     }
 
     /**
-     * Runs the logout callbacks of the player data, clears the {@link PlayerReference} of the player, fires
-     * {@link UEvent#LOG_OUT}, tells the player data storages that the player left, then forgets its client info with
-     * {@link Handshake} and its synced values with {@link SyncedValues}, unless it is reconfigured. The data of the
+     * Ends the pages of the player with {@link AtlantisUI#onPlayerLogout}, while the player entity and the player data
+     * are still valid, runs the logout callbacks of the player data, clears the {@link PlayerReference} of the player,
+     * fires {@link UEvent#LOG_OUT}, tells the player data storages that the player left, then forgets its client info
+     * with {@link Handshake} and its synced values with {@link SyncedValues}, unless it is reconfigured. The data of the
      * player is in memory while the listeners run, and their changes are in the write of the logout, which also runs if
-     * a listener throws. On both loaders, it runs on the server thread at the start of {@code PlayerList.remove}, when
-     * the player is still in its level. For the players that are online when the server stops,
-     * {@link #onServerStopping()} runs it. It does nothing for a player that is not logged in, so each login has one
-     * logout. It also does nothing for an old connection of a player whose account logged in again on
+     * a page or a listener throws. On both loaders, it runs on the server thread at the start of
+     * {@code PlayerList.remove}, when the player is still in its level. For the players that are online when the server
+     * stops, {@link #onServerStopping()} runs it. It does nothing for a player that is not logged in, so each login has
+     * one logout. It also does nothing for an old connection of a player whose account logged in again on
      * another connection, so that the second login stays online.
      *
      * @param player the player that logged out
@@ -351,6 +354,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         }
 
         try {
+            AtlantisUI.onPlayerLogout(player);
             AtlantisConfig.onPlayerLeaving(player);
 
             var reference = PlayerReference.find(player);

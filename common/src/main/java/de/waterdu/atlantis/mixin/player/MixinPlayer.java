@@ -7,16 +7,22 @@ import com.llamalad7.mixinextras.sugar.ref.LocalFloatRef;
 import de.waterdu.atlantis.ext.player.PermissionsExt;
 import de.waterdu.atlantis.ext.player.PlayerExt;
 import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.ui.api.AtlantisUI;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.CombatTracker;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * Repeats the ACTUALLY_HURT injectors of {@code MixinLivingEntity}, because {@link Player} overrides
- * {@code actuallyHurt}. Also adds {@link PlayerExt} and {@link PermissionsExt} to every player.
+ * {@code actuallyHurt}. Also adds {@link PlayerExt} and {@link PermissionsExt} to every player, and closes the page of
+ * a server player that leaves its level.
  */
 @Mixin(Player.class)
 public abstract class MixinPlayer implements PlayerExt, PermissionsExt {
@@ -51,5 +57,19 @@ public abstract class MixinPlayer implements PlayerExt, PermissionsExt {
     @ModifyArg(method = "actuallyHurt", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/player/Player;setHealth(F)V"))
     private float atlantis$applyActuallyHurt(float health, @Share("reduction") LocalFloatRef reduction) {
         return health + reduction.get();
+    }
+
+    /**
+     * Closes the Atlantis page of a server player before the entity is marked as removed, so that the close hooks of the
+     * page still have a valid player. Vanilla closes the menu later in this method.
+     *
+     * @param reason the reason of the removal
+     * @param ci the callback info
+     */
+    @Inject(method = "remove", at = @At("HEAD"))
+    private void atlantis$closePageBeforeRemoval(Entity.RemovalReason reason, CallbackInfo ci) {
+        if ((Object) this instanceof ServerPlayer player) {
+            AtlantisUI.onPlayerRemoved(player, reason);
+        }
     }
 }

@@ -11,13 +11,15 @@ public enum CloseReason {
      */
     PLAYER,
     /**
-     * Another Atlantis page, or the same page with new contents, replaces the menu. No close hooks run, because a
-     * page change is not a close.
+     * Another Atlantis page, or the same page with new contents, replaces the menu. {@code onClose} and
+     * {@code afterClose} do not run, because a page change is not a close. A draggable page gets {@code onChanged} with
+     * {@code closed} set, because its inventory ends.
      */
     REPLACED,
     /**
-     * Atlantis closes the menu, for example for {@link de.waterdu.atlantis.ui.api.AtlantisUI#close}, an addon teardown
-     * or a disconnect. The page cannot refuse, and {@code afterClose} runs once.
+     * Atlantis closes the menu, for example for {@link de.waterdu.atlantis.ui.api.AtlantisUI#close}, an addon teardown,
+     * a logout, the end credits, or the death of a player with a draggable page. The page cannot refuse, and {@code
+     * afterClose} runs once.
      */
     FORCED
 }
