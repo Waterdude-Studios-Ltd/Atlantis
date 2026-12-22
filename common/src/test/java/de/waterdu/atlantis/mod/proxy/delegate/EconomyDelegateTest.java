@@ -134,6 +134,23 @@ class EconomyDelegateTest {
     }
 
     /**
+     * Checks that a transfer of a negative amount fails and changes no balance, also with an economy that takes negative
+     * amounts.
+     */
+    @Test
+    void aNegativeTransferChangesNothing() {
+        this.economy.balances.put(this.source, BigDecimal.valueOf(100));
+        this.economy.balances.put(this.destination, BigDecimal.valueOf(100));
+
+        var result = this.economy.transfer(this.source, this.destination, BigDecimal.valueOf(-10)).join();
+
+        assertThat(result).isInstanceOf(Transaction.Result.Failure.class);
+        assertThat(result.transactions()).isEmpty();
+        assertThat(this.economy.balance(this.source).join()).isEqualByComparingTo("100");
+        assertThat(this.economy.balance(this.destination).join()).isEqualByComparingTo("100");
+    }
+
+    /**
      * Checks that a transfer gives the money back to the source when the deposit fails, and records the refund.
      */
     @Test

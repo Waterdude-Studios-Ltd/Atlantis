@@ -5,9 +5,15 @@ import de.waterdu.atlantis.gametest.GameTestPlayers;
 import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.permission.PermissionRegistry;
 import de.waterdu.atlantis.permission.Permissions;
+import net.minecraft.commands.CommandSource;
+import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.phys.Vec2;
+import net.minecraft.world.phys.Vec3;
 
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -128,6 +134,36 @@ public final class PermissionsGameTest {
         helper.assertTrue(function.hasPermission(NODE, PermissionDefault.GAMEMASTER), "function GAMEMASTER");
         helper.assertFalse(function.hasPermission(NODE, PermissionDefault.OWNER), "function OWNER");
         helper.assertFalse(function.hasPermission(NODE, PermissionDefault.NONE), "function NONE");
+        helper.succeed();
+    }
+
+    /**
+     * Checks that a source has only its own permission level when {@link CommandSourceStack#hasPermission(int)} gives it
+     * every level, as Arclight does for command blocks and functions while a {@code requires} runs.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest
+    public static void aSourceHasOnlyItsOwnLevel(GameTestHelper helper) {
+        var level = helper.getLevel();
+        for (var source : List.of(CommandSource.NULL, level.getServer())) {
+            var hooked = new CommandSourceStack(source, Vec3.ZERO, Vec2.ZERO, level, 2, "hooked", Component.literal("hooked"), level.getServer(), null) {
+
+                /**
+                 * @param permissionLevel the permission level
+                 * @return {@code true} for each level, as Arclight's hook gives for the sender of a command block
+                 */
+                @Override
+                public boolean hasPermission(int permissionLevel) {
+                    return true;
+                }
+            };
+
+            for (var fallback : PermissionDefault.values()) {
+                helper.assertValueEqual(Permissions.check(hooked, NODE, fallback), fallback.test(2), fallback + " for a source of level 2");
+            }
+        }
+
         helper.succeed();
     }
 

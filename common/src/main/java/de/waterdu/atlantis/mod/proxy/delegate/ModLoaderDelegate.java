@@ -649,6 +649,19 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     }
 
     /**
+     * Checks if {@link #checkPermission} asks Bukkit in place of the permission system of the loader. Arclight does this
+     * with {@code compatibility.forward-permission = true}, its default. The answer of Bukkit then does not use the
+     * default of the check.
+     *
+     * @return {@code true} if a hybrid server passes the permission checks of the loader to Bukkit. The default is
+     *     {@code false}.
+     */
+    @ApiStatus.Internal
+    default boolean forwardsPermissionsToBukkit() {
+        return false;
+    }
+
+    /**
      * Checks if the server is a hybrid server that also runs Bukkit plugins, such as Arclight or Mohist.
      *
      * @return {@code true} if the Bukkit API is present

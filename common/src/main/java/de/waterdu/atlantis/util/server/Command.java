@@ -358,7 +358,8 @@ public record Command(String value) {
         }
 
         /**
-         * Runs each command as the server. Logs the commands that fail.
+         * Runs each command as the server. Logs the commands that fail. When the handler of another command calls this,
+         * the commands run after that handler returns.
          */
         public void execute() {
             for (var command : this.commands) {

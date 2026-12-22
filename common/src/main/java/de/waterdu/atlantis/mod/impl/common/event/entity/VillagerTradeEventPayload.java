@@ -10,7 +10,8 @@ import net.minecraft.world.item.trading.Merchant;
 import net.minecraft.world.item.trading.MerchantOffer;
 
 /**
- * Holds the data of a trade between a player and a merchant.
+ * Holds the data of a trade between a player and a merchant. The trade events fire only on the server side, so a listener
+ * runs once for each trade, also in single player.
  */
 public abstract class VillagerTradeEventPayload implements EventPayload, Cancellable {
 
@@ -64,7 +65,7 @@ public abstract class VillagerTradeEventPayload implements EventPayload, Cancell
     }
 
     /**
-     * @return the stack that the player takes from the result slot
+     * @return the stack that the player takes. In {@link Pre} and {@link XP}, it is the stack in the result slot.
      */
     public ItemStack resultItem() {
         return this.resultItem;
@@ -110,8 +111,9 @@ public abstract class VillagerTradeEventPayload implements EventPayload, Cancell
     }
 
     /**
-     * Fires before the trade takes the payment. If a listener cancels it, the trade does not happen and the player
-     * does not keep the result.
+     * Fires before the player takes the result and before the trade takes the payment. If a listener cancels it, the trade
+     * does not happen and no item moves. The trade also does not happen if a listener closes the menu, opens another one,
+     * or changes the cursor, the payment or the offers so that the click no longer fits.
      */
     public static class Pre extends VillagerTradeEventPayload {
 
@@ -181,7 +183,8 @@ public abstract class VillagerTradeEventPayload implements EventPayload, Cancell
     }
 
     /**
-     * Fires before the trade takes the payment, to decide the XP that the merchant gains.
+     * Fires after {@link Pre} and before the player takes the result, to decide the XP that the merchant gains. A listener
+     * that closes the menu or changes what the click depends on stops the trade, as in {@link Pre}.
      */
     public static class XP extends VillagerTradeEventPayload {
 

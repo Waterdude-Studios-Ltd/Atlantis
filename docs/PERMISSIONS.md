@@ -16,8 +16,9 @@ permission mod sets a node, the default of the node decides.
 | `MODERATOR`, `GAMEMASTER`, `ADMIN`, `OWNER` | operators of level 1, 2, 3 or 4 and higher |
 | `NONE` | nobody |
 
-- The server console has every node. Command blocks have level 2, functions have `function-permission-level`, and
-  other entities have their own permission level.
+- The server console has every node. Command blocks and command block minecarts have level 2, functions have
+  `function-permission-level`, and other entities have their own permission level. This is the same on Arclight, where a
+  command block can run each vanilla command.
 - Older versions of Atlantis used permission groups in `config/atlantis/permissions/`. Atlantis does not read them
   anymore. Grant the nodes with a permission mod instead.
 
@@ -27,7 +28,7 @@ permission mod sets a node, the default of the node decides.
 |---|---|
 | NeoForge | NeoForge's `PermissionAPI`. Atlantis registers the known nodes when the server starts, so LuckPerms lists them in its tab completion. A node that becomes known later works too, but LuckPerms does not suggest it. |
 | Fabric | fabric-permissions-api. |
-| Arclight | Arclight passes the checks to Bukkit (`compat.forward-permission`, on by default). Atlantis registers each node as a Bukkit permission with its default. Bukkit has no operator levels, so every operator default becomes Bukkit's `op` there. Atlantis checks the level itself: an operator below the level of the default only has the node if a plugin gives it to them. Arclight does not pass checks of offline players to Bukkit, so the default decides for them. |
+| Arclight | Arclight passes the checks to Bukkit (`compatibility.forward-permission`, on by default). Atlantis registers each node as a Bukkit permission. Bukkit has no operator levels, so a node with the default `ALL` gets Bukkit's `true`, and every other node gets `false`. A value that a plugin such as LuckPerms sets for the player decides. Without one, Atlantis checks the default itself: an operator below the level of the default does not have the node. A Bukkit plugin that asks for an Atlantis node directly gets `false` for an operator, unless a plugin gives them the node. If a plugin or `permissions.yml` registers a node itself, its Bukkit default counts, so `op` there gives the node to operators of every level. On Arclight Fabric, a deny of a permission mod does not count for an operator, except for `ALL` nodes, and Atlantis logs a warning at the start when a mod answers permission checks. On Arclight NeoForge, permission mods are not asked. Use a Bukkit plugin on both. Arclight does not pass checks of offline players to Bukkit, so the default decides for them. |
 
 ### Atlantis' nodes
 
@@ -56,6 +57,9 @@ CommandUtils.requires("example.command", PermissionDefault.ALL);
 ```
 
 - `Permissions.check` takes a `ServerPlayer`, `Player`, `CommandSourceStack`, `CommandSource` or `PlayerReference`.
+- A check of a `CommandSourceStack` uses the permissions of its player. With `/execute as <player>`, a check in a
+  command handler thus uses that player, not the one who runs the command. Use `CommandUtils.requires` to check who
+  runs the command.
 - `Permissions.checkOffline(uuid, node, default)` checks a player who may be offline. On NeoForge with LuckPerms, it
   only knows players that LuckPerms has loaded.
 - `hasPermission(node)` without a default uses the known default of the node, or `GAMEMASTER` if it has none.

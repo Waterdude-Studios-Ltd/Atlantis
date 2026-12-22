@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.permission;
 
+import de.waterdu.atlantis.mixin.player.MixinCommandSourceStackLevel;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.util.entity.PlayerReference;
@@ -51,7 +52,7 @@ public final class Permissions {
      */
     public static boolean check(ServerPlayer player, String node, PermissionDefault fallback) {
         if (Hybrid.PRESENT) {
-            return BukkitPermissions.check(player, node, fallback, () -> Mods.modLoader().checkPermission(player, node, fallback));
+            return BukkitPermissions.check(player, node, fallback, Mods.modLoader());
         }
         return Mods.modLoader().checkPermission(player, node, fallback);
     }
@@ -70,7 +71,12 @@ public final class Permissions {
 
     /**
      * Checks if the command source has the permission node. Players are checked with
-     * {@link #check(ServerPlayer, String, PermissionDefault)}.
+     * {@link #check(ServerPlayer, String, PermissionDefault)}, with the nodes and the operator level of the player and not
+     * with the permission level of the source. {@code /execute as <player>} makes the player the entity of the source, so
+     * a check in the handler of a command then uses the permissions of that player, who can have more of them than the
+     * player or the command block that runs the command. To check who runs the command, check the node in
+     * {@code requires}, such as {@code CommandUtils.requires(node, default)}, which Minecraft tests with the source before
+     * {@code /execute} changes it.
      *
      * @param source the command source to check
      * @param node the permission node
@@ -85,11 +91,24 @@ public final class Permissions {
             return Permissions.check(player, node, fallback);
         }
 
-        if (Permissions.sourceOf(source) instanceof MinecraftServer && source.hasPermission(CONSOLE_LEVEL)) {
+        if (Permissions.sourceOf(source) instanceof MinecraftServer && Permissions.hasLevel(source, CONSOLE_LEVEL)) {
             return true;
         }
 
         return fallback.test(source);
+    }
+
+    /**
+     * Checks the permission level of a command source without the changes of Arclight, see
+     * {@link PermissionDefault#test(CommandSourceStack)}.
+     *
+     * @param source the command source
+     * @param level the lowest permission level that counts
+     * @return {@code true} if the source has at least the level. The unit tests of an addon run Minecraft without mixins,
+     *     so {@link CommandSourceStack#hasPermission(int)} decides there.
+     */
+    static boolean hasLevel(CommandSourceStack source, int level) {
+        return (Object) source instanceof MixinCommandSourceStackLevel own ? own.atlantis$getPermissionLevel() >= level : source.hasPermission(level);
     }
 
     /**
@@ -283,8 +302,9 @@ public final class Permissions {
      * Checks if the player is an operator.
      *
      * @param player the player to check, or {@code null} for a check without an online player
-     * @return {@code true} if the player is on the operator list, or is in creative mode in singleplayer. {@code false}
-     *     when no server runs or the player is {@code null}.
+     * @return {@code true} if the player is on the operator list, or is in creative mode and the owner of the
+     *     singleplayer world. {@code false} when no server runs or the player is {@code null}, and for a guest of a world
+     *     that is open to LAN who is not on the operator list.
      */
     public static boolean isOperator(@Nullable Player player) {
         return Permissions.isOperator(player, 1);
@@ -295,8 +315,9 @@ public final class Permissions {
      *
      * @param player the player
      * @param permissionLevel the lowest operator level that counts
-     * @return {@code true} if the player is on the operator list with at least the level, or is in creative mode in
-     *     singleplayer. {@code false} when no server runs or the player is {@code null}.
+     * @return {@code true} if the player is on the operator list with at least the level, or is in creative mode and the
+     *     owner of the singleplayer world. {@code false} when no server runs or the player is {@code null}, and for a
+     *     guest of a world that is open to LAN who is not on the operator list with the level.
      */
     public static boolean isOperator(@Nullable Player player, int permissionLevel) {
         if (player == null) {
@@ -310,7 +331,7 @@ public final class Permissions {
         }
 
         var entry = list.getOps().get(player.getGameProfile());
-        return (entry != null && entry.getLevel() >= permissionLevel) || (server != null && server.isSingleplayer() && player.isCreative());
+        return (entry != null && entry.getLevel() >= permissionLevel) || (server != null && server.isSingleplayerOwner(player.getGameProfile()) && player.isCreative());
     }
 
     /**

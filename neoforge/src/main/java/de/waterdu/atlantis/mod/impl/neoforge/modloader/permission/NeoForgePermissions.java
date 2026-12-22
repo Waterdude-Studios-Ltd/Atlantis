@@ -4,6 +4,7 @@ import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.permission.PermissionRegistry;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.server.permission.PermissionAPI;
@@ -11,6 +12,7 @@ import net.neoforged.neoforge.server.permission.events.PermissionGatherEvent;
 import net.neoforged.neoforge.server.permission.handler.IPermissionHandler;
 import net.neoforged.neoforge.server.permission.nodes.PermissionNode;
 import net.neoforged.neoforge.server.permission.nodes.PermissionTypes;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.invoke.MethodHandle;
@@ -29,6 +31,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class NeoForgePermissions {
 
+    private static final ResourceLocation ARCLIGHT_HANDLER = ResourceLocation.fromNamespaceAndPath("arclight", "permission");
     private static final Set<String> REGISTERED = ConcurrentHashMap.newKeySet();
     private static final @Nullable MethodHandle ACTIVE_HANDLER = NeoForgePermissions.findActiveHandler();
 
@@ -91,6 +94,28 @@ public final class NeoForgePermissions {
 
         var handler = NeoForgePermissions.activeHandler();
         return CompletableFuture.completedFuture(handler == null ? NeoForgePermissions.offlineDefault(server, uuid, fallback) : handler.getOfflinePermission(uuid, permissionNode));
+    }
+
+    /**
+     * Checks if the active handler is the one of Arclight, which asks Bukkit for each boolean node of an online player.
+     * Arclight installs it only with {@code compatibility.forward-permission = true}.
+     *
+     * @return {@code true} if Bukkit answers the checks, or if the active handler cannot be read
+     */
+    public static boolean forwardsToBukkit() {
+        return NeoForgePermissions.forwardsToBukkit(NeoForgePermissions.activeHandler());
+    }
+
+    /**
+     * Checks if a handler is the one of Arclight. A handler that cannot be read counts as the one of Arclight, because
+     * that is its default, and Bukkit would otherwise deny each operator node.
+     *
+     * @param handler the active handler, or {@code null} if it cannot be read
+     * @return {@code true} if Bukkit answers the checks of the handler, or if there is no handler
+     */
+    @ApiStatus.Internal
+    public static boolean forwardsToBukkit(@Nullable IPermissionHandler handler) {
+        return handler == null || ARCLIGHT_HANDLER.equals(handler.getIdentifier());
     }
 
     /**

@@ -267,9 +267,7 @@ public class AtlantisCommand {
                                                                 settings.isSchematicIgnoreAir(),
                                                                 settings.getSchematicBlocksPerStep(),
                                                                 settings.getSchematicTicksPerStep()
-                                                        ).whenComplete((result, err) ->
-                                                                MessageUtils.send(AtlantisCommand.prefixed(Tags.GREEN + "Schematic placed!"), context.getSource())
-                                                        );
+                                                        ).whenComplete((result, err) -> AtlantisCommand.reportPlacement(context.getSource(), schematic.name(), err));
                                                     } else {
                                                         Concurrency.sync(() -> {
                                                             schematic.place(dimension, finalPos, 1, settings.isSchematicIgnoreAir());
@@ -737,5 +735,21 @@ public class AtlantisCommand {
             }
         }
         return false;
+    }
+
+    /**
+     * Tells a command source the result of an async schematic placement. An error is logged too.
+     *
+     * @param source the source that placed the schematic
+     * @param name the name of the schematic
+     * @param error the error that stopped the placement, or {@code null} if it is complete
+     */
+    static void reportPlacement(CommandSourceStack source, String name, @Nullable Throwable error) {
+        if (error != null) {
+            AtlantisLogger.error("Failed to place schematic " + name, error);
+            MessageUtils.send(AtlantisCommand.prefixed(Tags.RED + "Schematic " + Tags.WHITE + TextUtils.escape(name) + Tags.RED + " could not be placed!"), source);
+            return;
+        }
+        MessageUtils.send(AtlantisCommand.prefixed(Tags.GREEN + "Schematic placed!"), source);
     }
 }
