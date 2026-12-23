@@ -17,10 +17,13 @@ import java.util.UUID;
  * tag.
  *
  * @param occasion the UUID of the occasion, or {@code null} if it is not known
+ * @param type the key of the {@link OccasionType} of the occasion, or {@code null} if it has none
  * @param recovery the recovery position that was set for the member or the occasion, or {@code null} for the world spawn
+ * @param recovered {@code true} if the player already went to the recovery position and only waits for the occasion, so that
+ *     the position in the save is not in the arena
  */
 @ApiStatus.Internal
-public record OccasionMark(@Nullable UUID occasion, @Nullable LevelPosition recovery) {
+public record OccasionMark(@Nullable UUID occasion, @Nullable String type, @Nullable LevelPosition recovery, boolean recovered) {
 
     /**
      * The name of the tag in the player data.
@@ -28,13 +31,32 @@ public record OccasionMark(@Nullable UUID occasion, @Nullable LevelPosition reco
     public static final String KEY = "AtlantisOccasion";
 
     private static final String OCCASION = "occasion";
+    private static final String TYPE = "type";
     private static final String RECOVERY = "recovery";
+    private static final String RECOVERED = "recovered";
     private static final String LEVEL = "level";
     private static final String X = "x";
     private static final String Y = "y";
     private static final String Z = "z";
     private static final String X_ROT = "xRot";
     private static final String Y_ROT = "yRot";
+
+    /**
+     * Creates a mark of an occasion without a type.
+     *
+     * @param occasion the UUID of the occasion, or {@code null} if it is not known
+     * @param recovery the recovery position that was set, or {@code null} for the world spawn
+     */
+    public OccasionMark(@Nullable UUID occasion, @Nullable LevelPosition recovery) {
+        this(occasion, null, recovery, false);
+    }
+
+    /**
+     * @return this mark for a player who went to the recovery position
+     */
+    OccasionMark asRecovered() {
+        return new OccasionMark(this.occasion, this.type, this.recovery, true);
+    }
 
     /**
      * Reads the mark from the data of a player. A recovery position with a level ID, a coordinate or a rotation that is not
@@ -52,8 +74,9 @@ public record OccasionMark(@Nullable UUID occasion, @Nullable LevelPosition reco
 
             var tag = data.getCompound(KEY);
             var occasion = tag.hasUUID(OCCASION) ? tag.getUUID(OCCASION) : null;
+            var type = tag.contains(TYPE, Tag.TAG_STRING) ? tag.getString(TYPE) : null;
             var recovery = tag.contains(RECOVERY, Tag.TAG_COMPOUND) ? OccasionMark.readPosition(tag.getCompound(RECOVERY)) : null;
-            return new OccasionMark(occasion, recovery);
+            return new OccasionMark(occasion, type, recovery, tag.getBoolean(RECOVERED));
         } catch (RuntimeException e) {
             AtlantisLogger.error("Failed to read the occasion in the data of a player", e);
             return null;
@@ -71,8 +94,16 @@ public record OccasionMark(@Nullable UUID occasion, @Nullable LevelPosition reco
             tag.putUUID(OCCASION, this.occasion);
         }
 
+        if (this.type != null) {
+            tag.putString(TYPE, this.type);
+        }
+
         if (this.recovery != null) {
             tag.put(RECOVERY, OccasionMark.writePosition(this.recovery));
+        }
+
+        if (this.recovered) {
+            tag.putBoolean(RECOVERED, true);
         }
 
         data.put(KEY, tag);

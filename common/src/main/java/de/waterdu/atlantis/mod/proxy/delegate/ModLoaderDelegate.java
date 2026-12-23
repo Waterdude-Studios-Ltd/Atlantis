@@ -121,8 +121,8 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     }
 
     /**
-     * Loads the configs, reads the chunks and occasion recoveries of the world, saves its level stems with
-     * {@link AtlantisLevelStems#save(MinecraftServer)}, sets up the runtime levels of the world with
+     * Loads the configs, reads the chunks, occasion recoveries and occasion checkpoints of the world, saves its level
+     * stems with {@link AtlantisLevelStems#save(MinecraftServer)}, sets up the runtime levels of the world with
      * {@link RuntimeLevels}, hashes the messages of the addons with {@link AddonSchemas}, starts the update checks of
      * {@link UpdateChecker}, then fires {@link UEvent#SERVER_STARTING}. From now on, the JVM shutdown hook waits for
      * {@link #onServerStopped()} before it releases the storages.
@@ -136,6 +136,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         if (server != null) {
             AtlantisChunkStorage.load(server);
             OccasionRecovery.load(server);
+            OccasionManager.onServerStarting(server);
             AtlantisLevelStems.save(server);
             RuntimeLevels.onServerStarting(server);
         }
@@ -148,7 +149,8 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     /**
      * Creates the persistent runtime levels again with {@link RuntimeLevels}, starts {@link DecodeWarmUp}, sets up the chunk loader, starts packet
      * logging, queues the version check of {@link AtlantisCommand}, fires {@link UEvent#SERVER_STARTED} with
-     * {@link #fireServerStarted()}, then starts the runtime addon changes of {@link AddonReloader}.
+     * {@link #fireServerStarted()}, builds the occasions of the last run with {@link OccasionManager}, then starts the
+     * runtime addon changes of {@link AddonReloader}.
      */
     default void onServerStarted() {
         var server = this.server();
@@ -161,6 +163,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         Atlantis.listeners().startLoggingPackets();
         AtlantisCommand.scheduleVersionCheck();
         this.fireServerStarted();
+        OccasionManager.onServerStarted();
         AddonReloader.onServerStarted();
     }
 
@@ -205,17 +208,17 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
 
     /**
      * Runs once when the server stops, before the levels and the players are saved. It stops the runtime addon changes
-     * of {@link AddonReloader}, fires {@link UEvent#SERVER_STOPPING}, ends each Pokémon battle that still runs with
-     * {@link BattleEndReason#SERVER_STOP} (so that the end event reaches the addons while the data of the players is in
-     * memory), and runs {@link #onPlayerLogout(ServerPlayer)} for each player that is still online, so that the logout
-     * callbacks and writes run before the storages close. The occasions stay until {@link #onServerStopped()}, so that the
-     * saves of the players hold their recovery positions.
-     * Then it writes the queued data of every config, removes the runtime levels that are not persistent with
-     * {@link RuntimeLevels}, and writes the data that changed meanwhile, so that a slow move of level files never holds
-     * back the player data. It waits for every write that waits or runs, the logout writes and the writes of whole
-     * configs included, up to {@link Settings#getShutdownSaveTimeout()} seconds. From the {@link UEvent#SERVER_STOPPING}
-     * listeners on, the storages accept writes, although the server no longer runs. Further calls before the next start
-     * do nothing, so a loader can call it from more than one hook.
+     * of {@link AddonReloader}, fires {@link UEvent#SERVER_STOPPING}, saves the checkpoints of the occasions, ends each
+     * Pokémon battle that still runs with {@link BattleEndReason#SERVER_STOP} (so that the end event reaches the addons
+     * while the data of the players is in memory), and runs {@link #onPlayerLogout(ServerPlayer)} for each player that
+     * is still online, so that the logout callbacks and writes run before the storages close. The occasions stay until
+     * {@link #onServerStopped()}, so that the saves of the players hold their recovery positions. Then it writes the
+     * queued data of every config, removes the runtime levels that are not persistent with {@link RuntimeLevels}, and
+     * writes the data that changed meanwhile, so that a slow move of level files never holds back the player data. It
+     * waits for every write that waits or runs, the logout writes and the writes of whole configs included, up to
+     * {@link Settings#getShutdownSaveTimeout()} seconds. From the {@link UEvent#SERVER_STOPPING} listeners on, the
+     * storages accept writes, although the server no longer runs. Further calls before the next start do nothing, so a
+     * loader can call it from more than one hook.
      */
     default void onServerStopping() {
         if (!ServerSession.beginStopping()) {
@@ -226,6 +229,10 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         var stoppingServer = this.server();
         Storage.SHUTTING_DOWN.set(true);
         this.event(UEvent.SERVER_STOPPING).emit(new ServerLifecycleEventPayload.Stopping(stoppingServer));
+        if (stoppingServer != null) {
+            OccasionManager.onServerStopping(stoppingServer);
+        }
+
         ActiveBattles.end(battle -> true, BattleEndReason.SERVER_STOP);
         var playerList = stoppingServer != null ? stoppingServer.getPlayerList() : null;
         if (playerList != null) {

@@ -53,6 +53,10 @@ no_permission_to_change = "You do not have permission to change this!"
 wait_to_enter = "Please wait a moment before you enter this level!"
 removed = "The level you were in was removed. Join again to continue at the spawn."
 
+[occasion]
+waiting = "Your event continues when all players are back, in <white>%time%<gray> at the latest."
+ended = "Your event cannot continue, so it ended!"
+
 [network]
 too_many_bad_messages = "Your client sent too many bad messages!"
 join_failed = "The server could not finish your join!"

@@ -2,7 +2,6 @@ package de.waterdu.atlantis.gametest.occasion;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.mojang.authlib.GameProfile;
 import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
@@ -15,17 +14,11 @@ import de.waterdu.atlantis.level.runtime.RuntimeLevelSpec;
 import de.waterdu.atlantis.level.runtime.RuntimeLevels;
 import de.waterdu.atlantis.mod.impl.common.event.entity.PlayerEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
-import de.waterdu.atlantis.occasion.Moment;
 import de.waterdu.atlantis.occasion.Occasion;
 import de.waterdu.atlantis.occasion.OccasionMark;
 import de.waterdu.atlantis.occasion.OccasionRecovery;
-import de.waterdu.atlantis.trident.AddonContext;
-import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.util.entity.PlayerReference;
-import de.waterdu.atlantis.util.level.ConfigurableLevel;
 import de.waterdu.atlantis.util.level.LevelPosition;
-import de.waterdu.atlantis.util.level.LocalPosition;
-import de.waterdu.atlantis.util.server.ServerUtils;
 import de.waterdu.atlantis.util.server.WorldFiles;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
@@ -33,17 +26,13 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.dimension.BuiltinDimensionTypes;
-import net.minecraft.world.level.storage.LevelResource;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -55,10 +44,6 @@ public final class OccasionRecoveryGameTest {
 
     private static final String BATCH = "atlantis_occasion_recovery";
     private static final int TIMEOUT = 24_000;
-    private static final long LONG_TIMEOUT = 3_600_000L;
-    private static final BlockPos RECOVERY = new BlockPos(1, 2, 1);
-    private static final BlockPos HOME = new BlockPos(2, 2, 2);
-    private static final BlockPos ARENA = new BlockPos(3, 2, 3);
     private static final BlockPos NEW_ARENA = new BlockPos(3, 2, 1);
     private static final BlockPos ELSEWHERE = new BlockPos(1, 2, 3);
 
@@ -74,13 +59,13 @@ public final class OccasionRecoveryGameTest {
      */
     @AtlantisGameTest(batch = BATCH)
     public static void aSaveFromBeforeTheOccasionMovesNobody(GameTestHelper helper) {
-        var member = new Member(helper);
+        var member = new OccasionMember(helper);
         var saved = member.save();
         member.join(member.arena());
 
         member.crash(saved);
 
-        member.logInAndAssertAt(HOME);
+        member.logInAndAssertAt(OccasionMember.HOME);
         helper.succeed();
     }
 
@@ -91,12 +76,12 @@ public final class OccasionRecoveryGameTest {
      */
     @AtlantisGameTest(batch = BATCH)
     public static void aMemberAtTheCrashIsRecovered(GameTestHelper helper) {
-        var member = new Member(helper);
+        var member = new OccasionMember(helper);
         member.join(member.arena());
 
         member.crash(member.save());
 
-        member.logInAndAssertAt(RECOVERY);
+        member.logInAndAssertAt(OccasionMember.RECOVERY);
         helper.succeed();
     }
 
@@ -108,7 +93,7 @@ public final class OccasionRecoveryGameTest {
      */
     @AtlantisGameTest(batch = BATCH)
     public static void aMatchThatEndedAfterTheLastSaveIsRecovered(GameTestHelper helper) {
-        var member = new Member(helper);
+        var member = new OccasionMember(helper);
         var occasion = member.join(member.arena());
         var saved = member.save();
         occasion.complete();
@@ -116,7 +101,7 @@ public final class OccasionRecoveryGameTest {
 
         member.crash(saved);
 
-        member.logInAndAssertAt(RECOVERY);
+        member.logInAndAssertAt(OccasionMember.RECOVERY);
         helper.succeed();
     }
 
@@ -127,7 +112,7 @@ public final class OccasionRecoveryGameTest {
      */
     @AtlantisGameTest(batch = BATCH)
     public static void aSaveFromAfterTheOccasionMovesNobody(GameTestHelper helper) {
-        var member = new Member(helper);
+        var member = new OccasionMember(helper);
         member.join(member.arena()).complete();
         member.goTo(ELSEWHERE);
 
@@ -144,13 +129,13 @@ public final class OccasionRecoveryGameTest {
      */
     @AtlantisGameTest(batch = BATCH)
     public static void aStopIsRecoveredOnce(GameTestHelper helper) {
-        var member = new Member(helper);
+        var member = new OccasionMember(helper);
         member.join(member.arena());
         GameTestPlayers.logOut(member.player);
         member.forget();
 
         member.logIn();
-        member.assertAt(RECOVERY);
+        member.assertAt(OccasionMember.RECOVERY);
         member.goTo(ELSEWHERE);
         GameTestPlayers.logOut(member.player);
 
@@ -165,8 +150,8 @@ public final class OccasionRecoveryGameTest {
      */
     @AtlantisGameTest(batch = BATCH)
     public static void aMemberWithoutARecoveryPositionGoesToTheWorldSpawn(GameTestHelper helper) {
-        var member = new Member(helper);
-        member.join(Occasion.builder().newMoment().startPosition(position(helper, ARENA)));
+        var member = new OccasionMember(helper);
+        member.join(Occasion.builder().newMoment().startPosition(OccasionMember.position(helper, OccasionMember.ARENA)));
 
         member.crash(member.save());
 
@@ -181,12 +166,12 @@ public final class OccasionRecoveryGameTest {
      */
     @AtlantisGameTest(batch = BATCH)
     public static void aMemberThatWasNotMovedStays(GameTestHelper helper) {
-        var member = new Member(helper);
+        var member = new OccasionMember(helper);
         member.join(Occasion.builder().newMoment());
 
         member.crash(member.save());
 
-        member.logInAndAssertAt(HOME);
+        member.logInAndAssertAt(OccasionMember.HOME);
         helper.succeed();
     }
 
@@ -197,7 +182,7 @@ public final class OccasionRecoveryGameTest {
      */
     @AtlantisGameTest(batch = BATCH)
     public static void aRelogKeepsAMember(GameTestHelper helper) {
-        var member = new Member(helper);
+        var member = new OccasionMember(helper);
         member.join(member.arena());
         member.goTo(ELSEWHERE);
         GameTestPlayers.logOut(member.player);
@@ -216,10 +201,10 @@ public final class OccasionRecoveryGameTest {
      */
     @AtlantisGameTest(batch = BATCH)
     public static void anArenaThatIsBuiltAgainKeepsThePlayer(GameTestHelper helper) {
-        var member = new Member(helper);
+        var member = new OccasionMember(helper);
         member.join(member.arena());
         member.crash(member.save());
-        var again = Occasion.builder().recoveryPosition(position(helper, RECOVERY)).newMoment().build().newMoment().startPosition(position(helper, NEW_ARENA)).timeout(LONG_TIMEOUT);
+        var again = Occasion.builder().recoveryPosition(OccasionMember.position(helper, OccasionMember.RECOVERY)).newMoment().build().newMoment().startPosition(OccasionMember.position(helper, NEW_ARENA)).timeout(OccasionMember.LONG_TIMEOUT);
         member.build(again).gotoMoment(1);
 
         member.logIn();
@@ -238,7 +223,7 @@ public final class OccasionRecoveryGameTest {
      */
     @AtlantisGameTest(batch = BATCH)
     public static void aQueueDoesNotKeepThePlayerAndSeesTheLogin(GameTestHelper helper) {
-        var member = new Member(helper);
+        var member = new OccasionMember(helper);
         var logins = new AtomicInteger();
         member.join(member.arena());
         var queue = Occasion.builder()
@@ -249,7 +234,7 @@ public final class OccasionRecoveryGameTest {
         member.crash(member.save());
 
         member.logIn();
-        member.assertAt(RECOVERY);
+        member.assertAt(OccasionMember.RECOVERY);
         helper.assertValueEqual(logins.get(), 1, "LOG_IN handler calls of the queue");
 
         helper.startSequence()
@@ -267,8 +252,8 @@ public final class OccasionRecoveryGameTest {
      */
     @AtlantisGameTest(batch = BATCH)
     public static void aLevelThatIsGoneGivesTheWorldSpawn(GameTestHelper helper) {
-        var member = new Member(helper);
-        member.join(Occasion.builder().recoveryPosition(LevelPosition.of("atlantis:gone_lobby", 0, 64, 0)).newMoment().startPosition(position(helper, ARENA)));
+        var member = new OccasionMember(helper);
+        member.join(Occasion.builder().recoveryPosition(LevelPosition.of("atlantis:gone_lobby", 0, 64, 0)).newMoment().startPosition(OccasionMember.position(helper, OccasionMember.ARENA)));
 
         member.crash(member.save());
 
@@ -284,9 +269,9 @@ public final class OccasionRecoveryGameTest {
      */
     @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
     public static void aStoredLevelThatIsNotLoadedGivesTheWorldSpawnOnce(GameTestHelper helper) {
-        var member = new Member(helper);
+        var member = new OccasionMember(helper);
         var key = ResourceKey.create(Registries.DIMENSION, ResourceLocation.fromNamespaceAndPath("atlantis", "stored_lobby_" + UUID.randomUUID().toString().substring(0, 8)));
-        member.join(Occasion.builder().recoveryPosition(LevelPosition.of(key.location().toString(), 0.5, 64, 0.5)).newMoment().startPosition(position(helper, ARENA)));
+        member.join(Occasion.builder().recoveryPosition(LevelPosition.of(key.location().toString(), 0.5, 64, 0.5)).newMoment().startPosition(OccasionMember.position(helper, OccasionMember.ARENA)));
         member.crash(member.save());
         StoredLevels.put(key, "atlantis:superflat", null, true);
 
@@ -324,8 +309,8 @@ public final class OccasionRecoveryGameTest {
         var previous = settings.isRuntimeDimensionTypesEnabled();
         settings.setRuntimeDimensionTypesEnabled(true);
         GameTestWaits.atTheEnd(helper, () -> settings.setRuntimeDimensionTypesEnabled(previous));
-        var member = new Member(helper);
-        var occasion = member.join(Occasion.builder().recoveryPosition(LevelPosition.of(type.toString(), 0.5, 64, 0.5)).newMoment().startPosition(position(helper, ARENA)));
+        var member = new OccasionMember(helper);
+        var occasion = member.join(Occasion.builder().recoveryPosition(LevelPosition.of(type.toString(), 0.5, 64, 0.5)).newMoment().startPosition(OccasionMember.position(helper, OccasionMember.ARENA)));
         var saved = member.save();
         var overworld = helper.getLevel().registryAccess().registryOrThrow(Registries.DIMENSION_TYPE).getOrThrow(BuiltinDimensionTypes.OVERWORLD);
         var created = RuntimeDimensionTypes.add(type, overworld).thenCompose(holder -> RuntimeLevels.create(RuntimeLevelSpec.builder(key)
@@ -366,17 +351,17 @@ public final class OccasionRecoveryGameTest {
      */
     @AtlantisGameTest(batch = BATCH)
     public static void aDeadMemberIsRecoveredAtTheLogin(GameTestHelper helper) {
-        var member = new Member(helper);
+        var member = new OccasionMember(helper);
         member.join(member.arena());
         member.player.setHealth(0);
         member.crash(member.save());
 
         member.logIn();
         helper.assertTrue(member.player.isDeadOrDying(), "the player is not dead after the login");
-        member.assertAt(RECOVERY);
+        member.assertAt(OccasionMember.RECOVERY);
 
         member.respawn();
-        member.assertNotAt(ARENA);
+        member.assertNotAt(OccasionMember.ARENA);
         GameTestPlayers.logOut(member.player);
         helper.succeed();
     }
@@ -388,16 +373,16 @@ public final class OccasionRecoveryGameTest {
      */
     @AtlantisGameTest(batch = BATCH)
     public static void aDeadMemberIsSentBackAfterATeardown(GameTestHelper helper) {
-        var member = new Member(helper);
+        var member = new OccasionMember(helper);
         member.join(member.arena());
         member.player.setHealth(0);
 
         member.forget();
 
         helper.startSequence()
-                .thenWaitUntil(() -> member.assertAt(RECOVERY))
+                .thenWaitUntil(() -> member.assertAt(OccasionMember.RECOVERY))
                 .thenExecute(member::respawn)
-                .thenExecute(() -> member.assertNotAt(ARENA))
+                .thenExecute(() -> member.assertNotAt(OccasionMember.ARENA))
                 .thenExecute(() -> GameTestPlayers.logOut(member.player))
                 .thenSucceed();
     }
@@ -410,14 +395,14 @@ public final class OccasionRecoveryGameTest {
      */
     @AtlantisGameTest(batch = BATCH)
     public static void theOtherOfTwoOccasionsTakesThePlayer(GameTestHelper helper) {
-        var member = new Member(helper);
-        var first = Occasion.builder().recoveryPosition(position(helper, RECOVERY)).newMoment().startPosition(position(helper, NEW_ARENA)).timeout(LONG_TIMEOUT).build().build();
+        var member = new OccasionMember(helper);
+        var first = Occasion.builder().recoveryPosition(OccasionMember.position(helper, OccasionMember.RECOVERY)).newMoment().startPosition(OccasionMember.position(helper, NEW_ARENA)).timeout(OccasionMember.LONG_TIMEOUT).build().build();
         first.addMembers(member.player);
         first.teleportToStart(member.player);
         var second = member.join(member.arena());
 
         var mark = OccasionMark.read(member.player.saveWithoutId(new CompoundTag()));
-        helper.assertValueEqual(mark, new OccasionMark(second.uuid(), position(helper, RECOVERY)), "mark of the player");
+        helper.assertValueEqual(mark, new OccasionMark(second.uuid(), OccasionMember.position(helper, OccasionMember.RECOVERY)), "mark of the player");
         member.crash(member.save());
 
         member.logIn();
@@ -435,10 +420,10 @@ public final class OccasionRecoveryGameTest {
      */
     @AtlantisGameTest(batch = BATCH)
     public static void anEntryComesBeforeTheMark(GameTestHelper helper) {
-        var member = new Member(helper);
+        var member = new OccasionMember(helper);
         var occasion = member.join(member.arena());
         GameTestPlayers.logOut(member.player);
-        occasion.setSpecificRecoveryPosition(member.reference, position(helper, ELSEWHERE));
+        occasion.setSpecificRecoveryPosition(member.reference, OccasionMember.position(helper, ELSEWHERE));
         occasion.complete();
 
         member.logInAndAssertAt(ELSEWHERE);
@@ -453,15 +438,15 @@ public final class OccasionRecoveryGameTest {
      */
     @AtlantisGameTest(batch = BATCH)
     public static void anEntryDoesNotTakeThePlayerOutOfAMatch(GameTestHelper helper) {
-        var member = new Member(helper);
+        var member = new OccasionMember(helper);
         member.join(member.arena());
-        var queue = Occasion.builder().newMoment().timeout(LONG_TIMEOUT).build().build();
+        var queue = Occasion.builder().newMoment().timeout(OccasionMember.LONG_TIMEOUT).build().build();
         queue.addMembers(member.player);
         GameTestPlayers.logOut(member.player);
         queue.complete();
 
         member.logIn();
-        member.assertAt(ARENA);
+        member.assertAt(OccasionMember.ARENA);
         member.goTo(ELSEWHERE);
         GameTestPlayers.logOut(member.player);
         member.logInAndAssertAt(ELSEWHERE);
@@ -477,13 +462,13 @@ public final class OccasionRecoveryGameTest {
      */
     @AtlantisGameTest(batch = BATCH)
     public static void aLaterQueueDoesNotHideAMatch(GameTestHelper helper) {
-        var member = new Member(helper);
+        var member = new OccasionMember(helper);
         member.join(member.arena());
-        member.build(Occasion.builder().recoveryPosition(position(helper, ELSEWHERE)).newMoment());
+        member.build(Occasion.builder().recoveryPosition(OccasionMember.position(helper, ELSEWHERE)).newMoment());
         GameTestPlayers.logOut(member.player);
         putEntry(helper, member.reference, -1);
 
-        member.logInAndAssertAt(ARENA);
+        member.logInAndAssertAt(OccasionMember.ARENA);
         member.forget();
         helper.succeed();
     }
@@ -495,12 +480,12 @@ public final class OccasionRecoveryGameTest {
      */
     @AtlantisGameTest(batch = BATCH)
     public static void aPlayerWithAnEntryGoesToTheStartOfAMatch(GameTestHelper helper) {
-        var member = new Member(helper);
+        var member = new OccasionMember(helper);
         GameTestPlayers.logOut(member.player);
         putEntry(helper, member.reference, -1);
         member.build(member.arena());
 
-        member.logInAndAssertAt(ARENA);
+        member.logInAndAssertAt(OccasionMember.ARENA);
         member.forget();
         helper.succeed();
     }
@@ -513,13 +498,13 @@ public final class OccasionRecoveryGameTest {
      */
     @AtlantisGameTest(batch = BATCH)
     public static void aQueueDoesNotKeepAPlayerWithAnEntry(GameTestHelper helper) {
-        var member = new Member(helper);
+        var member = new OccasionMember(helper);
         var arena = member.join(member.arena());
-        member.build(Occasion.builder().recoveryPosition(position(helper, ELSEWHERE)).newMoment());
+        member.build(Occasion.builder().recoveryPosition(OccasionMember.position(helper, ELSEWHERE)).newMoment());
         GameTestPlayers.logOut(member.player);
         arena.complete();
 
-        member.logInAndAssertAt(RECOVERY);
+        member.logInAndAssertAt(OccasionMember.RECOVERY);
         member.forget();
         helper.succeed();
     }
@@ -532,20 +517,20 @@ public final class OccasionRecoveryGameTest {
      */
     @AtlantisGameTest(batch = BATCH)
     public static void oldEntriesStillWork(GameTestHelper helper) {
-        var again = new Member(helper);
+        var again = new OccasionMember(helper);
         again.join(again.arena());
         GameTestPlayers.logOut(again.player);
         putEntry(helper, again.reference, 2);
-        again.logInAndAssertAt(ARENA);
+        again.logInAndAssertAt(OccasionMember.ARENA);
         again.forget();
 
         putEntry(helper, again.reference, -1);
-        again.logInAndAssertAt(RECOVERY);
+        again.logInAndAssertAt(OccasionMember.RECOVERY);
 
-        var stopped = new Member(helper);
+        var stopped = new OccasionMember(helper);
         GameTestPlayers.logOut(stopped.player);
         putEntry(helper, stopped.reference, 2);
-        stopped.logInAndAssertAt(RECOVERY);
+        stopped.logInAndAssertAt(OccasionMember.RECOVERY);
         helper.succeed();
     }
 
@@ -556,13 +541,13 @@ public final class OccasionRecoveryGameTest {
      */
     @AtlantisGameTest(batch = BATCH)
     public static void aTeardownSendsTheMembersBack(GameTestHelper helper) {
-        var member = new Member(helper);
+        var member = new OccasionMember(helper);
         member.join(member.arena());
 
         member.forget();
 
         helper.startSequence()
-                .thenWaitUntil(() -> member.assertAt(RECOVERY))
+                .thenWaitUntil(() -> member.assertAt(OccasionMember.RECOVERY))
                 .thenExecute(() -> member.goTo(ELSEWHERE))
                 .thenIdle(3)
                 .thenExecute(() -> member.assertAt(ELSEWHERE))
@@ -577,11 +562,11 @@ public final class OccasionRecoveryGameTest {
      */
     @AtlantisGameTest(batch = BATCH)
     public static void aReinitializeThatAddsTheMembersAgainKeepsThem(GameTestHelper helper) {
-        var member = new Member(helper);
+        var member = new OccasionMember(helper);
         member.join(member.arena());
 
         member.forget();
-        var again = member.build(Occasion.builder().recoveryPosition(position(helper, RECOVERY)).newMoment().startPosition(position(helper, NEW_ARENA)));
+        var again = member.build(Occasion.builder().recoveryPosition(OccasionMember.position(helper, OccasionMember.RECOVERY)).newMoment().startPosition(OccasionMember.position(helper, NEW_ARENA)));
 
         helper.startSequence()
                 .thenIdle(3)
@@ -600,14 +585,14 @@ public final class OccasionRecoveryGameTest {
      */
     @AtlantisGameTest(batch = BATCH)
     public static void aPlayerWhoLeavesRightAfterATeardownIsRecovered(GameTestHelper helper) {
-        var member = new Member(helper);
+        var member = new OccasionMember(helper);
         member.join(member.arena());
         member.forget();
         GameTestPlayers.logOut(member.player);
 
         helper.startSequence()
                 .thenIdle(3)
-                .thenExecute(() -> member.logInAndAssertAt(RECOVERY))
+                .thenExecute(() -> member.logInAndAssertAt(OccasionMember.RECOVERY))
                 .thenSucceed();
     }
 
@@ -619,7 +604,7 @@ public final class OccasionRecoveryGameTest {
      */
     @AtlantisGameTest(batch = BATCH)
     public static void aCopyOfAnOfflinePlayerKeepsTheMark(GameTestHelper helper) {
-        var member = new Member(helper);
+        var member = new OccasionMember(helper);
         var occasion = member.join(member.arena());
         member.crash(member.save());
         var copy = new ServerPlayer(member.server, helper.getLevel(), member.profile, ClientInformation.createDefault());
@@ -627,7 +612,7 @@ public final class OccasionRecoveryGameTest {
         member.server.getPlayerList().load(copy);
         var mark = OccasionMark.read(copy.saveWithoutId(new CompoundTag()));
 
-        helper.assertValueEqual(mark, new OccasionMark(occasion.uuid(), position(helper, RECOVERY)), "mark that the copy saves");
+        helper.assertValueEqual(mark, new OccasionMark(occasion.uuid(), OccasionMember.position(helper, OccasionMember.RECOVERY)), "mark that the copy saves");
         helper.succeed();
     }
 
@@ -638,7 +623,7 @@ public final class OccasionRecoveryGameTest {
      */
     @AtlantisGameTest(batch = BATCH)
     public static void oldDataOfAnOnlinePlayerBringsBackNoMark(GameTestHelper helper) {
-        var member = new Member(helper);
+        var member = new OccasionMember(helper);
         var occasion = member.join(member.arena());
         var old = member.player.saveWithoutId(new CompoundTag());
         occasion.complete();
@@ -658,12 +643,12 @@ public final class OccasionRecoveryGameTest {
      */
     @AtlantisGameTest(batch = BATCH)
     public static void aRespawnKeepsTheMark(GameTestHelper helper) {
-        var member = new Member(helper);
+        var member = new OccasionMember(helper);
         var occasion = member.join(member.arena());
 
         member.respawn();
 
-        helper.assertValueEqual(OccasionMark.read(member.player.saveWithoutId(new CompoundTag())), new OccasionMark(occasion.uuid(), position(helper, RECOVERY)), "mark after the respawn");
+        helper.assertValueEqual(OccasionMark.read(member.player.saveWithoutId(new CompoundTag())), new OccasionMark(occasion.uuid(), OccasionMember.position(helper, OccasionMember.RECOVERY)), "mark after the respawn");
         GameTestPlayers.logOut(member.player);
         member.forget();
         helper.succeed();
@@ -680,7 +665,7 @@ public final class OccasionRecoveryGameTest {
     private static void putEntry(GameTestHelper helper, PlayerReference reference, int number) {
         var server = helper.getLevel().getServer();
         var file = WorldFiles.folder(server).resolve("occasions.json");
-        var target = position(helper, RECOVERY);
+        var target = OccasionMember.position(helper, OccasionMember.RECOVERY);
         var entry = """
                 {"a": %d, "b": {"level": "%s", "position": {"x": %s, "y": %s, "z": %s, "xRot": 0.0, "yRot": 0.0}}}
                 """.formatted(number, target.levelKey().location(), target.x(), target.y(), target.z());
@@ -696,191 +681,5 @@ public final class OccasionRecoveryGameTest {
         }
 
         OccasionRecovery.load(server);
-    }
-
-    /**
-     * Creates a level position at the center of a block in the test structure.
-     *
-     * @param helper the GameTest helper
-     * @param relative the block position, relative to the test structure
-     * @return the level position at the horizontal center of the block
-     */
-    private static LevelPosition position(GameTestHelper helper, BlockPos relative) {
-        var absolute = helper.absolutePos(relative);
-        return LevelPosition.of(ConfigurableLevel.of(helper.getLevel()), new LocalPosition(absolute.getX() + 0.5, absolute.getY(), absolute.getZ() + 0.5));
-    }
-
-    /**
-     * A player of a test, who starts at {@link #HOME}, and the addon that builds the occasions of the test.
-     */
-    private static final class Member {
-
-        private final GameTestHelper helper;
-        private final MinecraftServer server;
-        private final GameProfile profile = new GameProfile(UUID.randomUUID(), "test-mock-player");
-        private final PlayerReference reference = PlayerReference.get(this.profile.getId());
-        private final String addon = "occasion_recovery_" + this.profile.getId().toString().substring(0, 8);
-        private ServerPlayer player;
-
-        /**
-         * Logs the player in.
-         *
-         * @param helper the GameTest helper
-         */
-        Member(GameTestHelper helper) {
-            this.helper = helper;
-            this.server = helper.getLevel().getServer();
-            this.player = GameTestPlayers.mock(helper, this.profile);
-            this.goTo(HOME);
-        }
-
-        /**
-         * @return the builder of an occasion with one moment, which starts at {@link #ARENA}
-         */
-        Moment.Builder arena() {
-            return Occasion.builder().recoveryPosition(position(this.helper, RECOVERY)).newMoment().startPosition(position(this.helper, ARENA));
-        }
-
-        /**
-         * Builds an occasion as the addon and adds the player.
-         *
-         * @param moment the builder of the last moment of the occasion
-         * @return the occasion
-         */
-        Occasion build(Moment.Builder moment) {
-            var occasion = AddonOwnership.runAs(this.addon, () -> moment.timeout(LONG_TIMEOUT).build().build());
-            occasion.addMembers(this.reference);
-            return occasion;
-        }
-
-        /**
-         * Builds an occasion, adds the player and teleports them to the start.
-         *
-         * @param moment the builder of the last moment of the occasion
-         * @return the occasion
-         */
-        Occasion join(Moment.Builder moment) {
-            var occasion = this.build(moment);
-            occasion.teleportToStart(this.player);
-            return occasion;
-        }
-
-        /**
-         * Teleports the player.
-         *
-         * @param relative the block position, relative to the test structure
-         */
-        void goTo(BlockPos relative) {
-            position(this.helper, relative).teleport(this.player);
-        }
-
-        /**
-         * Saves the players as an autosave does.
-         *
-         * @return the player file
-         */
-        byte[] save() {
-            this.server.getPlayerList().saveAll();
-            try {
-                return Files.readAllBytes(this.file());
-            } catch (IOException e) {
-                throw new UncheckedIOException(e);
-            }
-        }
-
-        /**
-         * Simulates a crash: the player is gone, the occasions of the addon are forgotten, and the player file is the one of
-         * the last save.
-         *
-         * @param saved the player file of the last save
-         */
-        void crash(byte[] saved) {
-            GameTestPlayers.logOut(this.player);
-            this.forget();
-            try {
-                Files.write(this.file(), saved);
-            } catch (IOException e) {
-                throw new UncheckedIOException(e);
-            }
-        }
-
-        /**
-         * Tears the addon down, which discards its occasions.
-         */
-        void forget() {
-            var context = AddonContext.detach(this.addon);
-            if (context != null) {
-                context.teardown();
-            }
-        }
-
-        /**
-         * Logs the player in again.
-         */
-        void logIn() {
-            this.player = GameTestPlayers.mock(this.helper, this.profile);
-        }
-
-        /**
-         * Respawns the player as the button of the death screen does.
-         */
-        void respawn() {
-            this.player = this.server.getPlayerList().respawn(this.player, false, Entity.RemovalReason.KILLED);
-            this.player.connection.player = this.player;
-        }
-
-        /**
-         * Logs the player in, checks where they are, and logs them out.
-         *
-         * @param relative the expected block position, relative to the test structure
-         */
-        void logInAndAssertAt(BlockPos relative) {
-            this.logIn();
-            this.assertAt(relative);
-            GameTestPlayers.logOut(this.player);
-        }
-
-        /**
-         * Logs the player in, checks that they are at the world spawn, and logs them out.
-         */
-        void logInAndAssertAtSpawn() {
-            this.logIn();
-            this.assertAtSpawn();
-            GameTestPlayers.logOut(this.player);
-        }
-
-        /**
-         * Fails the test if the player is not at the world spawn.
-         */
-        void assertAtSpawn() {
-            var spawn = ServerUtils.spawnPoint().position().getBlockPos();
-            this.helper.assertTrue(this.player.blockPosition().equals(spawn), "player is at " + this.player.blockPosition() + ", not at the spawn " + spawn);
-        }
-
-        /**
-         * Fails the test if the player is not in the block.
-         *
-         * @param relative the expected block position, relative to the test structure
-         */
-        void assertAt(BlockPos relative) {
-            var expected = this.helper.absolutePos(relative);
-            this.helper.assertTrue(this.player.blockPosition().equals(expected), "player is at " + this.player.blockPosition() + ", not " + expected);
-        }
-
-        /**
-         * Fails the test if the player is in the block.
-         *
-         * @param relative the block position, relative to the test structure
-         */
-        void assertNotAt(BlockPos relative) {
-            this.helper.assertFalse(this.player.blockPosition().equals(this.helper.absolutePos(relative)), "player is still at " + this.player.blockPosition());
-        }
-
-        /**
-         * @return the file with the saved data of the player
-         */
-        private Path file() {
-            return this.server.getWorldPath(LevelResource.PLAYER_DATA_DIR).resolve(this.profile.getId() + ".dat");
-        }
     }
 }

@@ -3,6 +3,7 @@ package de.waterdu.atlantis.occasion;
 import com.google.common.collect.Sets;
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.Settings;
+import de.waterdu.atlantis.Strings;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
@@ -11,10 +12,13 @@ import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.util.config.Key;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import de.waterdu.atlantis.util.level.LevelPosition;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.InteractionResult;
 import org.jetbrains.annotations.ApiStatus;
+import org.jetbrains.annotations.VisibleForTesting;
 import org.jspecify.annotations.Nullable;
 
 import java.util.HashMap;
@@ -179,7 +183,8 @@ public final class OccasionManager {
      * Stops an occasion at once, for example because the addon that built it is torn down. No callback runs, and the boss
      * bars of its current moment are hidden. At the next tick, the online members that the occasion moved go to their
      * recovery positions, unless an occasion moves them again by then, for example because the setup of a reload added
-     * them. Offline members go there at their next login.
+     * them. Offline members go there at their next login. An occasion of an {@link OccasionType} resumes at the next tick if
+     * the type is registered again by then.
      *
      * @param occasion the occasion to stop
      */
@@ -188,19 +193,34 @@ public final class OccasionManager {
             return;
         }
 
+        OccasionManager.sendBackLater(occasion);
+        if (occasion.type() != null && occasion.active()) {
+            OccasionResumes.discard(occasion);
+        }
+
+        OccasionManager.drop(occasion);
+    }
+
+    /**
+     * Sends the online members that the occasion moved back at the next {@link #sendBack()}.
+     *
+     * @param occasion the occasion that ends
+     */
+    static void sendBackLater(Occasion occasion) {
         for (var reference : occasion.membersDirect()) {
             if (OccasionManager.movingOccasion(reference) == occasion && reference.entity() != null) {
                 SENT_BACK.putIfAbsent(reference, occasion.mark(reference));
             }
         }
+    }
 
-        OCCASIONS.remove(occasion);
-        UUID_MAP.remove(occasion.uuid(), occasion);
-
-        for (var reference : occasion.membersDirect()) {
-            OccasionManager.removePlayer(reference, occasion);
-        }
-
+    /**
+     * Unregisters an occasion and hides the boss bars of its current moment. No callback runs, and no member is teleported.
+     *
+     * @param occasion the occasion
+     */
+    static void drop(Occasion occasion) {
+        OccasionManager.remove(occasion);
         var moment = occasion.currentMoment();
         if (moment != null) {
             moment.reset();
@@ -209,7 +229,8 @@ public final class OccasionManager {
 
     /**
      * Writes the mark of the player into its data at each save, so that the data tells where the player goes if the
-     * occasion does not run at the next login. A player that no occasion moved gets no mark. An error is logged and never
+     * occasion does not run at the next login. A player that no occasion moved gets no mark. The mark of an occasion that waits
+     * comes first, because the player still has what that occasion gave them, also in a queue. An error is logged and never
      * stops the save of the player.
      *
      * @param reference the player
@@ -219,8 +240,10 @@ public final class OccasionManager {
     @ApiStatus.Internal
     public static void saveMark(PlayerReference reference, @Nullable OccasionMark loaded, CompoundTag data) {
         try {
-            var occasion = OccasionManager.movingOccasion(reference);
-            var mark = occasion != null ? occasion.mark(reference) : SENT_BACK.getOrDefault(reference, loaded);
+            var waiting = OccasionResumes.mark(reference);
+            var occasion = waiting != null ? null : OccasionManager.movingOccasion(reference);
+            var kept = waiting != null ? waiting : SENT_BACK.getOrDefault(reference, loaded);
+            var mark = occasion != null && !occasion.awaits(reference) ? occasion.mark(reference) : kept;
             if (mark != null) {
                 mark.write(data);
             }
@@ -241,15 +264,15 @@ public final class OccasionManager {
     }
 
     /**
-     * Finds an active occasion of the player that passes a check. The occasion that the player joined last comes first, and
-     * the others have no order.
+     * Finds an active occasion of the player that passes a check and does not wait for its members. The occasion that
+     * the player joined last comes first, and the others have no order.
      *
      * @param reference the player
      * @param check the check
      * @return the occasion, or {@code null} if no active occasion of the player passes
      */
     private static @Nullable Occasion activeOccasion(PlayerReference reference, Predicate<Occasion> check) {
-        Predicate<Occasion> valid = occasion -> occasion.active() && occasion.isMember(reference) && check.test(occasion);
+        Predicate<Occasion> valid = occasion -> occasion.active() && !occasion.waiting() && occasion.isMember(reference) && check.test(occasion);
         var latest = OccasionManager.getFor(reference);
         if (latest != null && valid.test(latest)) {
             return latest;
@@ -266,7 +289,9 @@ public final class OccasionManager {
     /**
      * Brings a player who logs in out of an arena that they are no longer part of. An entry in {@link OccasionRecovery}
      * comes before the mark in the player data, which it replaces. An entry is dropped if an occasion that runs has a place
-     * for the player, for example because the player was removed from a queue while offline and is still in a match.
+     * for the player, for example because the player was removed from a queue while offline and is still in a match. A player
+     * who already went to the recovery position and waited there is not teleported again. A member
+     * of an occasion that waits goes to its recovery position, and one who comes back after it resumed goes to its start.
      *
      * @param reference the player
      * @param loaded the mark from the player data, or {@code null} if it has none
@@ -274,17 +299,95 @@ public final class OccasionManager {
     static void recoverAtLogin(PlayerReference reference, @Nullable OccasionMark loaded) {
         SENT_BACK.remove(reference);
         var entry = OccasionRecovery.pop(reference);
+        if (OccasionManager.welcomeLate(reference, loaded) || OccasionManager.welcomeWaiting(reference, loaded, entry == null ? null : entry.getB())) {
+            return;
+        }
+
         if (entry != null && entry.getA() < 0) {
             if (!OccasionManager.returnToOccasion(reference, loaded)) {
-                OccasionRecovery.restore(reference, entry.getB());
+                if (loaded == null || !loaded.recovered()) {
+                    OccasionRecovery.restore(reference, entry.getB());
+                }
+
+                OccasionManager.sentBack(reference, loaded);
             }
 
             return;
         }
 
         var mark = entry != null ? new OccasionMark(null, entry.getB()) : loaded;
-        if (mark != null) {
-            OccasionManager.recover(reference, mark);
+        if (mark == null) {
+            return;
+        }
+
+        OccasionManager.recover(reference, mark);
+        if (mark.type() != null && !OccasionManager.isIn(reference)) {
+            reference.send(Strings.Occasion.Ended.warning());
+        }
+    }
+
+    /**
+     * Brings a member who was not online when their occasion resumed to its start position.
+     *
+     * @param reference the player
+     * @param loaded the mark from the player data, or {@code null} if it has none
+     * @return {@code true} if the player is at the start position
+     */
+    private static boolean welcomeLate(PlayerReference reference, @Nullable OccasionMark loaded) {
+        var occasion = OccasionManager.activeOccasion(reference, candidate -> candidate.awaits(reference));
+        if (occasion == null || !occasion.welcomeLate(reference)) {
+            return false;
+        }
+
+        OccasionManager.sentBack(reference, loaded);
+        return true;
+    }
+
+    /**
+     * Brings a member of an occasion that waits to its recovery position. If an occasion that runs has a place for the player,
+     * they leave the one that waits instead.
+     *
+     * @param reference the player
+     * @param loaded the mark from the player data, or {@code null} if it has none
+     * @param removed the recovery position of an occasion that the player was removed from while offline, or {@code null}
+     * @return {@code true} if an occasion waits for the player
+     */
+    private static boolean welcomeWaiting(PlayerReference reference, @Nullable OccasionMark loaded, @Nullable LevelPosition removed) {
+        if (OccasionManager.hasPlace(reference)) {
+            OccasionResumes.leave(reference);
+            return false;
+        }
+
+        return OccasionResumes.welcome(reference, loaded, removed);
+    }
+
+    /**
+     * Checks if an occasion that runs has a place for a player.
+     *
+     * @param reference the player
+     * @return {@code true} if the player is a member of such an occasion
+     */
+    static boolean hasPlace(PlayerReference reference) {
+        return OccasionManager.activeOccasion(reference, occasion -> occasion.hasPlaceFor(reference)) != null;
+    }
+
+    /**
+     * Calls {@link OccasionType#onSentBack} for an online player whose saved data is from an occasion that they are not in any
+     * more. Does nothing if the occasion has no type, the type is not registered, or the player is still a member.
+     *
+     * @param reference the player
+     * @param mark the mark from the saved data, or {@code null} if it has none
+     */
+    static void sentBack(PlayerReference reference, @Nullable OccasionMark mark) {
+        var type = mark == null ? null : OccasionType.find(mark.type());
+        var player = reference.entity();
+        if (type == null || player == null) {
+            return;
+        }
+
+        var occasion = mark.occasion() == null ? null : OccasionManager.getFor(mark.occasion());
+        if (occasion == null || !occasion.isMember(reference)) {
+            type.sentBack(player);
         }
     }
 
@@ -304,6 +407,7 @@ public final class OccasionManager {
         }
 
         if (loaded == null || !occasion.uuid().equals(loaded.occasion())) {
+            OccasionManager.sentBack(reference, loaded);
             occasion.teleportToStart(reference);
         }
 
@@ -313,8 +417,9 @@ public final class OccasionManager {
     /**
      * Applies a mark to an online player. A member of the occasion of the mark stays where they are. A member of another
      * occasion that moves them, for example because the addon built it again, goes to the start of its current moment.
-     * Any other player goes to the recovery position. A recovery position alone also counts as an occasion that moves its
-     * members: a player whom an addon adds to a queue with a recovery position before the login stays in the old arena.
+     * Any other player goes to the recovery position, unless they already went there and waited for the occasion. A recovery
+     * position alone also counts as an occasion that moves its members: a player whom an addon adds to a queue with a recovery
+     * position before the login stays in the old arena.
      *
      * @param reference the player
      * @param mark the mark
@@ -327,12 +432,17 @@ public final class OccasionManager {
 
         var occasion = OccasionManager.movingOccasion(reference);
         if (occasion != null) {
+            OccasionManager.sentBack(reference, mark);
             occasion.teleportToStart(reference);
             return;
         }
 
-        var recovery = mark.recovery();
-        OccasionRecovery.restore(reference, recovery != null ? recovery : ServerUtils.spawnPoint());
+        if (!mark.recovered()) {
+            var recovery = mark.recovery();
+            OccasionRecovery.restore(reference, recovery != null ? recovery : ServerUtils.spawnPoint());
+        }
+
+        OccasionManager.sentBack(reference, mark);
     }
 
     /**
@@ -342,10 +452,73 @@ public final class OccasionManager {
     private static void sendBack() {
         for (var reference : List.copyOf(SENT_BACK.keySet())) {
             var mark = SENT_BACK.remove(reference);
-            if (mark != null && reference.entity() != null) {
+            if (mark != null && reference.entity() != null && !OccasionManager.welcomeWaiting(reference, mark, null)) {
                 OccasionManager.recover(reference, mark);
             }
         }
+    }
+
+    /**
+     * Reads the checkpoints of the occasions of the last run. If the stop of an earlier world in this process did not reach its
+     * end, first forgets that world. Atlantis calls this before {@code SERVER_STARTING}.
+     *
+     * @param server the server that starts
+     */
+    @ApiStatus.Internal
+    public static void onServerStarting(MinecraftServer server) {
+        if (OccasionCheckpoints.isStopped()) {
+            OccasionManager.onServerStopped();
+        }
+
+        OccasionResumes.clear();
+        OccasionCheckpoints.load(server).forEach(OccasionResumes::add);
+    }
+
+    /**
+     * Builds the occasions of the last run whose type is registered, so that they wait before the first player logs in.
+     * Atlantis calls this after {@code SERVER_STARTED}.
+     */
+    @ApiStatus.Internal
+    public static void onServerStarted() {
+        OccasionResumes.build();
+    }
+
+    /**
+     * Saves the exact state of each occasion of a type. Atlantis calls this after {@code SERVER_STOPPING}, before the logouts
+     * of the players. An error is logged, so that the stop goes on. A server that an error stops still counts as running here.
+     *
+     * @param server the server that stops
+     */
+    @ApiStatus.Internal
+    public static void onServerStopping(MinecraftServer server) {
+        try {
+            OccasionCheckpoints.onServerStopping(server.isRunning());
+        } catch (RuntimeException e) {
+            AtlantisLogger.error("Failed to save the occasions at the stop of the server", e);
+        }
+    }
+
+    /**
+     * Does what a crash and a start of the server do to one occasion of a type: forgets it, and reads its checkpoint from the
+     * disk. Use it only in tests. The test must log the members out before.
+     *
+     * @param occasion the occasion
+     * @param server the server
+     * @return {@code true} if the disk had a checkpoint
+     */
+    @ApiStatus.Internal
+    @VisibleForTesting
+    public static boolean crash(Occasion occasion, MinecraftServer server) {
+        var checkpoints = OccasionCheckpoints.load(server);
+        OccasionResumes.release(occasion);
+        OccasionManager.drop(occasion);
+        for (var checkpoint : checkpoints) {
+            if (checkpoint.uuid().equals(occasion.uuid())) {
+                OccasionResumes.add(checkpoint);
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -357,6 +530,28 @@ public final class OccasionManager {
         UUID_MAP.clear();
         PLAYER_MAP.clear();
         SENT_BACK.clear();
+        OccasionResumes.clear();
+        OccasionCheckpoints.onServerStopped();
+    }
+
+    /**
+     * @return {@code true} if an occasion of a type runs
+     */
+    static boolean runsTyped() {
+        return OCCASIONS.stream().anyMatch(occasion -> occasion.type() != null && occasion.active() && !occasion.waiting());
+    }
+
+    /**
+     * Adds the checkpoint of each occasion of a type that runs.
+     *
+     * @param checkpoints the list to add to
+     */
+    static void collectCheckpoints(List<OccasionCheckpoint> checkpoints) {
+        for (var occasion : OCCASIONS) {
+            if (occasion.type() != null && occasion.active() && !occasion.waiting()) {
+                checkpoints.add(occasion.snapshot());
+            }
+        }
     }
 
     /**
@@ -409,6 +604,16 @@ public final class OccasionManager {
     }
 
     /**
+     * Records that the player is a member of an occasion that was built again, unless they are in another occasion now.
+     *
+     * @param reference the player
+     * @param occasion the occasion
+     */
+    static void addPlayerIfFree(PlayerReference reference, Occasion occasion) {
+        PLAYER_MAP.putIfAbsent(reference, occasion);
+    }
+
+    /**
      * Removes the record of the occasion of the player, if it is this occasion. A later occasion of the player stays.
      *
      * @param reference the player
@@ -419,10 +624,12 @@ public final class OccasionManager {
     }
 
     /**
-     * Sends the members of discarded occasions back with {@link #sendBack()}, then ticks every occasion. Removes each
+     * Resumes the occasions that waited long enough with {@link OccasionResumes#tick()}, sends the members of discarded
+     * occasions that did not resume back with {@link #sendBack()}, then ticks every occasion. Removes each
      * occasion that is completed and does not repeat, together with the player mappings of its members.
      */
     static void tick() {
+        OccasionResumes.tick();
         OccasionManager.sendBack();
 
         OCCASIONS.removeIf(occasion -> {

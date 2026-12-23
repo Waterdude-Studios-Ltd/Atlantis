@@ -30,16 +30,17 @@ public enum CellKind {
     ),
 
     /**
-     * The first run of a crash cell: the server puts the player into the arena of an occasion and saves. The runner then
-     * kills both processes, so the client side does not end.
+     * The first run of a crash cell: the server puts the player into the arena of an occasion with a type and saves. The
+     * runner then kills both processes, so the client side does not end.
      */
     CRASH(List.of(Steps.ARENA, Steps.ARENA_SAVED), CellKind.joinSteps()),
 
     /**
-     * The second run of a crash cell, in the same world and without the occasion: the server checks that the player went
-     * from the arena to the recovery position, and then does the steps of a {@link #PAIR}, but does not turn the addon off.
+     * The second run of a crash cell, in the same world: the server checks that the player went from the arena to the recovery
+     * position and back when the occasion resumed, and then does the steps of a {@link #PAIR}, but does not turn the addon
+     * off.
      */
-    CRASHED(List.of(Steps.ARENA_KEPT, Steps.RECOVERED, Steps.HANDSHAKE, Steps.TO_SERVER, Steps.REQUEST, Steps.SYNCED_SET, Steps.HELD), CellKind.joinSteps()),
+    CRASHED(List.of(Steps.ARENA_KEPT, Steps.RECOVERED, Steps.RESUMED, Steps.HANDSHAKE, Steps.TO_SERVER, Steps.REQUEST, Steps.SYNCED_SET, Steps.HELD), CellKind.joinSteps()),
 
     /**
      * Single player: the client checks that no world opens while an addon is incomplete and the setting for it is on.
@@ -49,17 +50,18 @@ public enum CellKind {
     SINGLE(List.of(Steps.STATIC_LEVEL, Steps.HANDSHAKE, Steps.TO_SERVER, Steps.REQUEST, Steps.SYNCED_SET, Steps.HELD), Stream.concat(Stream.of(Steps.SAVED_WORLD_REFUSED, Steps.NEW_WORLD_REFUSED, Steps.OPTIMIZE_REFUSED, Steps.LOADED_WORLD_REFUSED), CellKind.joinSteps().stream()).toList()),
 
     /**
-     * The first run of a reopen cell: as {@link #CRASH}, in the world that the client of {@link #SINGLE} creates.
+     * The first run of a reopen cell: as {@link #CRASH}, in the world that the client of {@link #SINGLE} creates. The occasion
+     * of the player has no type, and one with a type and without members runs next to it.
      */
     REOPEN(List.of(Steps.STATIC_LEVEL, Steps.ARENA, Steps.ARENA_SAVED), CellKind.joinSteps()),
 
     /**
      * The second run of a reopen cell: the client opens the world of the first run from the disk. The server side checks the
-     * recovery as in {@link #CRASHED}, gives the host an item, does the steps of {@link #RECONFIGURE}, and checks that the
-     * host still has exactly that item.
+     * recovery of the player and that the occasion with a type resumed, gives the host an item, does the steps of
+     * {@link #RECONFIGURE}, and checks that the host still has exactly that item.
      */
     REOPENED(
-            List.of(Steps.STATIC_LEVEL, Steps.ARENA_KEPT, Steps.RECOVERED, Steps.HANDSHAKE, Steps.TO_SERVER, Steps.REQUEST, Steps.SYNCED_SET, Steps.RECONFIGURE, Steps.CLIENT_KEPT, Steps.HOST_KEPT, Steps.SYNCED_AFTER_RECONFIGURE, Steps.HELD),
+            List.of(Steps.STATIC_LEVEL, Steps.ARENA_KEPT, Steps.RECOVERED, Steps.RESUMED, Steps.HANDSHAKE, Steps.TO_SERVER, Steps.REQUEST, Steps.SYNCED_SET, Steps.RECONFIGURE, Steps.CLIENT_KEPT, Steps.HOST_KEPT, Steps.SYNCED_AFTER_RECONFIGURE, Steps.HELD),
             RECONFIGURE.clientSteps
     ),
 
@@ -133,6 +135,13 @@ public enum CellKind {
      */
     public boolean singlePlayer() {
         return this == SINGLE || this == REOPEN || this == REOPENED;
+    }
+
+    /**
+     * @return {@code true} for a kind of a crash or a reopen cell, whose server runs an occasion with a type
+     */
+    public boolean crashes() {
+        return this == CRASH || this == CRASHED || this == REOPEN || this == REOPENED;
     }
 
     /**

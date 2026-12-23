@@ -2074,9 +2074,9 @@ match.teleportAllToStart();
 - **A stop and a crash of the server need no code.** Each save of the player data holds the recovery position next to the
   position of the player. At the next login, the player goes there if the occasion does not run any more. This also covers
   a match that ended after the last save before a crash.
-- **To keep the players after a restart, add them again.** Build the occasion in a `SERVER_STARTED` listener and call
-  `addMembers` with their `PlayerReference`. A player who then logs in and stood in an arena goes to the start position of
-  the current moment.
+- **To keep the players after a restart, use a type** (see below), or add them again yourself: build the occasion in a
+  `SERVER_STARTED` listener and call `addMembers` with their `PlayerReference`. A player who then logs in and stood in an
+  arena goes to the start position of the current moment.
 - **A teardown sends the online members back.** After an unload, or a reload whose setup failed, they go to their recovery
   positions at the next tick. No callback of the occasion runs. If the setup of a reinit or reload adds them to a new
   occasion that moves them, they go to the start position of its current moment. The new occasion must have a start
@@ -2091,7 +2091,154 @@ match.teleportAllToStart();
   recovery.
 - **A `LOG_IN` listener of an addon can run before the recovery.** It then sees the player in the arena. Use the priority
   `LOWEST`, or a `LOG_IN` handler of an occasion, to run after it.
-- **Atlantis does not store inventories.** Take a kit back yourself, for example in a `LOG_IN` listener.
+- **Atlantis does not store inventories.** Take a kit back yourself, for example in a `LOG_IN` listener, or in
+  `onSentBack` of a type.
+
+#### Occasions that go on after a restart
+
+Register an `OccasionType`, and Atlantis builds the occasion again after a stop or a crash of the server, or a reload of the
+addon. The type is a key and a function that builds the occasion from a `CompoundTag`. `Arenas`, `Kits`, `Rewards` and `Fees`
+are the code of the addon. `Kits.take` takes only the items of the kit, and `Fees` uses a bank, not the inventory. The example
+has no Javadoc on purpose, to keep it short:
+
+```java
+@Addon
+public final class MyAddon {
+
+    private static final LevelPosition LOBBY = LevelPosition.of("minecraft:overworld", 0.5, 70, 0.5);
+    private static final String KIT = "my_addon.kit";
+    private static OccasionType match;
+
+    @Addon.Setup
+    static void setup() {
+        match = OccasionType.register("my_addon:match", MyAddon::build)
+                .onSentBack(MyAddon::takeKit)
+                .onAbandoned(MyAddon::abandon);
+    }
+
+    static Occasion begin(String arena, ServerPlayer first, ServerPlayer second) {
+        var data = new CompoundTag();
+        data.putString("arena", arena);
+        data.putUUID("first", first.getUUID());
+        data.putUUID("second", second.getUUID());
+        Fees.take(first.getUUID());
+        Fees.take(second.getUUID());
+
+        var occasion = match.start(data);
+        occasion.addMembers(first, second);
+        occasion.teleportAllToStart();
+        occasion.forEachMember(MyAddon::giveKit, null);
+        return occasion;
+    }
+
+    static void score(Occasion occasion) {
+        occasion.data().putInt("score", occasion.data().getInt("score") + 1);
+        occasion.checkpoint();
+    }
+
+    private static void build(Occasion.Builder builder, CompoundTag data) {
+        var arena = data.getString("arena");
+        Arenas.reserve(arena);
+        builder.recoveryPosition(LOBBY).rejoinWindow(Duration.ofMinutes(3))
+                .eventHandler(UEvent.LOG_IN, (event, occasion) -> giveKit((ServerPlayer) event.player()), PlayerEventPayload::player)
+                .onPlayerRemoved((member, occasion) -> takeKitIfOnline(member))
+                .onComplete(occasion -> {
+                    occasion.forEachMember(Rewards::give, null);
+                    Arenas.release(arena);
+                });
+        builder.newMoment("countdown").duration(200).startPosition(Arenas.position(arena))
+                .onTick(MyAddon::nextWhenOver)
+                .build();
+        builder.newMoment("fight").duration(6000).timeout(60_000)
+                .onStart(moment -> Arenas.openGates(arena))
+                .onResume(moment -> {
+                    Arenas.openGates(arena);
+                    moment.occasion().forEachMember(MyAddon::giveKit, null);
+                })
+                .onTick(MyAddon::nextWhenOver)
+                .build();
+    }
+
+    private static void giveKit(ServerPlayer player) {
+        if (player.addTag(KIT)) {
+            Kits.give(player);
+        }
+    }
+
+    private static void takeKit(ServerPlayer player) {
+        if (player.removeTag(KIT)) {
+            Kits.take(player);
+        }
+    }
+
+    private static void takeKitIfOnline(PlayerReference member) {
+        var player = member.entity();
+        if (player != null) {
+            takeKit(player);
+        }
+    }
+
+    private static void nextWhenOver(long tick, Moment moment) {
+        if (moment.exceededDuration()) {
+            moment.occasion().incrementMoment();
+        }
+    }
+
+    private static void abandon(OccasionType.Abandoned match) {
+        Arenas.release(match.data().getString("arena"));
+        Fees.giveBack(match.data().getUUID("first"));
+        Fees.giveBack(match.data().getUUID("second"));
+    }
+}
+```
+
+After a restart in the fight, the players log in at the lobby and read "Your event continues when all players are back, in
+2:40 at the latest." When both are back, they go to the start position, `onResume` runs in place of `onStart`, and the fight
+goes on with the time that was left. After a restart in the countdown, the match ends and the players get their fees
+back.
+
+- **Register in `@Addon.Setup`,** not in a static initializer. The key starts with the ID of your addon. The factory only adds
+  to the builder and must not call `build()`. It runs again after each restart and reload, so it must be safe to repeat: do not
+  take a fee in it. A reservation in memory, such as `Arenas.reserve`, is gone after a restart, so make it there again.
+- **A moment resumes only with a name and `onResume`.** Make again in `onResume` what is only in memory, such as gates and boss
+  bars. Leave it out for a countdown. Do not change the key or the names: the saved occasions have them.
+- **Give rewards in `onComplete`,** or complete the occasion in the same call. The checkpoint is gone before `onComplete`, and
+  the members leave in the same call, so a reward is never given twice and never with a fee. Do not give rewards in a moment
+  that stays open, such as a podium: after a restart in it, the match ends as abandoned.
+- **Put the players who paid into `data()` before `start`,** and give the fees back in `onAbandoned`, which runs once. Its
+  `members()` are empty after a crash in the tick of the start. Keep the fee outside the player data, because the save of a
+  player can be from before it. If the addon gives rewards before the end, look at `moment()` before you give a fee back.
+- **Give the kit again in `onResume`, and in a `LOG_IN` handler of the occasion for a late member.** The save of a player can be
+  from before the match, so they can come without a kit. Keep in the player data that they have it, as the example does with a
+  tag. The tag and the inventory are from the same save, so a relog does not fill up what the player used.
+- **`onSentBack` takes the kit back.** It runs for a player whose saved data is from a match that they are not in any more, at
+  the login or when the match ends while it waits. Take only what the match gave, not the whole inventory. The player can already
+  be in another match, whose kit they must keep. After a normal end, use `onPlayerRemoved`.
+- **`data()` is the state of the occasion.** Keep there what the factory and the callbacks need. Atlantis saves it with each
+  change of the members or the moment, and every 10 seconds. Call `checkpoint()` after a change that a crash must not lose.
+- **No start and no end runs twice.** Atlantis saves a moment before its `onStart`, and the end before `onComplete`. `onEnd` and
+  the `onTick` of the last 10 seconds can run again after a crash. Items that a player got after their last save are lost with
+  that save, as in vanilla. Each change of a moment writes the file at once, so do not change moments in each tick.
+- **The stop of the server is not a logout.** Atlantis saves the occasions after `SERVER_STOPPING`. From then on, an occasion of
+  a type gets no ticks and no events. A `LOG_OUT` listener of the addon itself still runs, and Atlantis saves what it changes: a
+  member that it removes at a stop is not in the match after the restart. Use a `LOG_OUT` handler of the occasion to remove
+  members who leave. In single player, the host logs out before the stop, so that handler still runs for them.
+- **An occasion waits for its members** for 2 minutes, or for the time of `rejoinWindow(...)`. If only some are back then, it goes
+  on, and the `timeout` of the moment decides about the others. While it waits (`waiting()`), it does not tick and gets no
+  events. A member who gets a place in another occasion leaves it. With `Duration.ZERO`, an occasion with members ends at each
+  restart. A restart during the wait starts the time again.
+- **Do not start the same occasion at each start of the server.** An occasion that resumed would then exist twice. Look for it
+  first, or give it no `onResume`.
+- **The arena level can come later.** A transient level is gone after a restart. Create it again in a `SERVER_STARTED` listener:
+  the occasion waits for it in the same time. Atlantis does not reset blocks and entities, so do that in `onResume`.
+- **An occasion ends instead** if its moment cannot resume, nobody comes back in time, the level is not there, the factory or
+  `onResume` throws, or the type is not registered 2 minutes after the start. It also ends if the server crashes in the minute
+  after it resumed, because it can be the cause. The log tells the reason, and the members get a text.
+- **`onSentBack` and `onAbandoned` need the type.** If the addon is missing when the occasion ends, they do not run, also not
+  later. If the file of the checkpoints cannot be read, `onAbandoned` does not run.
+- **A reinit or reload** builds the occasion again at the next tick, without a wait. The online members stay where they are, or
+  go to the start position if their level is gone. After an unload, or if the setup does not register the type, they go to their
+  recovery positions.
 
 ## 11. Networking
 

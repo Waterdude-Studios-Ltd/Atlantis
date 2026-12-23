@@ -1,6 +1,7 @@
 package de.waterdu.atlantis.occasion;
 
 import com.google.common.collect.Lists;
+import de.waterdu.atlantis.level.runtime.RuntimeLevels;
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.entity.PlayerEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
@@ -15,17 +16,22 @@ import de.waterdu.atlantis.util.level.LocalPosition;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import de.waterdu.atlantis.util.text.MessageUtils;
 import net.minecraft.Util;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerBossEvent;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -44,9 +50,17 @@ import java.util.function.Function;
 @NullMarked
 public class Occasion extends EventHandler<Occasion> {
 
-    public static final Occasion VOID = new Occasion(Util.NIL_UUID);
+    public static final Occasion VOID = new Occasion(Util.NIL_UUID, null, new CompoundTag());
+    private static final int UNSTABLE_TICKS = 1200;
 
     protected final UUID uuid;
+    private final @Nullable OccasionType type;
+    private final CompoundTag data;
+    private final AtomicLong rejoinTicks;
+    private final AtomicBoolean waiting;
+    private final AtomicBoolean tracksLogouts;
+    private final AtomicInteger unstableTicks;
+    private final Set<PlayerReference> awaited;
     protected final AtomicBoolean repeats;
     protected final AtomicLong tick;
     protected final List<PlayerReference> members;
@@ -67,20 +81,22 @@ public class Occasion extends EventHandler<Occasion> {
     protected final AtomicReference<BiConsumer<PlayerReference, Occasion>> onPlayerChanged;
 
     /**
-     * Creates an occasion with a random UUID.
-     */
-    private Occasion() {
-        this(UUID.randomUUID());
-    }
-
-    /**
      * Creates an occasion that does not repeat, has no members and no moments, and recovers players to the spawn point.
      *
      * @param uuid the UUID of the occasion
+     * @param type the type of the occasion, or {@code null} for none
+     * @param data the state that the addon gave the occasion
      */
-    private Occasion(UUID uuid) {
+    Occasion(UUID uuid, @Nullable OccasionType type, CompoundTag data) {
         super();
         this.uuid = uuid;
+        this.type = type;
+        this.data = data;
+        this.rejoinTicks = new AtomicLong(OccasionResumes.DEFAULT_WINDOW_TICKS);
+        this.waiting = new AtomicBoolean(false);
+        this.tracksLogouts = new AtomicBoolean(false);
+        this.unstableTicks = new AtomicInteger(0);
+        this.awaited = ConcurrentHashMap.newKeySet();
         this.repeats = new AtomicBoolean(false);
         this.tick = new AtomicLong(0);
         this.members = Lists.newCopyOnWriteArrayList();
@@ -104,7 +120,7 @@ public class Occasion extends EventHandler<Occasion> {
      *
      * @return this occasion
      */
-    private Occasion init() {
+    Occasion init() {
         var moment = this.currentMoment();
         if (moment != null) {
             moment.onStart.get().accept(moment);
@@ -117,6 +133,301 @@ public class Occasion extends EventHandler<Occasion> {
      */
     public UUID uuid() {
         return this.uuid;
+    }
+
+    /**
+     * Gets the state of an occasion of an {@link OccasionType}. Atlantis saves it, and the factory gets it again after a
+     * restart. Change it freely: Atlantis saves the changes at the next change of the members or the moment, after at most 10
+     * seconds, or at the end of the tick after {@link #checkpoint()}.
+     *
+     * @return the live state. An occasion without a type has one too, but Atlantis does not save it.
+     */
+    public CompoundTag data() {
+        return this.data;
+    }
+
+    /**
+     * Saves this occasion at the end of the tick, for example after a change of {@link #data()} that a crash must not lose. While
+     * the server stops, no more ticks come, so it saves at once. Does nothing if the occasion has no {@link OccasionType}.
+     */
+    public void checkpoint() {
+        if (this.type == null) {
+            return;
+        }
+
+        if (OccasionCheckpoints.isStopped()) {
+            OccasionCheckpoints.write(this);
+        } else {
+            OccasionCheckpoints.markDirty();
+        }
+    }
+
+    /**
+     * Checks if the occasion waits for its members after a restart. It then does not tick and gets no events, and its members
+     * are at the recovery position. The addon can end the wait with {@link #gotoMoment(int)}, {@link #incrementMoment()} or
+     * {@link #complete()}.
+     *
+     * @return {@code true} while the occasion waits
+     */
+    public boolean waiting() {
+        return this.waiting.get();
+    }
+
+    /**
+     * @return the type of this occasion, or {@code null} if it has none
+     */
+    @Nullable OccasionType type() {
+        return this.type;
+    }
+
+    /**
+     * @return the number of ticks that the occasion waits for its members after a start of the server
+     */
+    long rejoinTicks() {
+        return this.rejoinTicks.get();
+    }
+
+    /**
+     * Makes a checkpoint of an occasion with a type.
+     *
+     * @return the checkpoint, which does not change with the occasion
+     */
+    OccasionCheckpoint snapshot() {
+        var moment = this.currentMoment();
+        var saved = new ArrayList<OccasionCheckpoint.Member>();
+        for (var member : this.members) {
+            saved.add(new OccasionCheckpoint.Member(member, this.moved.contains(member), this.specificRecoveryPositions.get(member)));
+        }
+
+        return new OccasionCheckpoint(
+                Objects.requireNonNull(this.type, "type").key(),
+                this.uuid,
+                moment == null ? null : moment.name(),
+                moment == null ? 0 : moment.currentTick(),
+                this.currentTick(),
+                this.data.copy(),
+                List.copyOf(saved),
+                this.unstableTicks.get() > 0
+        );
+    }
+
+    /**
+     * Puts an occasion that the factory just built into the state of a checkpoint. No callback runs. The occasion then waits.
+     *
+     * @param checkpoint the checkpoint
+     * @return why the occasion cannot resume, or {@code null} if it can
+     */
+    @Nullable String restore(OccasionCheckpoint checkpoint) {
+        if (checkpoint.moment() == null) {
+            return "its moment has no name";
+        }
+
+        var index = this.namedMoment(checkpoint.moment());
+        if (index < 0) {
+            return "it has no moment " + checkpoint.moment() + " any more";
+        }
+
+        var moment = this.moments.get(index);
+        if (!moment.canResume()) {
+            return "its moment " + checkpoint.moment() + " has no onResume";
+        }
+
+        this.currentMoment.set(index);
+        moment.restoreTick(checkpoint.momentTick());
+        this.tick.set(checkpoint.occasionTick());
+        this.waiting.set(true);
+
+        for (var member : checkpoint.members()) {
+            var reference = member.player();
+            if (this.memberSet.add(reference)) {
+                this.members.add(reference);
+            }
+
+            if (member.moved()) {
+                this.moved.add(reference);
+            }
+
+            if (member.recovery() != null) {
+                this.specificRecoveryPositions.put(reference, member.recovery());
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Ends the wait: the occasion ticks and gets events again. A member who is not online counts as logged out from now on, and
+     * goes to the start position when they log in.
+     *
+     * @param unstable {@code true} if a crash in the next minute must not make the occasion resume again
+     */
+    void release(boolean unstable) {
+        this.waiting.set(false);
+        this.unstableTicks.set(unstable ? UNSTABLE_TICKS : 0);
+
+        for (var member : this.members) {
+            if (member.entity() != null) {
+                continue;
+            }
+
+            this.awaited.add(member);
+            if (this.tracksLogouts.get()) {
+                this.logouts.put(member, System.currentTimeMillis());
+            }
+        }
+    }
+
+    /**
+     * Sends the online members to the start position and runs the {@code onResume} of the current moment. A member who is still
+     * in the level where the teardown of the addon left them stays where they are.
+     *
+     * @param places the level of each member who was online at the teardown, empty after a start of the server
+     */
+    void resume(Map<PlayerReference, ResourceKey<Level>> places) {
+        for (var member : this.members) {
+            var player = member.entity();
+            if (player != null && !player.level().dimension().equals(places.get(member))) {
+                this.teleportToNearestStart(member);
+            }
+        }
+
+        var moment = this.currentMoment();
+        if (moment != null) {
+            moment.resume();
+        }
+    }
+
+    /**
+     * Checks if a member was not online when the occasion resumed, and did not come back since.
+     *
+     * @param member the member
+     * @return {@code true} if the occasion still waits for the member
+     */
+    boolean awaits(PlayerReference member) {
+        return this.awaited.contains(member);
+    }
+
+    /**
+     * Brings a member who comes back after the occasion resumed to the start position.
+     *
+     * @param member the online member
+     * @return {@code false} if no moment so far has a start position
+     */
+    boolean welcomeLate(PlayerReference member) {
+        this.awaited.remove(member);
+        return this.teleportToNearestStart(member);
+    }
+
+    /**
+     * Teleports a member to the start position of the current moment, or of the nearest moment before it that has one.
+     *
+     * @param member the member
+     * @return {@code false} if no such moment has a start position
+     */
+    private boolean teleportToNearestStart(PlayerReference member) {
+        var start = this.nearestStart();
+        if (start == null) {
+            return false;
+        }
+
+        this.move(member, start);
+        return true;
+    }
+
+    /**
+     * @return the start position of the current moment, or of the nearest moment before it that has one, or {@code null}
+     */
+    private @Nullable LevelPosition nearestStart() {
+        for (var i = Math.min(this.currentMomentOrdinal(), this.moments.size() - 1); i >= 0; i--) {
+            var start = this.moments.get(i).startPosition.get();
+            if (start != null) {
+                return start;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Checks if the members can go to the start position when the occasion resumes.
+     *
+     * @return {@code false} if its level is not loaded or is being removed. {@code true} if there is no start position.
+     */
+    boolean startAcceptsPlayers() {
+        var start = this.nearestStart();
+        return start == null || start.level() != null && RuntimeLevels.acceptsPlayers(start.levelKey());
+    }
+
+    /**
+     * @return {@code true} if every member is online and alive
+     */
+    boolean allMembersBack() {
+        for (var member : this.members) {
+            var player = member.entity();
+            if (player == null || player.isDeadOrDying()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * @return {@code true} if a member is online
+     */
+    boolean anyMemberOnline() {
+        for (var member : this.members) {
+            if (member.entity() != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Removes a member without a teleport and without a callback, because another occasion has the player now.
+     *
+     * @param member the member
+     */
+    void forget(PlayerReference member) {
+        this.members.remove(member);
+        this.memberSet.remove(member);
+        this.moved.remove(member);
+        this.awaited.remove(member);
+        this.specificRecoveryPositions.remove(member);
+        OccasionManager.removePlayer(member, this);
+    }
+
+    /**
+     * Finds the moment with the name.
+     *
+     * @param name the name
+     * @return the index of the moment, or {@code -1} if there is none
+     */
+    private int namedMoment(String name) {
+        for (var i = 0; i < this.moments.size(); i++) {
+            if (name.equals(this.moments.get(i).name())) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * Saves that the current moment changed or that the occasion completed, before the callback for it runs. Does nothing if
+     * the occasion has no type.
+     */
+    private void saveMoment() {
+        if (this.type != null) {
+            OccasionCheckpoints.write(this);
+        }
+    }
+
+    /**
+     * Ends the wait of an occasion that waits, because the addon changes its moment itself.
+     */
+    private void endWait() {
+        if (this.waiting()) {
+            OccasionResumes.release(this);
+        }
     }
 
     /**
@@ -173,7 +484,12 @@ public class Occasion extends EventHandler<Occasion> {
 
             this.members.add(reference);
             this.memberSet.add(reference);
+            if (!this.waiting() && this.hasPlaceFor(reference)) {
+                OccasionResumes.leave(reference);
+            }
+
             OccasionManager.addPlayer(reference, this);
+            this.checkpoint();
             this.onPlayerAdded.get().accept(reference, this);
             this.onPlayerChanged.get().accept(reference, this);
             var moment = this.currentMoment();
@@ -216,8 +532,13 @@ public class Occasion extends EventHandler<Occasion> {
      * @param index the position of the moment in the sequence
      * @param moment the moment to add
      * @return the moment
+     * @throws IllegalArgumentException if another moment of the occasion has the name of the moment
      */
     public Moment addMoment(int index, Moment moment) {
+        if (moment.name() != null && this.namedMoment(moment.name()) >= 0) {
+            throw new IllegalArgumentException("The occasion already has a moment " + moment.name());
+        }
+
         this.moments.add(index, moment);
         var current = this.currentMoment.get();
         if (current > 0 || this.tick.get() > 0) {
@@ -331,10 +652,12 @@ public class Occasion extends EventHandler<Occasion> {
     /**
      * Ends the current moment and starts the next one.
      *
-     * @return {@code true} if there is no next moment. Then the occasion runs its completion callback and resets. A
-     *     repeating occasion then starts its first moment again.
+     * @return {@code true} if there is no next moment, or if the start of the next moment completed an occasion that does not
+     *     repeat. The occasion then ran its completion callback once and reset. A repeating occasion then starts its first
+     *     moment again.
      */
     public boolean incrementMoment() {
+        this.endWait();
         var prevMoment = this.currentMoment();
         if (prevMoment != null) {
             prevMoment.onEnd.get().accept(prevMoment);
@@ -343,19 +666,17 @@ public class Occasion extends EventHandler<Occasion> {
         }
 
         this.currentMoment.getAndIncrement();
+        this.saveMoment();
 
         var nextMoment = this.currentMoment();
         if (nextMoment != null) {
             nextMoment.onStart.get().accept(nextMoment);
+            return this.completed();
         }
 
-        var complete = this.completed();
-        if (complete) {
-            this.onComplete.get().accept(this);
-            this.resetAndRestart();
-        }
-
-        return complete;
+        this.onComplete.get().accept(this);
+        this.resetAndRestart();
+        return true;
     }
 
     /**
@@ -369,6 +690,7 @@ public class Occasion extends EventHandler<Occasion> {
             return false;
         }
 
+        this.endWait();
         var prevMoment = this.currentMoment();
         if (prevMoment != null) {
             prevMoment.onEnd.get().accept(prevMoment);
@@ -380,6 +702,7 @@ public class Occasion extends EventHandler<Occasion> {
         var nextMoment = this.currentMoment();
         if (nextMoment != null) {
             nextMoment.reset();
+            this.saveMoment();
             nextMoment.onStart.get().accept(nextMoment);
         }
 
@@ -391,6 +714,7 @@ public class Occasion extends EventHandler<Occasion> {
      * A repeating occasion then starts its first moment again.
      */
     public void complete() {
+        this.endWait();
         var moment = this.currentMoment();
         if (moment != null) {
             moment.onEnd.get().accept(moment);
@@ -399,6 +723,7 @@ public class Occasion extends EventHandler<Occasion> {
         }
 
         this.currentMoment.set(this.momentCount());
+        this.saveMoment();
         this.onComplete.get().accept(this);
         this.resetAndRestart();
     }
@@ -410,6 +735,7 @@ public class Occasion extends EventHandler<Occasion> {
         this.reset();
 
         if (this.repeats()) {
+            this.saveMoment();
             this.init();
         }
     }
@@ -440,6 +766,7 @@ public class Occasion extends EventHandler<Occasion> {
         }
 
         this.members.clear();
+        this.checkpoint();
     }
 
     /**
@@ -454,7 +781,10 @@ public class Occasion extends EventHandler<Occasion> {
         this.memberSet.remove(player);
         this.logouts.remove(player);
         this.moved.remove(player);
+        this.awaited.remove(player);
+        OccasionResumes.forgetMark(this, player);
         OccasionManager.removePlayer(player, this);
+        this.checkpoint();
         var recovery = this.recoveryPosition(player);
         if (player.entity() != null) {
             OccasionRecovery.restore(player, recovery);
@@ -495,10 +825,26 @@ public class Occasion extends EventHandler<Occasion> {
         if (moment != null) {
             var startPosition = moment.startPosition.get();
             if (startPosition != null) {
-                var player = PlayerReference.get(reference);
-                startPosition.teleport(player);
-                this.moved.add(player);
+                this.move(PlayerReference.get(reference), startPosition);
             }
+        }
+    }
+
+    /**
+     * Teleports a player to a start position and records that this occasion moved them. The player leaves each occasion that
+     * waits and would move them away from there.
+     *
+     * @param player the player
+     * @param startPosition the start position
+     */
+    private void move(PlayerReference player, LevelPosition startPosition) {
+        if (!this.waiting()) {
+            OccasionResumes.leave(player);
+        }
+
+        startPosition.teleport(player);
+        if (this.moved.add(player)) {
+            this.checkpoint();
         }
     }
 
@@ -512,8 +858,7 @@ public class Occasion extends EventHandler<Occasion> {
             var startPosition = moment.startPosition.get();
             if (startPosition != null) {
                 for (var reference : this.membersDirect()) {
-                    startPosition.teleport(reference);
-                    this.moved.add(reference);
+                    this.move(reference, startPosition);
                 }
             }
         }
@@ -549,7 +894,7 @@ public class Occasion extends EventHandler<Occasion> {
      * @return the mark with the UUID of this occasion and the recovery position that was set
      */
     OccasionMark mark(PlayerReference member) {
-        return new OccasionMark(this.uuid, this.chosenRecoveryPosition(member));
+        return new OccasionMark(this.uuid, this.type == null ? null : this.type.key(), this.chosenRecoveryPosition(member), false);
     }
 
     /**
@@ -588,6 +933,7 @@ public class Occasion extends EventHandler<Occasion> {
      */
     public void setSpecificRecoveryPosition(Object reference, LevelPosition position) {
         this.specificRecoveryPositions.put(PlayerReference.get(reference), position);
+        this.checkpoint();
     }
 
     /**
@@ -600,13 +946,28 @@ public class Occasion extends EventHandler<Occasion> {
     }
 
     /**
-     * Runs the handlers of this occasion for the event, then passes the event to the current moment.
+     * Checks if the occasion gets no ticks and no events now: it waits for its members, or it has a type and the server stops, so
+     * that its state is already saved.
+     *
+     * @return {@code true} if the occasion does not run now
+     */
+    private boolean paused() {
+        return this.waiting() || this.type != null && OccasionCheckpoints.isStopped();
+    }
+
+    /**
+     * Runs the handlers of this occasion for the event, then passes the event to the current moment. An occasion that waits
+     * gets no events, and neither does one of an {@link OccasionType} while the server stops.
      *
      * @param payload the event payload
      * @param <Payload> the type of the event payload
      */
     @Override
     public <Payload extends EventPayload> void handleEvent(Payload payload) {
+        if (this.paused()) {
+            return;
+        }
+
         super.handleEvent(payload);
         var moment = this.currentMoment();
         if (moment != null) {
@@ -630,13 +991,25 @@ public class Occasion extends EventHandler<Occasion> {
 
     /**
      * Ticks the occasion and its current moment, then runs the tick callback. A completed occasion that repeats
-     * resets instead.
+     * resets instead. An occasion that waits does nothing. The first tick is saved at its end, because a checkpoint of tick 0 is
+     * from a start that did not finish.
      *
      * @return {@code true} if the occasion is completed and does not repeat, so that the manager removes it
      */
     protected boolean tick() {
+        if (this.paused()) {
+            return false;
+        }
+
+        if (this.unstableTicks.get() > 0 && this.unstableTicks.decrementAndGet() == 0) {
+            this.checkpoint();
+        }
+
         if (!this.completed()) {
-            this.tick.incrementAndGet();
+            if (this.tick.incrementAndGet() == 1) {
+                this.checkpoint();
+            }
+
             var moment = this.currentMoment();
             if (moment != null) {
                 moment.tick();
@@ -697,7 +1070,7 @@ public class Occasion extends EventHandler<Occasion> {
      * @return the builder
      */
     public static Builder builder() {
-        return new Builder();
+        return new Builder(new Occasion(UUID.randomUUID(), null, new CompoundTag()));
     }
 
     /**
@@ -708,10 +1081,12 @@ public class Occasion extends EventHandler<Occasion> {
         private final Occasion occasion;
 
         /**
-         * Creates a builder with a new occasion and the default login and logout handlers.
+         * Creates a builder for a new occasion and adds the default login and logout handlers.
+         *
+         * @param occasion the occasion
          */
-        private Builder() {
-            this.occasion = new Occasion();
+        Builder(Occasion occasion) {
+            this.occasion = occasion;
             this.defaultLoginLogoutHandlers();
         }
 
@@ -721,7 +1096,36 @@ public class Occasion extends EventHandler<Occasion> {
          * @return the moment builder
          */
         public Moment.Builder newMoment() {
-            return Moment.builder(this);
+            return Moment.builder(this, null);
+        }
+
+        /**
+         * Creates a builder for a moment with a name. An occasion of an {@link OccasionType} finds its moment by the name when it
+         * resumes, so do not change the name.
+         *
+         * @param name the name, which no other moment of this occasion has
+         * @return the moment builder
+         */
+        public Moment.Builder newMoment(String name) {
+            return Moment.builder(this, Objects.requireNonNull(name, "name"));
+        }
+
+        /**
+         * Sets how long an occasion of an {@link OccasionType} waits for its members after a start of the server. It resumes when
+         * all of them are back, and at the end of this time if at least one is. The time counts ticks of the server, 20 for each
+         * second. The factory sets it again at each start.
+         *
+         * @param window the time, 2 minutes by default
+         * @return this builder
+         * @throws IllegalArgumentException if the time is negative
+         */
+        public Builder rejoinWindow(Duration window) {
+            if (window.isNegative()) {
+                throw new IllegalArgumentException("The time to wait for members is negative: " + window);
+            }
+
+            this.occasion.rejoinTicks.set(window.toMillis() / 50);
+            return this;
         }
 
         /**
@@ -810,6 +1214,10 @@ public class Occasion extends EventHandler<Occasion> {
          */
         public <Payload extends EventPayload> Builder clearEventHandlers(Key<UEvent<Payload>> event) {
             this.occasion.clearEventHandlers(event);
+            if ((Key<?>) event == UEvent.LOG_OUT) {
+                this.occasion.tracksLogouts.set(false);
+            }
+
             return this;
         }
 
@@ -821,6 +1229,7 @@ public class Occasion extends EventHandler<Occasion> {
          * @return this builder
          */
         public Builder defaultLoginLogoutHandlers() {
+            this.occasion.tracksLogouts.set(true);
             return this
                     .eventHandler(UEvent.LOG_IN,
                             (event, handler) -> handler.logouts.remove(PlayerReference.get(event.player())),
@@ -896,8 +1305,15 @@ public class Occasion extends EventHandler<Occasion> {
 
         /**
          * Registers the occasion with {@link OccasionManager} and starts its first moment.
+         *
+         * @return the occasion
+         * @throws IllegalStateException in the factory of an {@link OccasionType}, because Atlantis starts the occasion there
          */
         public Occasion build() {
+            if (this.occasion.type != null) {
+                throw new IllegalStateException("The factory of the occasion type " + this.occasion.type + " must not build the occasion");
+            }
+
             return OccasionManager.add(this.occasion).init();
         }
     }

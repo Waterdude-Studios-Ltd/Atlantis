@@ -109,13 +109,15 @@ public final class WorldFiles {
      * @param server the server
      * @param name the name of the file
      * @param content the content to write
+     * @return {@code false} if the write failed
      */
-    public static void write(MinecraftServer server, String name, Object content) {
+    public static boolean write(MinecraftServer server, String name, Object content) {
         var file = WorldFiles.folder(server).resolve(name);
         try {
-            WorldFiles.write(file, Atlantis.CONFIG.internal().gson().toJson(content));
+            return WorldFiles.write(file, Atlantis.CONFIG.internal().gson().toJson(content));
         } catch (RuntimeException e) {
             AtlantisLogger.error("Failed to write " + file, e);
+            return false;
         }
     }
 
@@ -128,11 +130,12 @@ public final class WorldFiles {
      * @param options how to open the temporary file, none for the default. {@code WRITE} and {@code SYNC} put the text
      *     on the disk before the move, so that a power failure leaves the old or the new file. Each such write waits
      *     for the disk, so use it only for files that are written rarely.
+     * @return {@code false} if the write failed or the file is not replaced
      */
-    public static void write(Path file, String text, OpenOption... options) {
+    public static boolean write(Path file, String text, OpenOption... options) {
         if (UNREADABLE.contains(WorldFiles.key(file)) && Files.exists(file)) {
             AtlantisLogger.warn("Did not save {}, because the file cannot be read. Repair or remove it, then start the server again.", file);
-            return;
+            return false;
         }
 
         try {
@@ -149,8 +152,11 @@ public final class WorldFiles {
             } finally {
                 Files.deleteIfExists(temporary);
             }
+
+            return true;
         } catch (IOException | RuntimeException e) {
             AtlantisLogger.error("Failed to write " + file, e);
+            return false;
         }
     }
 

@@ -21,11 +21,11 @@ class OccasionMarkTest {
     private static final LevelPosition LOBBY = LevelPosition.of("example:lobby", 10.5, -70, 1.0E7, 12.5F, -90F);
 
     /**
-     * Checks that a mark reads as it was written, with and without a UUID and a position.
+     * Checks that a mark reads as it was written, with and without a UUID, a type and a position.
      */
     @Test
     void aMarkReadsAsItWasWritten() {
-        for (var mark : new OccasionMark[]{new OccasionMark(UUID.randomUUID(), LOBBY), new OccasionMark(UUID.randomUUID(), null), new OccasionMark(null, LOBBY)}) {
+        for (var mark : new OccasionMark[]{new OccasionMark(UUID.randomUUID(), LOBBY), new OccasionMark(UUID.randomUUID(), null), new OccasionMark(null, LOBBY), new OccasionMark(UUID.randomUUID(), "example:match", LOBBY, false), new OccasionMark(UUID.randomUUID(), "example:match", LOBBY, true)}) {
             var data = new CompoundTag();
             mark.write(data);
 
