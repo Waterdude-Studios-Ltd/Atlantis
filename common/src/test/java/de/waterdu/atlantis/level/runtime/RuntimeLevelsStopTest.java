@@ -232,6 +232,38 @@ class RuntimeLevelsStopTest {
     }
 
     /**
+     * Checks that a purge that is requested while the server stops, or after the stop, deletes nothing after the next
+     * start.
+     *
+     * @param loader the test loader
+     * @param world the world folder
+     * @throws ReflectiveOperationException if the stop cannot be reset
+     * @throws IOException if a folder cannot be created
+     */
+    @Test
+    @Timeout(60)
+    void aPurgeAtTheStopDoesNotGoOnInTheNextWorld(TestModLoader loader, @TempDir Path world) throws ReflectiveOperationException, IOException {
+        var server = MockServers.executingInline();
+        when(server.getWorldPath(LevelResource.ROOT)).thenReturn(world);
+        loader.server(server);
+        var trashed = Files.createDirectories(RuntimeLevels.trashRoot(server).resolve("test/arena-20261222-101112-0a1b2c3d"));
+        Files.writeString(trashed.resolve("notes.txt"), "kept");
+        var release = new CountDownLatch(1);
+        RuntimeLevelsStopTest.onFileThread(() -> RuntimeLevelsStopTest.await(release));
+
+        RuntimeLevels.onServerStopping(server);
+        var whileStopping = RuntimeLevels.emptyTrash();
+        RuntimeLevels.onServerStopped();
+        var afterTheStop = RuntimeLevels.emptyTrash();
+        this.start();
+        release.countDown();
+
+        assertThat(whileStopping.join().deleted()).isZero();
+        assertThat(afterTheStop.join().deleted()).isZero();
+        assertThat(trashed.resolve("notes.txt")).exists();
+    }
+
+    /**
      * Runs a task on the file thread of the runtime levels.
      *
      * @param task the task

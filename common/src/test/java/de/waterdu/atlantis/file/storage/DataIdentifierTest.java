@@ -94,7 +94,8 @@ class DataIdentifierTest {
     }
 
     /**
-     * Checks that the second instance can save after the first instance left its file.
+     * Checks that the second instance can save after the first instance left its file, also before the save of the first one
+     * removes the file.
      *
      * @throws InterruptedException if the wait for a write is interrupted
      */
@@ -104,6 +105,7 @@ class DataIdentifierTest {
         var first = new IdentifiedData("rock", 1);
         var second = new IdentifiedData("rock", 2);
         config.put(first);
+        assertThat(await(config.storage().writeSpecific(config, first))).isTrue();
         config.put(second);
 
         assertThat(config.updateIdentifier(second)).isSameAs(first);

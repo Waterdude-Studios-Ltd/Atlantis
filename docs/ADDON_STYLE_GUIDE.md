@@ -623,7 +623,14 @@ Mark each config class with `@FileBackedObject(mod = ..., path = ...)`. Get conf
 
 - `PlayerData.onLogin(player)` runs on the server thread after the data of the player is in memory, for every
   storage. With database storage this is a later task than `LOG_IN`, so put work that needs the data of a joining
-  player in `onLogin`, not in a `LOG_IN` listener.
+  player in `onLogin`, not in a `LOG_IN` listener. New data that code puts before that gives way to the stored data.
+- **New data never replaces stored data that the server did not read.** `put` and `save` of a new object for a UUID only
+  add it. If a file or a row exists that this server did not read, the save is refused, and the log names the data once.
+  This also applies to a player who left, after the data left the memory. Read the data first, with
+  `CONFIG.get(Player.class, uuid)`, and make new data only if it gives `null`. `CONFIG.loadedData(...)` does not read.
+  To replace stored data, delete it first with `CONFIG.remove(...)`. Data in files that is not player data must be in
+  memory for that, so reload it first. Put new data in memory before you save it: without a `put`, only the object that
+  made the file or the row can save again.
 - A `LOG_OUT` listener can change the data of the player: the data is in memory, after `PlayerData.onLogout(player)`,
   and the change is in the write of the logout.
 - A save in a `SERVER_STOPPING` or `SERVER_STOPPED` listener, also of a whole type (`CONFIG.save(Gym.class)`), is written
@@ -641,9 +648,9 @@ Mark each config class with `@FileBackedObject(mod = ..., path = ...)`. Get conf
   of the server. `CONFIG.config(Player.class).readNamedData(name)` does this too, and for a name that the cache does not
   know it gives the stored data with the name and the lowest UUID, in files and in a database. The case of the name does
   not matter, unless the database has a case-sensitive collation. The cache learns a name when a player joins the
-  server, and from stored data only a name and a player that it does not know: if several servers share a database, a server that the new owner of a name never joined can still find the old
-  owner. Atlantis adds a plain index on the name to each player table, if the type of the column allows it (`VARCHAR`,
-  not the default `JSON`).
+  server, and from stored data only a name and a player that it does not know: if several servers share a database, a
+  server that the new owner of a name never joined can still find the old owner. Atlantis adds a plain index on the name
+  to each player table, if the type of the column allows it (`VARCHAR`, not the default `JSON`).
 - For the Atlantis record of a player, use `AtlantisData.get(uuid)`. For the head of a player, use
   `AtlantisData.headItem(uuid)`.
 - The economy is optional and asynchronous. `Mods.economy()` throws if there is no economy (for example, Cobblemon
@@ -687,6 +694,8 @@ tidy of a torn-down addon does not change the files of the next setup.
 - **A file that fails to read stays as it is.** Atlantis never renames, moves or replaces it. It logs the file and the
   error once for each read, lists it in `readFailures()` (so the reload of an `AddonCommand` reports it, and
   `/atlantis reload` reports the files of Atlantis), and refuses every save of it, with a log line, until a read of it is successful or a person removes it.
+  Only data in memory that was read or stored before, such as that of an online player, still saves, and its next save
+  replaces the file.
   A database row with a column that does not decode is kept the same way. For a read of one instance, such as the
   data of a player:
   - `CONFIG.get(Player.class, uuid)` completes with a `ReadFailureException` (`path()` names the file), not with
@@ -697,9 +706,7 @@ tidy of a torn-down addon does not change the files of the next setup.
     also not after a failed database query: if the player has stored data, the save of it is refused anyway, and the
     progress of that session is lost. After a failed query, the next login of the player drops the new data and uses the
     stored data again.
-  - After a reload whose database query failed, an object that your code still holds from before the reload cannot be saved
-    until a reload succeeds, because Atlantis cannot tell it from new data. The next login of the player drops it and uses
-    the stored data. Data that was read or saved since the start of that reload saves as usual.
+  - A reload of data in a database whose query fails changes nothing. The objects in memory stay and save as before.
   - A stale copy of an instance, such as the old file after a rename, goes to `config/atlantis/bin/`.
 - **A start writes only what changed.** After the reads at server start, Atlantis writes each file whose bytes would
   change: a file that lacks a new field, or that is not in the form that Atlantis writes (other white space, key
@@ -715,6 +722,10 @@ tidy of a torn-down addon does not change the files of the next setup.
   or a download, keeps the ID of the data, not the object. It finds the object again when it needs it, and ends its
   work with a message if the object is gone. A change to an old object is lost, and a save of it writes old data over
   the file.
+  - Data in files or in a database stays in memory until the reload has read all of it. Then the reload replaces the
+    objects on the server thread, but not those of online players, those with a save that waits or runs, and those that
+    were put or saved during the reload. Do not edit the database while a server uses it. To edit the file of a player,
+    do it while the player is offline, then reload.
 - `CONFIG.enqueue(...)` runs when the configs register, which is before their reads complete. Use `loaded()` for work
   that needs the data.
 
@@ -916,9 +927,9 @@ Keep the data that an addon writes to files small and direct:
 ### Changes and saves
 
 - **A getter and a constructor only read.** They do not remove, change or save stored data, also not to tidy it. A
-  page calls a getter for each button, and a reload empties the data for a moment, so a getter that tidies deletes
-  data that is only missing for a moment. A getter can give a default for a value that a file sets to `null`.
-  AquaGyms' `Cooldown.remaining(player)` only reads; `Cooldown.start(player)` removes the cooldowns that ended.
+  page calls a getter for each button, and data can be missing while it loads or because its file does not read, so a
+  getter that tidies deletes data that comes back later. A getter can give a default for a value that a file sets to
+  `null`. AquaGyms' `Cooldown.remaining(player)` only reads; `Cooldown.start(player)` removes the cooldowns that ended.
 - **Each data object has one save path.** Call it once for each change, after all the fields of the change, not once
   for each field, button or tick. A change that is not saved is lost at the next reload, and a save for each button
   writes the whole file again and again. AquaGyms' gym data saves the gym or Elite Four that holds it:
@@ -2203,7 +2214,9 @@ A hotswap or reload that changes the messages or the synced values of an addon i
   which throws. `pokemonFromTag` and `pokemonFromJson` give a placeholder, so never save their result.
 - **A cancelled `POKEMON_HELD_ITEM_PRE` keeps all items where they are**, on both mods. `payload.setItem(stack)` gives the
   Pokémon a copy of another item, and the offered item is used up. A listener can close the screen or change the
-  inventory: the change is then refused if the offered item or the held item moved.
+  inventory: the change is then refused if the offered item or the held item moved. On Pixelmon, a listener must not
+  take the offered item from the player itself, also not in a listener of Pixelmon's own `HeldItemChangedEvent.Pre`: the
+  change is refused, and the item that it took is gone.
 - **Store your own types, not the types of the mod.** AquaGyms stores types as its `TypeHelper` enum, and converts
   from `UElementalType.name()`.
 - **Name Pokémon items with `PokemonItems`.** Never type the ID of a mod item. Each constant knows its ID in

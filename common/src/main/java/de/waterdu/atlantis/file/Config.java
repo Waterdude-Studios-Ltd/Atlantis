@@ -27,6 +27,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -34,10 +35,10 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /**
  * Holds one registered configuration type of a mod and the instances of it in memory. It reads and writes them
@@ -47,7 +48,7 @@ import java.util.function.Predicate;
  */
 public class Config<T extends Configuration> {
 
-    private final Lock lock = new ReentrantLock(true);
+    private final ReentrantLock lock = new ReentrantLock(true);
 
     private final AtlantisConfig parent;
 
@@ -80,6 +81,8 @@ public class Config<T extends Configuration> {
     private final Set<Save> scheduledSaves = ConcurrentHashMap.newKeySet();
     private final Set<UUID> pendingEviction = ConcurrentHashMap.newKeySet();
     private final Set<UUID> leaving = ConcurrentHashMap.newKeySet();
+    private final Set<UUID> online = ConcurrentHashMap.newKeySet();
+    private final Map<UUID, Object> joining = new ConcurrentHashMap<>();
 
     private final List<Predicate<T>> putListeners = new ArrayList<>();
     private final List<Runnable> afterLoadTasks = new ArrayList<>();
@@ -408,6 +411,9 @@ public class Config<T extends Configuration> {
     /**
      * Puts the instance in memory without a type check. A put listener can stop it.
      * For player data, also adds the name to {@link UUIDNameCache}, if the cache knows neither the name nor the player.
+     * <p>
+     * A database and files save new data only if there is no stored data that this server did not read. While a player
+     * joins, new data also does not take the place of the data that the read of the join gave.
      *
      * @param data must implement {@link Data}
      * @param force replaces an instance that has the same UUID. If not set, the existing instance stays.
@@ -417,28 +423,169 @@ public class Config<T extends Configuration> {
         try {
             var cast = (Data) data;
             var uuid = AtlantisConfig.copyUUID(cast.uuid());
-            if ((force || !this.uuidDataMap.containsKey(uuid)) && !this.onPut(data)) {
-                var previous = this.uuidDataMap.get(uuid);
+            var previous = this.uuidDataMap.get(uuid);
+            if (previous != null && (!force || !this.canReplace(previous, data, uuid))) {
+                return;
+            }
+
+            if (!this.onPut(data)) {
                 if (previous != null && previous != data) {
                     this.unmap(previous, uuid);
                 }
 
-                this.dataSet.add(data);
-                this.uuidDataMap.put(uuid, data);
-                this.mapFile(data);
-
-                if (data instanceof NamedData namedData) {
-                    this.nameDataMap.put(namedData.name(), data);
-
-                    if (data instanceof PlayerData playerData) {
-                        if (!playerData.uuid().equals(Util.NIL_UUID) && !playerData.name().isEmpty()) {
-                            UUIDNameCache.addIfUnknown(playerData.name(), playerData.uuid());
-                        }
-                    }
-                }
+                this.storage.onEnterMemory(uuid, data);
+                this.map(data, uuid);
+                this.cacheNames(List.of(data));
             }
         } finally {
             this.lock.unlock();
+        }
+    }
+
+    /**
+     * Checks if an instance can take the place of the one in memory. Only new data for a player whose join still runs
+     * cannot, if the read of the join gave the one in memory. The caller must hold the lock.
+     *
+     * @param previous the instance in memory
+     * @param data the instance to put
+     * @param uuid the UUID of both
+     * @return {@code true} if the instance can be put
+     */
+    private boolean canReplace(T previous, T data, UUID uuid) {
+        if (previous == data || !this.joining.containsKey(uuid) || this.storage.admits(uuid, data)) {
+            return true;
+        }
+
+        AtlantisLogger.warn("Did not put new data of {} for the player {}, who joins now, because the stored data was read. The stored data stays", this.name(), uuid);
+        return false;
+    }
+
+    /**
+     * Adds the instance to the set and the maps in memory. The caller must hold the lock.
+     *
+     * @param data the instance to add
+     * @param uuid the UUID of the instance
+     */
+    private void map(T data, UUID uuid) {
+        this.dataSet.add(data);
+        this.uuidDataMap.put(uuid, data);
+        this.mapFile(data);
+
+        if (data instanceof NamedData namedData) {
+            this.nameDataMap.put(namedData.name(), data);
+        }
+    }
+
+    /**
+     * Adds the names of player data to {@link UUIDNameCache}, each one only if the cache knows neither the name nor the
+     * player, and saves the cache once. Does nothing for other data. Do not call it in {@link #whileLocked} or on the
+     * server thread for many instances, because it goes through all names.
+     *
+     * @param loaded the instances
+     */
+    @ApiStatus.Internal
+    public void cacheNames(Collection<T> loaded) {
+        var names = new LinkedHashMap<UUID, String>();
+        for (var data : loaded) {
+            if (data instanceof PlayerData playerData && !playerData.uuid().equals(Util.NIL_UUID) && !playerData.name().isEmpty()) {
+                names.put(playerData.uuid(), playerData.name());
+            }
+        }
+
+        if (!names.isEmpty()) {
+            UUIDNameCache.addIfUnknown(names);
+        }
+    }
+
+    /**
+     * Runs the task while no other thread puts, evicts or queues an instance of this config.
+     *
+     * @param task the task. It must not wait for another thread.
+     * @param <R> the result type
+     * @return the result of the task
+     */
+    @ApiStatus.Internal
+    public <R> R whileLocked(Supplier<R> task) {
+        this.lock.lock();
+        try {
+            return task.get();
+        } finally {
+            this.lock.unlock();
+        }
+    }
+
+    /**
+     * Checks if this thread runs in {@link #whileLocked}, or in a put listener. It must not wait for the lock of an
+     * instance then, because a delete holds that lock and waits for the lock of this config.
+     *
+     * @return {@code true} if this thread holds the lock of this config
+     */
+    @ApiStatus.Internal
+    public boolean isLockedByThisThread() {
+        return this.lock.isHeldByCurrentThread();
+    }
+
+    /**
+     * Checks if a reload must keep the instance in memory: its player is online, or a save of it waits or runs. Call it
+     * in {@link #whileLocked}.
+     *
+     * @param uuid the UUID of the instance
+     * @return {@code true} if the instance can hold changes that the storage does not have
+     */
+    @ApiStatus.Internal
+    public boolean isInUse(UUID uuid) {
+        return this.online.contains(uuid) || this.savesInProgress.containsKey(uuid) || this.filesToSave.contains(uuid);
+    }
+
+    /**
+     * Checks if the player of player data is online, from {@link #login} to {@link #logout}.
+     *
+     * @param uuid the UUID of the player
+     * @return {@code true} if the player is online
+     */
+    @ApiStatus.Internal
+    public boolean isOnline(UUID uuid) {
+        return this.online.contains(uuid);
+    }
+
+    /**
+     * Exchanges many instances in memory at once, without the put listeners and without {@link #cacheNames}. A save of an
+     * old instance that waits is dropped. This does not change storage.
+     *
+     * @param dropped the UUIDs of the instances to remove
+     * @param loaded the instances to put, each in place of the instance with its UUID
+     */
+    @ApiStatus.Internal
+    public void exchange(Collection<UUID> dropped, Collection<T> loaded) {
+        this.lock.lock();
+        try {
+            var replaced = new HashSet<UUID>(dropped);
+            loaded.forEach(data -> replaced.add(((Data) data).uuid()));
+            this.dataSet.removeIf(data -> replaced.contains(((Data) data).uuid()));
+            for (var uuid : dropped) {
+                this.unmapLoaded(uuid);
+            }
+
+            for (var data : loaded) {
+                var uuid = AtlantisConfig.copyUUID(((Data) data).uuid());
+                this.unmapLoaded(uuid);
+                this.filesToSave.remove(uuid);
+                this.map(data, uuid);
+            }
+        } finally {
+            this.lock.unlock();
+        }
+    }
+
+    /**
+     * Removes the instance in memory for the UUID from the maps with {@link #unmapKeys}. The caller must hold the lock.
+     *
+     * @param uuid the UUID of the instance
+     */
+    private void unmapLoaded(UUID uuid) {
+        var data = this.uuidDataMap.get(uuid);
+        if (data != null) {
+            this.unmapKeys(data, uuid);
         }
     }
 
@@ -495,6 +642,18 @@ public class Config<T extends Configuration> {
      */
     private void unmap(T data, UUID uuid) {
         this.dataSet.removeIf(element -> element == data);
+        this.unmapKeys(data, uuid);
+    }
+
+    /**
+     * Removes the instance from the maps in memory, but not from the set of all instances, and tells the storage. Entries
+     * that point to another instance stay. The caller must hold the lock.
+     *
+     * @param data the instance to remove
+     * @param uuid the UUID of the instance
+     */
+    private void unmapKeys(T data, UUID uuid) {
+        this.storage.onLeaveMemory(uuid, data);
         Config.removeIfSame(this.uuidDataMap, uuid, data);
         Config.removeIfSame(this.filenameDataMap, this.filename((Data) data), data);
 
@@ -763,7 +922,8 @@ public class Config<T extends Configuration> {
     }
 
     /**
-     * Puts the instance in memory and replaces an instance that has the same UUID. A put listener can stop it.
+     * Puts the instance in memory and replaces an instance that has the same UUID. A put listener can stop it, and new data
+     * for a player who joins does not replace the stored data (see {@link #putUnsafe}).
      *
      * @return {@code false} if the class of the instance is not exactly the data class
      */
@@ -833,8 +993,9 @@ public class Config<T extends Configuration> {
     }
 
     /**
-     * Reads from storage. For data types, the storage clears the memory and reads all instances again.
-     * Unsaved changes in memory can be lost.
+     * Reads from storage. For data types, the storage reads all instances again and replaces those in memory, so unsaved
+     * changes in memory can be lost. A database and files replace them only after all stored instances were read, and keep
+     * the instances of online players and those with a save that waits or runs.
      *
      * @param skipNulls keeps the current configuration if the stored value is {@code null}
      * @return a future of {@code false} if the storage did not read a value, or if a file failed to read (see
@@ -852,7 +1013,8 @@ public class Config<T extends Configuration> {
      * Gets the stored instances of this config that failed to read, for example because a person edited a file by
      * hand and made a syntax error. It holds the failures of the last full read and of each later read of one
      * instance, such as the read of player data at login. The storage keeps such an instance as it is, and does not
-     * write over it until a read of it is successful or a person removes it. A full read that had a failure completes
+     * write over it until a read of it is successful or a person removes it, unless the instance in memory continues it:
+     * then the next save replaces it. A full read that had a failure completes
      * with {@code false}, and a read of one instance completes with a {@link ReadFailureException}. {@code Flatfile}
      * and {@code Database} storages record failures.
      *
@@ -1140,6 +1302,7 @@ public class Config<T extends Configuration> {
             if (this.pendingEviction.contains(uuid) && !this.filesToSave.contains(uuid) && !this.savesInProgress.containsKey(uuid)) {
                 this.pendingEviction.remove(uuid);
                 this.evict(uuid);
+                this.storage.forget(uuid);
             }
         } finally {
             this.lock.unlock();
@@ -1158,11 +1321,12 @@ public class Config<T extends Configuration> {
         var uuid = player.getUUID();
         this.lock.lock();
         try {
+            this.online.add(uuid);
             this.pendingEviction.remove(uuid);
             this.leaving.remove(uuid);
 
             if (this.uuidDataMap.containsKey(uuid) && this.storage.coversStoredData(uuid)) {
-                AtlantisLogger.warn("Dropped the data of {} that was made for the player {} while the stored data could not be read. The stored data is used again", this.name(), uuid);
+                AtlantisLogger.warn("Dropped the new data of {} that was made for the player {} without a read. The stored data is used again", this.name(), uuid);
                 this.filesToSave.remove(uuid);
                 this.evict(uuid);
             }
@@ -1170,9 +1334,62 @@ public class Config<T extends Configuration> {
             if (this.evicts() && !this.filesToSave.contains(uuid) && !this.savesInProgress.containsKey(uuid)) {
                 this.evict(uuid);
             }
+
+            if (!this.uuidDataMap.containsKey(uuid)) {
+                this.storage.forget(uuid);
+            }
         } finally {
             this.lock.unlock();
         }
+    }
+
+    /**
+     * Gets the player data for a login, after {@link #login}. If the data in memory is new data that code made without a
+     * read, it reads the storage first, and stored data replaces the new data.
+     *
+     * @param uuid the UUID of the player that joins
+     * @return a future of the instance, or of {@code null} if there is none. It completes with the error of a failed read
+     *     only if no data is in memory.
+     */
+    @ApiStatus.Internal
+    public CompletableFuture<T> getAtLogin(UUID uuid) {
+        if (!this.uuidDataMap.containsKey(uuid) || !this.storage.isUnread(uuid)) {
+            return this.get(uuid);
+        }
+
+        return this.readPlayerData(uuid).handle((read, err) -> {
+            var data = read == null ? this.uuidDataMap.get(uuid) : read;
+            if (data == null && err != null) {
+                throw err instanceof CompletionException wrapped ? wrapped : new CompletionException(err);
+            }
+
+            return data;
+        });
+    }
+
+    /**
+     * Marks that the read of a login runs. Until {@link #endJoin}, new data that code puts for the player does not replace
+     * the data that the read gave.
+     *
+     * @param uuid the UUID of the player that joins
+     * @return the join, for {@link #endJoin}
+     */
+    @ApiStatus.Internal
+    public Object beginJoin(UUID uuid) {
+        var join = new Object();
+        this.joining.put(uuid, join);
+        return join;
+    }
+
+    /**
+     * Ends {@link #beginJoin}, unless the player joined again since then.
+     *
+     * @param uuid the UUID of the player that joined
+     * @param join the join from {@link #beginJoin}
+     */
+    @ApiStatus.Internal
+    public void endJoin(UUID uuid, Object join) {
+        this.joining.remove(uuid, join);
     }
 
     /**
@@ -1204,6 +1421,7 @@ public class Config<T extends Configuration> {
         var begun = this.leaving.remove(uuid);
         var data = this.uuidDataMap.get(uuid);
         if (data == null) {
+            this.online.remove(uuid);
             return CompletableFuture.completedFuture(true);
         }
 
@@ -1211,12 +1429,7 @@ public class Config<T extends Configuration> {
             this.classes().invokeLogoutCallback(this, (PlayerData) data, player);
         }
 
-        var save = this.beginSave(uuid);
-        if (this.evicts()) {
-            this.pendingEviction.add(uuid);
-        }
-
-        this.filesToSave.remove(uuid);
+        var save = this.beginLogoutSave(uuid);
         this.performSave(this.uuidDataMap.get(uuid), save);
         save.done().thenAccept(success -> {
             if (!success) {
@@ -1225,6 +1438,29 @@ public class Config<T extends Configuration> {
         });
 
         return save.done();
+    }
+
+    /**
+     * Registers the save of a player that leaves and ends the online state in one step, so that a reload never sees the
+     * data as free before it is saved.
+     *
+     * @param uuid the UUID of the player
+     * @return the save
+     */
+    private Save beginLogoutSave(UUID uuid) {
+        this.lock.lock();
+        try {
+            var save = this.beginSave(uuid);
+            if (this.evicts()) {
+                this.pendingEviction.add(uuid);
+            }
+
+            this.filesToSave.remove(uuid);
+            this.online.remove(uuid);
+            return save;
+        } finally {
+            this.lock.unlock();
+        }
     }
 
     /**

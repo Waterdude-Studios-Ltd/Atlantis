@@ -1896,7 +1896,7 @@ public final class RuntimeLevels {
     /**
      * Empties the trash of the world, where the folders of removed persistent levels are kept. The files are deleted
      * on a separate thread. The files of another level, which an older version moved to the trash with the level above
-     * its key, and folders that Atlantis did not make stay in the trash.
+     * its key, and folders that Atlantis did not make stay in the trash. While the server stops, nothing is deleted.
      *
      * @return a future with the number of folders that were deleted
      */
@@ -1923,12 +1923,16 @@ public final class RuntimeLevels {
     /**
      * Creates a check for file work that must end when the server stops. It also ends the work after the next start in
      * the same process, so that work of the last world does not hold up the next one in single player. Call it when the work
-     * is requested, not on the file thread, because work that waits there can start after the next start.
+     * is requested, not on the file thread, because work that waits there can start after the next start. Work that is
+     * requested while the server stops, or after the stop, never runs.
      *
      * @return a check that is {@code true} until the server stops
      */
     static BooleanSupplier untilTheStop() {
         var stops = STOPS.get();
+        if (stopping) {
+            return () -> false;
+        }
         return () -> !stopping && stops == STOPS.get();
     }
 

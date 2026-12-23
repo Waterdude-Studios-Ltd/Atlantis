@@ -27,6 +27,7 @@ import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -34,6 +35,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -64,6 +66,8 @@ public class Flatfile implements Storage {
     private final Set<String> deletedFiles = ConcurrentHashMap.newKeySet();
     private final Set<String> failedFiles = ConcurrentHashMap.newKeySet();
     private final Set<Runnable> delayedWrites = ConcurrentHashMap.newKeySet();
+    private final RowStates states = new RowStates();
+    private final FullReads fullReads = new FullReads(this.states);
     private volatile boolean readFromJson = false;
 
     /**
@@ -194,16 +198,15 @@ public class Flatfile implements Storage {
         for (var out : config.uuidDataMap().values()) {
             if (out != null) {
                 var write = new CompletableFuture<Boolean>();
-                writes.add(write);
-                var ticket = StorageTasks.Sequencer.ticket();
-                var json = StorageTasks.snapshot(() -> config.gson().toJson(out), "an instance of " + config.name());
-                if (json == null) {
+                writes.add(this.trackChange(out.uuid(), write));
+                var snapshot = this.snapshot(config, out);
+                if (snapshot == null) {
                     write.complete(false);
                     continue;
                 }
 
                 var task = StorageTasks.guarded(write, false, "save an instance of " + config.name(), () ->
-                        this.writeJson(config, out, json, ticket).whenComplete((written, err) -> write.complete(Boolean.TRUE.equals(written)))
+                        this.writeJson(config, out, snapshot).whenComplete((written, err) -> write.complete(Boolean.TRUE.equals(written)))
                 );
                 this.delayedWrites.add(task);
                 Atlantis.THREAD_POOL.schedule(() -> this.runDelayedWrite(task), delay);
@@ -311,7 +314,8 @@ public class Flatfile implements Storage {
      * {@link Atlantis#THREAD_POOL} and moves it over the file of the instance. Writes of the same file wait for each
      * other, so they cannot change or delete the temporary file of another write. A write of an older snapshot than
      * the last write or delete of the file is skipped. After a {@link #delete}, it does not write the instance again
-     * unless the instance is back in memory.
+     * unless the instance is back in memory. New data does not replace a stored file of the instance that this server did
+     * not read (see {@link RowStates}), and the log names the data once. Delete the stored data first to replace it.
      *
      * @param config the config of the data
      * @param data the data instance to write
@@ -319,18 +323,53 @@ public class Flatfile implements Storage {
      * @return a future of {@code true} if the write was successful, or of {@code false} if it failed
      */
     @Override
-    public <T extends Configuration> CompletableFuture<Boolean> writeSpecific(Config<T> config, T data) throws InterruptedException {
+    public <T extends Configuration> CompletableFuture<Boolean> writeSpecific(Config<T> config, T data) {
         if (!this.isServerAlive()) {
             return CompletableFuture.completedFuture(false);
         }
 
+        var result = new CompletableFuture<Boolean>();
+        var tracked = this.trackChange(data.uuid(), result);
+        StorageTasks.guarded(result, false, "save an instance of " + config.name(), () -> {
+            var snapshot = this.snapshot(config, data);
+            if (snapshot == null) {
+                result.complete(false);
+                return;
+            }
+
+            this.writeJson(config, data, snapshot).whenComplete((written, err) -> result.complete(Boolean.TRUE.equals(written)));
+        }).run();
+
+        return tracked;
+    }
+
+    /**
+     * Serializes a data instance on the calling thread.
+     *
+     * @param config the config of the data
+     * @param data the data instance
+     * @param <T> the configuration type
+     * @return the snapshot, or {@code null} if the instance cannot be serialized
+     */
+    private <T extends Configuration> @Nullable Snapshot snapshot(Config<T> config, T data) {
+        var insertOnly = !this.states.canWrite(data.uuid(), data);
         var ticket = StorageTasks.Sequencer.ticket();
         var json = StorageTasks.snapshot(() -> config.gson().toJson(data), "an instance of " + config.name());
-        if (json == null) {
-            return CompletableFuture.completedFuture(false);
-        }
+        return json == null ? null : new Snapshot(json, ticket, insertOnly);
+    }
 
-        return this.writeJson(config, data, json, ticket);
+    /**
+     * Records that a write or a delete of an instance runs, so that a full read that runs at the same time does not take
+     * an older file for it.
+     *
+     * @param uuid the UUID of the instance
+     * @param change the future of the write or the delete
+     * @param <R> the result type
+     * @return a future of the same result, which completes after the end of the change is recorded
+     */
+    private <R> CompletableFuture<R> trackChange(UUID uuid, CompletableFuture<R> change) {
+        this.states.beginChange(uuid);
+        return change.whenComplete((done, err) -> this.states.endChange(uuid));
     }
 
     /**
@@ -342,13 +381,12 @@ public class Flatfile implements Storage {
      *
      * @param config the config of the data
      * @param data the data instance, which gives the file
-     * @param json the serialized data instance
-     * @param ticket the ticket from {@link StorageTasks.Sequencer#ticket()}, taken before the snapshot
+     * @param snapshot the serialized data instance
      * @param <T> the configuration type
      * @return a future of {@code true} if the write was successful or skipped as old, or of {@code false} if it
      *     failed
      */
-    private <T extends Configuration> CompletableFuture<Boolean> writeJson(Config<T> config, T data, String json, long ticket) {
+    private <T extends Configuration> CompletableFuture<Boolean> writeJson(Config<T> config, T data, Snapshot snapshot) {
         var user = config.updateIdentifier(data);
         if (user != null) {
             AtlantisLogger.error(
@@ -365,7 +403,7 @@ public class Flatfile implements Storage {
             var instance = this.instances.lockOf(key);
             instance.lock();
             try {
-                this.writeInstance(config, data, json, ticket, result, moved);
+                this.writeInstance(config, data, snapshot, result, moved);
             } finally {
                 instance.unlock();
             }
@@ -384,14 +422,15 @@ public class Flatfile implements Storage {
      *
      * @param config the config of the data
      * @param data the data instance, which gives the file
-     * @param json the serialized data instance
-     * @param ticket the ticket of the snapshot
+     * @param snapshot the serialized data instance
      * @param result completes with the result of the write
      * @param moved receives the old file of the instance as its first element, if the write moved the instance
      * @param <T> the configuration type
      */
-    private <T extends Configuration> void writeInstance(Config<T> config, T data, String json, long ticket, CompletableFuture<Boolean> result, File[] moved) {
-        var key = data.uuid().toString();
+    private <T extends Configuration> void writeInstance(Config<T> config, T data, Snapshot snapshot, CompletableFuture<Boolean> result, File[] moved) {
+        var uuid = data.uuid();
+        var key = uuid.toString();
+        var ticket = snapshot.ticket();
         var output = this.resolveFile(config, data);
         var lock = Flatfile.lockOf(output);
         lock.lock();
@@ -406,6 +445,12 @@ public class Flatfile implements Storage {
             if (SEQUENCER.isStale(path, ticket) || this.instances.isStale(key, ticket)) {
                 AtlantisLogger.debug("Skipped an old snapshot of {} for file {}, a newer one is already saved", config.name(), data.identifier());
                 result.complete(true);
+                return;
+            }
+
+            if (snapshot.insertOnly() && !this.states.canReplace(uuid, data, () -> config.uuidDataMap().get(uuid) == data) && this.hasStoredFile(config, uuid, output)) {
+                StorageTasks.logRefused(config, uuid, "file " + Flatfile.relativePath(config, output), this.states.refuse(uuid, data));
+                result.complete(false);
                 return;
             }
 
@@ -429,21 +474,24 @@ public class Flatfile implements Storage {
                 }
             }
 
-            var unchanged = Flatfile.holds(output, json);
+            var unchanged = Flatfile.holds(output, snapshot.json());
             var isNew = !output.exists();
-            var temp = unchanged ? null : Flatfile.writeTemp(output, json);
+            var temp = unchanged ? null : Flatfile.writeTemp(output, snapshot.json());
             if (temp == null || Flatfile.replace(temp, output)) {
                 SEQUENCER.record(path, ticket);
                 this.instances.record(key, ticket);
                 var previous = this.lastFiles.put(data.uuid(), output.getAbsoluteFile());
                 if (previous != null && !previous.equals(output.getAbsoluteFile())) {
                     moved[0] = previous;
+                    config.clearReadFailure(Flatfile.relativePath(config, previous));
                 }
 
                 if (isNew) {
                     AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Creating new instance of {} for file {}", config.name(), data.identifier());
                 }
 
+                this.states.stored(uuid, data, () -> config.uuidDataMap().get(uuid) == data);
+                config.clearReadFailure(Flatfile.relativePath(config, output));
                 result.complete(true);
             } else {
                 Files.deleteIfExists(temp.toPath());
@@ -456,6 +504,54 @@ public class Flatfile implements Storage {
         } finally {
             lock.unlock();
         }
+    }
+
+    /**
+     * Checks if a write of new data would replace or hide stored data that this server did not read: the file of the write
+     * exists, unless this server knows it as the old file of another instance in memory, an old JSON file of AON data has
+     * its name, or another file belongs to the UUID.
+     *
+     * @param config the config of the data
+     * @param uuid the UUID of the new data
+     * @param output the file of the write
+     * @param <T> the configuration type
+     * @return {@code true} if there is such a file
+     */
+    private <T extends Configuration> boolean hasStoredFile(Config<T> config, UUID uuid, File output) {
+        if (output.exists() && !this.isOldFileOfAnother(config, uuid, output.getAbsoluteFile())) {
+            return true;
+        }
+
+        var last = this.lastFiles.get(uuid);
+        if (last != null && last.isFile()) {
+            return true;
+        }
+
+        var name = Flatfile.withoutExtension(output.getName());
+        if (config.isAON() && new File(output.getParentFile(), name + FileExtensions.JSON).isFile()) {
+            return true;
+        }
+
+        if (!name.equals(uuid.toString())) {
+            return false;
+        }
+
+        return this.find(name + config.dataFileExtension()) != null || (config.isAON() && this.find(name + FileExtensions.JSON) != null);
+    }
+
+    /**
+     * Checks if a file is the last file of another instance in memory. That instance has a new file name then, and its save
+     * removes the file.
+     *
+     * @param config the config of the data
+     * @param uuid the UUID of the instance that is not the other one
+     * @param file the absolute file
+     * @param <T> the configuration type
+     * @return {@code true} if the file belongs to another instance in memory
+     */
+    private <T extends Configuration> boolean isOldFileOfAnother(Config<T> config, UUID uuid, File file) {
+        return this.lastFiles.entrySet().stream()
+                .anyMatch(entry -> entry.getValue().equals(file) && !entry.getKey().equals(uuid) && config.uuidDataMap().containsKey(entry.getKey()));
     }
 
     /**
@@ -555,11 +651,15 @@ public class Flatfile implements Storage {
     }
 
     /**
-     * Clears the data in memory and reads every file of the directory again, or reads the configuration from its
-     * file. While the old JSON file of an AON config exists, it reads that file instead. A missing or empty file
-     * sets nothing. A file that fails to read is logged, recorded in {@link Config#readFailures()} and kept as it is:
-     * the cleanup does not remove it, and no write replaces it until a later read of it is successful. The read runs
-     * on {@link Atlantis#THREAD_POOL}.
+     * Reads every file of the directory again and replaces the instances in memory after that, or reads the configuration
+     * from its file. The read runs on {@link Atlantis#THREAD_POOL}.
+     * <p>
+     * An instance of data stays in memory if its player is online, if a save of it waits or runs, or if it was put or saved
+     * during the read (see {@link RowStates#outcome}). Its next save writes the file, also if the file fails to read.
+     * <p>
+     * While the old JSON file of an AON config exists, it reads that file instead. A missing or empty file sets nothing. A
+     * file that fails to read is logged, recorded in {@link Config#readFailures()} and kept as it is: the cleanup does not
+     * remove it, and no write of other data replaces it until a later read of it is successful.
      *
      * @param config the config to read
      * @param skipNulls keeps the current configuration if the file holds {@code null}
@@ -575,25 +675,11 @@ public class Flatfile implements Storage {
             return result;
         }
 
-        this.failedFiles.clear();
-        config.clearReadFailures();
-
         if (config.container().isData()) {
-            var filenames = new HashSet<>(config.filenameDataMap().keySet());
-            config.clearAll();
-            var description = "read " + config.name();
-            Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, description, () -> this.readAll(config, this.file, filenames).whenComplete((r, err) -> StorageTasks.guarded(result, false, description, () -> {
-                this.cleanFolder(config, this.file);
-                var success = Boolean.TRUE.equals(r);
-                if (success && this.failedFiles.isEmpty()) {
-                    AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully read {}", config.name());
-                } else if (!this.failedFiles.isEmpty()) {
-                    AtlantisLogger.error("Read {} without {} files that failed to read", config.name(), this.failedFiles.size());
-                }
-
-                result.complete(success && this.failedFiles.isEmpty());
-            }).run())));
+            return this.readAll(config, this.file, new HashSet<>(config.filenameDataMap().keySet()), true);
         } else {
+            this.failedFiles.clear();
+            config.clearReadFailures();
             Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "read " + config.name(), () -> {
                 var written = false;
                 var newFile = this.file;
@@ -626,7 +712,7 @@ public class Flatfile implements Storage {
                     AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully read {}", config.name());
                     result.complete(written);
                 } catch (Throwable e) {
-                    this.failRead(config, newFile, e);
+                    this.failRead(config, newFile, StorageTasks.messageOf(e));
                     result.complete(false);
                     StorageTasks.rethrowFatal(e);
                 }
@@ -637,106 +723,93 @@ public class Flatfile implements Storage {
     }
 
     /**
-     * Reads every data file in the directory and its subdirectories and puts the instances in memory. A data file has
-     * the data file extension of the config or {@code .json}, and is not hidden. If {@code names} is not empty, it
-     * writes again each instance whose file name is not in it. A data file that fails to read is recorded in
-     * {@link Config#readFailures()} and kept as it is.
+     * Reads every data file in the directory and its subdirectories and puts the instances that have none in memory. A data
+     * file has the data file extension of the config or {@code .json}, and is not hidden. If {@code names} is not empty,
+     * it writes again each loaded instance whose file name is not in it. A data file that fails to read is recorded in
+     * {@link Config#readFailures()} and kept as it is. The read runs on {@link Atlantis#THREAD_POOL}.
      *
      * @param config the config to read
      * @param dir the directory to read
      * @param names the file names of the instances that were in memory before the read
      * @param <T> the configuration type
-     * @return a completed future of {@code true}, or of {@code false} if the server is not alive
+     * @return a future of {@code true} if every file was read
      */
     @Override
     public <T extends Configuration> CompletableFuture<Boolean> readAll(Config<T> config, File dir, Set<String> names) {
-        return this.readAll(config, dir, names, new HashMap<>());
+        return this.readAll(config, dir, names, false);
     }
 
     /**
-     * Reads every data file in the directory and its subdirectories, as {@link #readAll(Config, File, Set)} does. If
-     * two files hold an instance with the same UUID, the newer file wins. The cleanup after the read removes the other
-     * file. Instances from files whose name matches their identifier go into memory first, so that such an instance
-     * keeps its file when an instance from another file has the same identifier.
+     * Starts a read of every data file, after the full reads that already wait or run.
      *
      * @param config the config to read
      * @param dir the directory to read
      * @param names the file names of the instances that were in memory before the read
-     * @param seen the file of each UUID read so far
+     * @param replaces replaces the instances in memory, and removes stale files after the read
      * @param <T> the configuration type
-     * @return a completed future of {@code true}, or of {@code false} if the server is not alive
+     * @return a future of {@code true} if every file was read, or of {@code false} if the server is not alive
      */
-    private <T extends Configuration> CompletableFuture<Boolean> readAll(Config<T> config, File dir, Set<String> names, Map<UUID, File> seen) {
-        var result = new CompletableFuture<Boolean>();
+    private <T extends Configuration> CompletableFuture<Boolean> readAll(Config<T> config, File dir, Set<String> names, boolean replaces) {
         if (!this.isServerAlive()) {
-            result.complete(false);
-            return result;
+            return CompletableFuture.completedFuture(false);
         }
-
-        var parsed = new ArrayList<ParsedFile<T>>();
-        this.parseAll(config, dir, parsed);
-        parsed.sort(Comparator.comparing(file -> !file.named()));
-        for (var file : parsed) {
-            var toRead = file.file();
-            var in = file.instance();
-            try {
-                var uuid = ((Data) in).uuid();
-                var earlier = seen.get(uuid);
-                var newer = earlier == null || toRead.lastModified() > earlier.lastModified();
-                if (newer) {
-                    seen.put(uuid, toRead);
-                    this.lastFiles.put(uuid, toRead.getAbsoluteFile());
-                }
-
-                config.putUnsafe(in, earlier != null && newer);
-
-                if (!names.isEmpty() && !names.contains(config.filename((Data) in))) {
-                    this.writeSpecific(config, in);
-                }
-            } catch (Throwable e) {
-                this.failRead(config, toRead, e);
-                StorageTasks.rethrowFatal(e);
-            }
-        }
-
-        result.complete(true);
-        return result;
+        return this.fullReads.start(config, replaces, this.mergeTimeout(), new FolderSource<>(config, dir, names, replaces));
     }
 
     /**
-     * Parses every data file in the directory and its subdirectories, and records each file that fails to parse.
-     * Other files, such as hidden and temporary files, stay unread.
+     * @return how long a merge waits for the server thread, in milliseconds
+     */
+    long mergeTimeout() {
+        return StorageTasks.MERGE_TIMEOUT_MILLIS;
+    }
+
+    /**
+     * Parses every data file in the directory and its subdirectories. It holds the lock of the file, so that no write
+     * replaces the file during the parse. It records nothing, because the read can still fail as a whole. Other files, such
+     * as hidden and temporary files, stay unread.
      *
      * @param config the config to read
      * @param dir the directory to read
      * @param parsed receives each file and its instance
+     * @param broken receives each file that fails to parse, and its error
      * @param <T> the configuration type
+     * @throws IOException if a directory cannot be read, or if the server is no longer alive
      */
-    private <T extends Configuration> void parseAll(Config<T> config, File dir, List<ParsedFile<T>> parsed) {
+    private <T extends Configuration> void parseAll(Config<T> config, File dir, List<ParsedFile<T>> parsed, Map<File, String> broken) throws IOException {
         var dirs = dir.listFiles();
         if (dirs == null) {
+            if (dir.exists()) {
+                throw new IOException("The folder " + dir.getName() + " cannot be read");
+            }
+
             return;
         }
 
         for (final var toRead : dirs) {
-            if (toRead == null || !this.isServerAlive()) {
-                continue;
+            if (!this.isServerAlive()) {
+                throw new IOException("The server stopped");
             }
 
             if (toRead.isFile() && Flatfile.isDataFile(config, toRead)) {
+                var lock = Flatfile.lockOf(toRead);
+                lock.lock();
                 try {
                     var in = Flatfile.parse(config, toRead);
                     parsed.add(new ParsedFile<>(toRead, in, config.filename((Data) in).equals(toRead.getName())));
+                } catch (NoSuchFileException e) {
+                    AtlantisLogger.debug("The file {} of {} is gone since the read started", toRead.getName(), config.name());
                 } catch (Throwable e) {
-                    this.failRead(config, toRead, e);
+                    broken.put(toRead, StorageTasks.messageOf(e));
                     StorageTasks.rethrowFatal(e);
+                } finally {
+                    lock.unlock();
                 }
             } else if (toRead.isDirectory()) {
                 if (!toRead.getName().startsWith(".")) {
                     this.subdirectories = true;
                 }
 
-                this.parseAll(config, toRead, parsed);
+                this.parseAll(config, toRead, parsed, broken);
             }
         }
     }
@@ -782,30 +855,73 @@ public class Flatfile implements Storage {
      *
      * @param config the config of the file
      * @param file the file that failed to read
-     * @param error the error of the read
+     * @param message the error of the read
      * @param <T> the configuration type
      * @return the failure, which a read of one instance completes with
      */
-    private <T extends Configuration> ReadFailureException failRead(Config<T> config, File file, Throwable error) {
+    private <T extends Configuration> ReadFailureException failRead(Config<T> config, File file, String message) {
         this.failedFiles.add(file.getAbsolutePath());
         var relative = Flatfile.relativePath(config, file);
-        var message = StorageTasks.messageOf(error);
         config.recordReadFailure(relative, message);
         AtlantisLogger.error("Failed to read {} from file {}. The file stays as it is, and is not saved over until it reads. The error: {}", config.name(), relative, message);
         return new ReadFailureException(relative, message);
     }
 
     /**
-     * Removes the recorded failure of a file, after the file read or a person removed it.
+     * Logs and records a data file that failed to read. If the instance in memory continues the data of the file, saves of
+     * it go on, and the next one replaces the file and ends the failure. In any other case, no write replaces the file, as
+     * {@link #failRead} describes.
+     *
+     * @param config the config of the data
+     * @param file the data file
+     * @param message the error of the read
+     * @param <T> the configuration type
+     * @return the failure, which a read of one instance completes with
+     */
+    private <T extends Configuration> ReadFailureException failInstance(Config<T> config, File file, String message) {
+        var uuid = this.uuidOf(file);
+        if (uuid == null || this.states.broken(uuid, () -> config.uuidDataMap().containsKey(uuid))) {
+            return this.failRead(config, file, message);
+        }
+
+        var relative = Flatfile.relativePath(config, file);
+        this.failedFiles.remove(file.getAbsolutePath());
+        config.recordReadFailure(relative, message);
+        AtlantisLogger.error("Failed to read {} from file {}. Its data is in use, so the next save of it replaces the file. The error: {}", config.name(), relative, message);
+        return new ReadFailureException(relative, message);
+    }
+
+    /**
+     * Finds the UUID of the instance of a file that does not read: from the name of the file, which is the UUID for player
+     * data, or from the last write or read of the file.
+     *
+     * @param file the file
+     * @return the UUID, or {@code null} if it is not known
+     */
+    private @Nullable UUID uuidOf(File file) {
+        var named = Flatfile.parseUuid(Flatfile.withoutExtension(file.getName()));
+        if (named != null) {
+            return named;
+        }
+
+        var absolute = file.getAbsoluteFile();
+        return this.lastFiles.entrySet().stream()
+                .filter(entry -> entry.getValue().equals(absolute))
+                .map(Map.Entry::getKey)
+                .findFirst()
+                .orElse(null);
+    }
+
+    /**
+     * Removes the recorded failure of a file, after the file read or was removed.
      *
      * @param config the config of the file
      * @param file the file
      * @param <T> the configuration type
      */
     private <T extends Configuration> void forgetFailure(Config<T> config, File file) {
-        if (this.failedFiles.remove(file.getAbsolutePath())) {
-            config.clearReadFailure(Flatfile.relativePath(config, file));
-        }
+        this.failedFiles.remove(file.getAbsolutePath());
+        config.clearReadFailure(Flatfile.relativePath(config, file));
     }
 
     /**
@@ -957,7 +1073,7 @@ public class Flatfile implements Storage {
 
             var first = Collections.min(found, Comparator.comparing(file -> ((Data) file.instance()).uuid().toString()));
             this.lastFiles.putIfAbsent(((Data) first.instance()).uuid(), first.file().getAbsoluteFile());
-            result.complete(StorageTasks.putAndGetLoaded(config, first.instance()));
+            result.complete(this.putRead(config, first.instance()));
         }).run();
         return result;
     }
@@ -1026,31 +1142,152 @@ public class Flatfile implements Storage {
         }
 
         StorageTasks.guardedRead(result, "read an instance of " + config.name(), () -> {
+            try {
+                var data = this.readStored(config, baseName);
+                result.complete(data == null ? null : this.putRead(config, data));
+            } catch (ReadFailureException e) {
+                result.completeExceptionally(e);
+            }
+        }).run();
+
+        return result;
+    }
+
+    /**
+     * Finds and parses the data file with the given base name, and records if there is none or if it fails. If the name is a
+     * UUID, it holds the lock of the instance, so that it never takes a file that a save of new data just made for a stored
+     * one. In a put listener it does not wait for that lock (see {@link Config#isLockedByThisThread}).
+     *
+     * @param config the config of the data
+     * @param baseName the file name without the data file extension
+     * @param <T> the configuration type
+     * @return the instance, or {@code null} if there is no file
+     * @throws ReadFailureException if the file fails to read
+     */
+    private <T extends Configuration> @Nullable T readStored(Config<T> config, String baseName) {
+        var uuid = Flatfile.parseUuid(baseName);
+        var lock = uuid == null || config.isLockedByThisThread() ? new ReentrantLock() : this.instances.lockOf(uuid.toString());
+        lock.lock();
+        try {
             var file = this.find(baseName + config.dataFileExtension());
             if (file == null && config.isAON()) {
                 file = this.find(baseName + FileExtensions.JSON);
             }
 
             if (file == null) {
-                result.complete(null);
-                return;
+                if (uuid != null) {
+                    this.states.known(uuid);
+                }
+
+                return null;
             }
 
-            T in;
+            T data;
             try {
-                in = Flatfile.parse(config, file);
+                data = Flatfile.parse(config, file);
             } catch (Throwable e) {
-                result.completeExceptionally(this.failRead(config, file, e));
+                var failure = this.failInstance(config, file, StorageTasks.messageOf(e));
                 StorageTasks.rethrowFatal(e);
-                return;
+                throw failure;
             }
 
             this.forgetFailure(config, file);
-            this.lastFiles.put(((Data) in).uuid(), file.getAbsoluteFile());
-            result.complete(StorageTasks.putAndGetLoaded(config, in));
-        }).run();
+            this.lastFiles.put(data.uuid(), file.getAbsoluteFile());
+            return data;
+        } finally {
+            lock.unlock();
+        }
+    }
 
-        return result;
+    /**
+     * Puts an instance that was read in memory with {@link StorageTasks#putRead}.
+     *
+     * @param config the config of the data
+     * @param data the instance
+     * @param <T> the configuration type
+     * @return the instance in memory
+     */
+    private <T extends Configuration> T putRead(Config<T> config, T data) {
+        return StorageTasks.putRead(config, this.states, data, () -> {});
+    }
+
+    /**
+     * Checks if code made the data in memory in place of a stored file that nothing read. The data cannot be saved, so a
+     * login drops it and reads the file.
+     *
+     * @param uuid the UUID of the instance
+     * @return {@code true} if there is such a file
+     */
+    @Override
+    public boolean coversStoredData(UUID uuid) {
+        return this.states.of(uuid) == RowStates.State.COVERED;
+    }
+
+    /**
+     * @param uuid the UUID of the instance
+     * @return {@code true} if nothing read the file of the instance, or if the read failed
+     */
+    @Override
+    public boolean isUnread(UUID uuid) {
+        return this.states.of(uuid) == RowStates.State.UNREAD;
+    }
+
+    /**
+     * Refuses new data in the place of data that was read.
+     *
+     * @param uuid the UUID of the instance
+     * @param data the data that code puts
+     * @return {@code false} if the instance in memory must stay
+     */
+    @Override
+    public boolean admits(UUID uuid, Configuration data) {
+        return this.states.admits(uuid, data);
+    }
+
+    /**
+     * Records the instance with {@link RowStates#enter}.
+     *
+     * @param uuid the UUID of the instance
+     * @param data the instance
+     */
+    @Override
+    public void onEnterMemory(UUID uuid, Configuration data) {
+        this.states.enter(uuid, data);
+    }
+
+    /**
+     * Records the instance with {@link RowStates#leave}.
+     *
+     * @param uuid the UUID of the instance
+     * @param data the instance
+     */
+    @Override
+    public void onLeaveMemory(UUID uuid, Configuration data) {
+        this.states.leave(uuid, data);
+    }
+
+    /**
+     * Forgets that the file is known, with {@link RowStates#forget}.
+     *
+     * @param uuid the UUID of the player
+     */
+    @Override
+    public void forget(UUID uuid) {
+        this.states.forget(uuid);
+    }
+
+    /**
+     * Parses a UUID from the name of a file.
+     *
+     * @param name the file name without its extension
+     * @return the UUID, or {@code null} if the name is not a UUID
+     */
+    private static @Nullable UUID parseUuid(String name) {
+        try {
+            return UUID.fromString(name);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     /**
@@ -1140,6 +1377,7 @@ public class Flatfile implements Storage {
             return result;
         }
 
+        var tracked = this.trackChange(data.uuid(), result);
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "delete an instance of " + config.name(), () -> {
             var key = data.uuid().toString();
             var instance = this.instances.lockOf(key);
@@ -1161,7 +1399,7 @@ public class Flatfile implements Storage {
             }
         }));
 
-        return result;
+        return tracked;
     }
 
     /**
@@ -1183,7 +1421,12 @@ public class Flatfile implements Storage {
             this.deletedFiles.add(output.getAbsolutePath());
             SEQUENCER.record(output.getAbsolutePath(), ticket);
             this.instances.record(data.uuid().toString(), ticket);
+            this.states.known(data.uuid());
             this.deleteFile(config, output);
+            if (!output.exists()) {
+                this.forgetFailure(config, output);
+            }
+
             return removed;
         } finally {
             lock.unlock();
@@ -1367,7 +1610,8 @@ public class Flatfile implements Storage {
 
     /**
      * Checks if the cleanup can move the file to the error bin. It can if the file holds an instance whose UUID is in
-     * memory under another file name.
+     * memory under another file name. An instance that is in use can have a new file name that is not saved yet, so its
+     * old file stays. Its save removes it.
      *
      * @param config the config of the data
      * @param file the data file
@@ -1382,8 +1626,9 @@ public class Flatfile implements Storage {
             return false;
         }
 
-        var loaded = config.uuidDataMap().get(((Data) read).uuid());
-        return loaded != null && !config.filename((Data) loaded).equals(file.getName());
+        var uuid = ((Data) read).uuid();
+        var loaded = config.uuidDataMap().get(uuid);
+        return loaded != null && !config.isInUse(uuid) && !config.filename((Data) loaded).equals(file.getName());
     }
 
     /**
@@ -1456,6 +1701,209 @@ public class Flatfile implements Storage {
 
         return file.renameTo(dest);
     }
+
+    /**
+     * Reads all data files of a directory for a full read.
+     *
+     * @param <T> the configuration type
+     */
+    private final class FolderSource<T extends Configuration> implements FullReads.Source<T> {
+
+        private final Config<T> config;
+        private final File dir;
+        private final Set<String> names;
+        private final boolean cleans;
+        private final Map<File, String> broken = new LinkedHashMap<>();
+        private final Map<UUID, File> files = new HashMap<>();
+        private final Set<File> readable = new HashSet<>();
+        private final Set<File> refused = new HashSet<>();
+        private Set<String> failedBefore = Set.of();
+
+        /**
+         * Creates the source.
+         *
+         * @param config the config of the data
+         * @param dir the directory to read
+         * @param names the file names of the instances that were in memory before the read
+         * @param cleans removes stale files after the read
+         */
+        FolderSource(Config<T> config, File dir, Set<String> names, boolean cleans) {
+            this.config = config;
+            this.dir = dir;
+            this.names = names;
+            this.cleans = cleans;
+        }
+
+        /**
+         * Parses each file. If two files hold an instance with the same UUID, the newer file wins. The cleanup after the
+         * read removes the other file. Instances from files whose name matches their identifier come first, so that such an
+         * instance keeps its file when an instance from another file has the same identifier.
+         *
+         * @param read receives the instances
+         * @throws IOException if a directory cannot be read, or if the server is no longer alive
+         */
+        @Override
+        public void collect(FullRead<T> read) throws IOException {
+            this.failedBefore = this.config.readFailures().keySet();
+            var parsed = new ArrayList<ParsedFile<T>>();
+            Flatfile.this.parseAll(this.config, this.dir, parsed, this.broken);
+            parsed.sort(Comparator.comparing(file -> !file.named()));
+
+            for (var file : parsed) {
+                this.readable.add(file.file().getAbsoluteFile());
+                var uuid = file.instance().uuid();
+                var earlier = this.files.get(uuid);
+                if (earlier == null || file.file().lastModified() > earlier.lastModified()) {
+                    this.files.put(uuid, file.file());
+                    read.add(file.instance());
+                }
+            }
+
+            this.files.forEach((uuid, file) -> Flatfile.this.lastFiles.compute(uuid, (key, last) -> last == null || !last.isFile() ? file.getAbsoluteFile() : last));
+            this.broken.forEach((file, message) -> read.add(new FullRead.BrokenRow(Flatfile.relativePath(this.config, file), Flatfile.this.uuidOf(file), message)));
+        }
+
+        /**
+         * Counts the file of the instance as one that failed to read, so that the other files still load.
+         *
+         * @param data the instance
+         * @param error the error of the listener
+         * @return the broken file
+         */
+        @Override
+        public FullRead.BrokenRow refuse(T data, Throwable error) {
+            var file = this.files.get(data.uuid());
+            StorageTasks.rethrowFatal(error);
+
+            var message = StorageTasks.messageOf(error);
+            this.readable.remove(file.getAbsoluteFile());
+            this.refused.add(file);
+            this.broken.put(file, message);
+            return new FullRead.BrokenRow(Flatfile.relativePath(this.config, file), data.uuid(), message);
+        }
+
+        /**
+         * Records the failure with the path of the directory.
+         *
+         * @param message the error
+         */
+        @Override
+        public void fail(String message) {
+            this.config.recordReadFailure(Flatfile.relativePath(this.config, this.dir), message);
+        }
+
+        /**
+         * Forgets the failures that ended, records the files that did not read, writes the instances whose file name is new,
+         * and removes stale files.
+         *
+         * @param merged what the read did
+         * @return the number of files that did not read
+         */
+        @Override
+        public int finish(FullRead.Result<T> merged) {
+            this.config.clearReadFailure(Flatfile.relativePath(this.config, this.dir));
+            for (var path : this.failedBefore) {
+                var file = AtlantisConfig.dirOf(this.config.owner()).toPath().resolve(path).toFile().getAbsoluteFile();
+                if (this.readable.contains(file) || !file.exists()) {
+                    Flatfile.this.forgetFailure(this.config, file);
+                }
+            }
+
+            var unchanged = new HashSet<String>();
+            merged.broken().forEach(row -> unchanged.add(row.path()));
+
+            var failed = 0;
+            for (var entry : this.broken.entrySet()) {
+                var file = entry.getKey();
+                if (unchanged.contains(Flatfile.relativePath(this.config, file)) || this.refused.contains(file) || this.isUnreadable(file)) {
+                    Flatfile.this.failInstance(this.config, file, entry.getValue());
+                    failed++;
+                }
+            }
+
+            for (var data : merged.loaded()) {
+                if (!this.names.isEmpty() && !this.names.contains(this.config.filename((Data) data))) {
+                    Flatfile.this.writeSpecific(this.config, data);
+                }
+            }
+
+            if (this.cleans) {
+                Flatfile.this.cleanFolder(this.config, this.dir);
+            }
+
+            return failed;
+        }
+
+        /**
+         * Checks if a file that did not read, and whose instance this server changed since then, still does not read.
+         *
+         * @param file the file
+         * @return {@code false} if a write or a delete replaced or removed the file
+         */
+        private boolean isUnreadable(File file) {
+            try {
+                Flatfile.parse(this.config, file);
+                return false;
+            } catch (Throwable e) {
+                StorageTasks.rethrowFatal(e);
+                return file.exists();
+            }
+        }
+
+        /**
+         * Reads the file of the last write of the instance. It holds the lock of the instance, so that a delete that runs
+         * cannot remove the file between the read and the put.
+         *
+         * @param uuid the UUID of the instance
+         * @return a future of the instance, or of {@code null} if it has no file
+         */
+        @Override
+        public CompletableFuture<T> readAgain(UUID uuid) {
+            var result = new CompletableFuture<T>();
+            StorageTasks.guardedRead(result, "read an instance of " + this.config.name(), () -> {
+                var instance = Flatfile.this.instances.lockOf(uuid.toString());
+                instance.lock();
+                try {
+                    var file = Flatfile.this.lastFiles.get(uuid);
+                    result.complete(file == null || !file.isFile() ? null : this.readFile(file));
+                } catch (ReadFailureException e) {
+                    result.completeExceptionally(e);
+                } finally {
+                    instance.unlock();
+                }
+            }).run();
+
+            return result;
+        }
+
+        /**
+         * Reads a data file and puts its instance in memory.
+         *
+         * @param file the file
+         * @return the instance in memory
+         * @throws ReadFailureException if the file does not read
+         */
+        private T readFile(File file) {
+            T data;
+            try {
+                data = Flatfile.parse(this.config, file);
+            } catch (IOException | RuntimeException e) {
+                throw Flatfile.this.failInstance(this.config, file, StorageTasks.messageOf(e));
+            }
+
+            return Flatfile.this.putRead(this.config, data);
+        }
+    }
+
+    /**
+     * The content of a data instance at the start of a write.
+     *
+     * @param json the serialized instance
+     * @param ticket the ticket from {@link StorageTasks.Sequencer#ticket()}, taken before the instance was serialized
+     * @param insertOnly refuses to replace a file, because the file was not known at that time (see
+     *     {@link RowStates#canReplace})
+     */
+    private record Snapshot(String json, long ticket, boolean insertOnly) {}
 
     /**
      * A data file that a full read parsed, and its instance.
