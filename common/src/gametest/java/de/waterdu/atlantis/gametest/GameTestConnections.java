@@ -1,6 +1,7 @@
 package de.waterdu.atlantis.gametest;
 
 import de.waterdu.atlantis.mixin.network.MixinServerCommonPacketListenerImpl;
+import io.netty.channel.Channel;
 import io.netty.channel.embedded.EmbeddedChannel;
 import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.network.Connection;
@@ -21,6 +22,7 @@ import java.util.Set;
 public final class GameTestConnections {
 
     private static final String NEOFORGE_REGISTER = "net.neoforged.neoforge.network.payload.MinecraftRegisterPayload";
+    private static final String NEOFORGE_NETWORK = "net.neoforged.neoforge.network.registration.NetworkRegistry";
     private static final String FABRIC_REGISTER = "net.fabricmc.fabric.impl.networking.RegistrationPayload";
 
     /**
@@ -48,9 +50,7 @@ public final class GameTestConnections {
      */
     public static EmbeddedChannel channel(Connection connection) {
         try {
-            var field = Connection.class.getDeclaredField("channel");
-            field.setAccessible(true);
-            return (EmbeddedChannel) field.get(connection);
+            return (EmbeddedChannel) GameTestFields.ofType(Connection.class, Channel.class).get(connection);
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException("Could not read the channel of the connection", e);
         }
@@ -88,6 +88,25 @@ public final class GameTestConnections {
             }
         }
         return packets;
+    }
+
+    /**
+     * Makes a connection accept the payloads of every mod, before a player logs in over it. NeoForge refuses to send a
+     * payload over a connection that did not negotiate it. Fabric has no such check, so there this does nothing.
+     *
+     * @param connection the connection
+     * @throws GameTestAssertException if NeoForge cannot set the connection up
+     */
+    public static void acceptAllPayloads(Connection connection) {
+        if (AtlantisGameTest.Loader.running() != AtlantisGameTest.Loader.NEOFORGE) {
+            return;
+        }
+
+        try {
+            Class.forName(NEOFORGE_NETWORK).getMethod("configureMockConnection", Connection.class).invoke(null, connection);
+        } catch (ReflectiveOperationException e) {
+            throw new GameTestAssertException("Cannot set the connection up: " + e);
+        }
     }
 
     /**

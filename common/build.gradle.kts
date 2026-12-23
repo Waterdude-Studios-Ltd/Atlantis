@@ -194,7 +194,13 @@ val pixelmonJar: Configuration by configurations.creating {
 }
 
 val cobblemonJar: Configuration by configurations.creating {
-    description = "The Cobblemon jar whose item IDs PokemonItemsJarTest checks"
+    description = "The Cobblemon jar whose item IDs PokemonItemsJarTest checks, and its code CobblemonMixinPluginTest"
+    isCanBeConsumed = false
+    isTransitive = false
+}
+
+val cobblemonFabricJar: Configuration by configurations.creating {
+    description = "The Fabric jar of Cobblemon, with intermediary names, whose code CobblemonMixinPluginTest checks"
     isCanBeConsumed = false
     isTransitive = false
 }
@@ -202,11 +208,12 @@ val cobblemonJar: Configuration by configurations.creating {
 dependencies {
     commonMod.pixelmon.takeIf { it.isNotBlank() }?.let { pixelmonJar("pixelmon:Pixelmon-${commonMod.mc}-$it-universal:$it") }
     commonMod.cobblemon.takeIf { it.isNotBlank() }?.let { cobblemonJar("com.cobblemon:neoforge:$it") }
+    commonMod.cobblemon.takeIf { it.isNotBlank() }?.let { cobblemonFabricJar("com.cobblemon:fabric:$it") }
 }
 
 tasks.named<Test>("test") {
     useJUnitPlatform {
-        excludeTags("integration", "agent")
+        excludeTags("integration", "agent", "cobblemon")
     }
     val pokemonModJars = mapOf(
         "atlantis.test.pixelmonJar" to pixelmonJar.incoming.artifactView { lenient(true) }.files,
@@ -216,6 +223,23 @@ tasks.named<Test>("test") {
     jvmArgumentProviders.add(CommandLineArgumentProvider {
         pokemonModJars.mapNotNull { (property, files) -> files.files.firstOrNull()?.let { "-D$property=${it.absolutePath}" } }
     })
+}
+
+tasks.register<Test>("cobblemonCodeTest") {
+    description = "Checks the code of the Fabric jar of Cobblemon, which is a large download. runCobblemonGameTest runs it first."
+    group = "verification"
+    val test = tasks.named<Test>("test").get()
+    testClassesDirs = test.testClassesDirs
+    classpath = test.classpath
+    inputs.files(cobblemonFabricJar).withPropertyName("cobblemonFabricJar")
+    val jar = cobblemonFabricJar.elements
+    jvmArgumentProviders.add(CommandLineArgumentProvider {
+        val file = jar.get().singleOrNull() ?: throw GradleException("cobblemonCodeTest needs one Cobblemon jar for Fabric. Set cobblemon_version in gradle.properties.")
+        listOf("-Datlantis.test.cobblemonFabricJar=" + file.asFile.absolutePath)
+    })
+    useJUnitPlatform {
+        includeTags("cobblemon")
+    }
 }
 
 tasks.register<Test>("agentTest") {
@@ -271,6 +295,12 @@ val gametest: SourceSet = sourceSets.create("gametest") {
     val main = sourceSets.main.get()
     compileClasspath += main.compileClasspath + main.output
     runtimeClasspath += main.runtimeClasspath + main.output
+}
+
+val cobblemonGametest: SourceSet = sourceSets.create("cobblemonGametest") {
+    val main = sourceSets.main.get()
+    compileClasspath += main.compileClasspath + main.output + gametest.output
+    runtimeClasspath += main.runtimeClasspath + main.output + gametest.output
 }
 
 val addonFixtureSources = rootProject.file("common/src/gametest/fixtures")
@@ -426,6 +456,11 @@ val commonGametestResources: Configuration = configurations.create("commonGamete
     isCanBeConsumed = true
 }
 
+val commonCobblemonGametestJava: Configuration = configurations.create("commonCobblemonGametestJava") {
+    isCanBeResolved = false
+    isCanBeConsumed = true
+}
+
 artifacts {
     afterEvaluate {
         val mainSourceSet = sourceSets.main.get()
@@ -437,6 +472,9 @@ artifacts {
         }
         gametest.java.sourceDirectories.files.forEach {
             add(commonGametestJava.name, it)
+        }
+        cobblemonGametest.java.sourceDirectories.files.forEach {
+            add(commonCobblemonGametestJava.name, it)
         }
         gametest.resources.sourceDirectories.files.forEach {
             add(commonGametestResources.name, it)

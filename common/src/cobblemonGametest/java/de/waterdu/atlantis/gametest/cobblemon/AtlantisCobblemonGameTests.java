@@ -8,8 +8,9 @@ import java.util.Collection;
 import java.util.List;
 
 /**
- * The {@code fabric-gametest} entrypoint of the Cobblemon integration. Only the {@code runCobblemonGameTest} task loads
- * it, together with the real Cobblemon.
+ * The GameTests of the Cobblemon integration. On Fabric it is the {@code fabric-gametest} entrypoint, which only the
+ * {@code runCobblemonGameTest} task loads, together with the real Cobblemon. On NeoForge,
+ * {@code NeoForgeCobblemonGameTests} uses it in {@code runCobblemonGameTestServer}.
  */
 public final class AtlantisCobblemonGameTests {
 
@@ -24,6 +25,7 @@ public final class AtlantisCobblemonGameTests {
                 CobblemonBattleGameTest.class,
                 CobblemonEventGameTest.class,
                 CobblemonItemTotalGameTest.class,
+                CobblemonRefusedItemGameTest.class,
                 CobblemonStorageGameTest.class
         ));
     }

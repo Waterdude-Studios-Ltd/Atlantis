@@ -70,6 +70,26 @@ dependencies {
     pixelmonGametest.runtimeOnlyConfigurationName("pixelmon:Pixelmon-${commonMod.mc}-${commonMod.pixelmon}-universal:${commonMod.pixelmon}")
 }
 
+val cobblemonGametest: SourceSet = sourceSets.create("cobblemonGametest") {
+    val main = sourceSets.main.get()
+    compileClasspath += main.compileClasspath + main.output + gametest.output
+    runtimeClasspath += main.runtimeClasspath + main.output + gametest.output
+}
+
+/**
+ * Whether this build runs the GameTests of the Cobblemon integration. Only such a build gets the run, with Cobblemon and
+ * Kotlin for Forge, which Cobblemon needs on NeoForge.
+ */
+val runsCobblemonGameTest = gradle.startParameter.taskNames.any { it.substringAfterLast(":") == "runCobblemonGameTestServer" }
+
+if (runsCobblemonGameTest) {
+    dependencies {
+        listOf("com.cobblemon:neoforge:${commonMod.cobblemon}", "maven.modrinth:kotlin-for-forge:${property("kotlin_for_forge_version")}").forEach {
+            cobblemonGametest.runtimeOnlyConfigurationName(it) { isTransitive = false }
+        }
+    }
+}
+
 val locator: SourceSet = sourceSets.create("locator") {
     compileClasspath += sourceSets.main.get().compileClasspath
 }
@@ -138,6 +158,16 @@ neoForge {
             systemProperty("neoforge.enabledGameTestNamespaces", "atlantis_test")
             ideName = "NeoForge GameTest Server (${project.path})"
         }
+        if (runsCobblemonGameTest) {
+            register("cobblemonGameTestServer") {
+                type = "gameTestServer"
+                sourceSet = cobblemonGametest
+                gameDirectory = project.file("build/run/cobblemonGameTest")
+                systemProperty("neoforge.enabledGameTestNamespaces", "atlantis_test")
+                systemProperty("atlantis.test.shared", "false")
+                ideName = "NeoForge Cobblemon GameTest Server (${project.path})"
+            }
+        }
         register("pixelmonGameTestServer") {
             type = "gameTestServer"
             sourceSet = pixelmonGametest
@@ -168,11 +198,14 @@ neoForge {
         register("atlantis_pixelmon_test") {
             sourceSet(pixelmonGametest)
         }
+        register("atlantis_cobblemon_test") {
+            sourceSet(cobblemonGametest)
+        }
     }
 
     runs.configureEach {
-        val withPixelmon = name == "pixelmonGameTestServer"
-        loadedMods.set(mods.matching { it.name != "atlantis_pixelmon_test" || withPixelmon })
+        val integrationTests = mapOf("atlantis_pixelmon_test" to "pixelmonGameTestServer", "atlantis_cobblemon_test" to "cobblemonGameTestServer")
+        loadedMods.set(mods.matching { mod -> integrationTests[mod.name].let { it == null || it == name } })
     }
 }
 
@@ -192,7 +225,7 @@ val addonFailedRegistryFixture = configurations.named("addonFailedRegistryFixtur
  */
 val CLASS_LOAD_LOG = "class-load.log"
 
-tasks.withType<JavaExec>().matching { it.name == "runGameTestServer" || it.name == "runPixelmonGameTestServer" }.configureEach {
+tasks.withType<JavaExec>().matching { it.name in setOf("runGameTestServer", "runPixelmonGameTestServer", "runCobblemonGameTestServer") }.configureEach {
     jvmArgs(offlineArguments)
 }
 
@@ -233,6 +266,15 @@ tasks.withType<JavaExec>().matching { it.name == "runPixelmonGameTestServer" }.c
     group = "verification"
     description = "Runs the GameTests of the Pixelmon integration, with the Pixelmon jar that the build compiles against. Not part of check."
     val runDir = layout.buildDirectory.dir("run/pixelmonGameTest")
+    doFirst {
+        listOf("config", "world").forEach { runDir.get().asFile.resolve(it).deleteRecursively() }
+    }
+}
+
+tasks.withType<JavaExec>().matching { it.name == "runCobblemonGameTestServer" }.configureEach {
+    group = "verification"
+    description = "Runs the GameTests of the Cobblemon integration, with the NeoForge jar of Cobblemon. Not part of check."
+    val runDir = layout.buildDirectory.dir("run/cobblemonGameTest")
     doFirst {
         listOf("config", "world").forEach { runDir.get().asFile.resolve(it).deleteRecursively() }
     }

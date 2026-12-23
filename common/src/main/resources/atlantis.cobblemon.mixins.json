@@ -1,0 +1,16 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "de.waterdu.atlantis.mixin.cobblemon",
+  "plugin": "de.waterdu.atlantis.mod.impl.cobblemon.mixin.CobblemonMixinPlugin",
+  "compatibilityLevel": "JAVA_${javaVersion}",
+  "mixins": [
+    "MixinPickUpItemTask",
+    "MixinPokemonEntity"
+  ],
+  "client": [],
+  "server": [],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}

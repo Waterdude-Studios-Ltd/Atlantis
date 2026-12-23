@@ -214,6 +214,7 @@ tasks.withType<JavaExec>().matching { it.name == "runRefusedRegistryServer" }.co
 tasks.withType<JavaExec>().matching { it.name == "runCobblemonGameTest" }.configureEach {
     group = "verification"
     description = "Runs the GameTests of the Cobblemon integration, with the Fabric jar of Cobblemon. Not part of check."
+    dependsOn("${common.hierarchy}:cobblemonCodeTest")
     val runDir = layout.buildDirectory.dir("run/cobblemonGameTest")
     doFirst {
         runDir.get().asFile.let { dir ->

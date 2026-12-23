@@ -271,6 +271,7 @@ public final class CobblemonEventBridge {
             }
         });
         CobblemonEvents.HELD_ITEM_PRE.subscribe(Priority.HIGHEST, (Consumer<HeldItemEvent.Pre>) CobblemonHeldItems::begin);
+        CobblemonEvents.COSMETIC_ITEM_PRE.subscribe(Priority.HIGHEST, (Consumer<HeldItemEvent.Pre>) CobblemonHeldItems::track);
         CobblemonEvents.HELD_ITEM_PRE.subscribe(Priority.LOWEST, (Consumer<HeldItemEvent.Pre>) event -> {
             if (event.isCanceled()) {
                 return;
