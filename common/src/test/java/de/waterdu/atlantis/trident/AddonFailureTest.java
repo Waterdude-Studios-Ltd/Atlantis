@@ -51,7 +51,7 @@ public class AddonFailureTest {
     public static final List<String> CALLS = Collections.synchronizedList(new ArrayList<>());
 
     private static final String HOTSWAP = "atlantis.trident.hotswap.enabled";
-    private static final String FAIL = "atlantis.test.fail";
+    static final String FAIL = "atlantis.test.fail";
 
     private static final String MAIN = """
             package %1$s;
@@ -588,7 +588,7 @@ public class AddonFailureTest {
      * @param depends the entries of its {@code depends} object
      * @return the jar
      */
-    private static Path addon(TestModLoader loader, String id, String depends) throws Exception {
+    static Path addon(TestModLoader loader, String id, String depends) throws Exception {
         var classes = TridentTest.compile(Map.of(id + ".Main", MAIN.formatted(id), id + ".Entry", ENTRY.formatted(id)));
         return TridentTest.jar(loader, id + ".jar", "{\"id\": \"" + id + "\", \"version\": \"1.0.0\", \"reloadable\": true, \"depends\": {" + depends + "}}", classes);
     }
@@ -600,7 +600,7 @@ public class AddonFailureTest {
      * @param id the ID of the addon, which is also its package
      * @param depends the entries of its {@code depends} object
      */
-    private static void levelAddon(TestModLoader loader, String id, String depends) throws Exception {
+    static void levelAddon(TestModLoader loader, String id, String depends) throws Exception {
         var main = MAIN.formatted(id).replace("InteractionResult.PASS);\n", "InteractionResult.PASS);\n                    AddonFailureTest.addLevel(\"" + id + ":setup\");\n");
         var entry = ENTRY.formatted(id).replace(".entry\");", ".entry\"); de.waterdu.atlantis.trident.AddonFailureTest.addLevel(\"" + id + ":entry\");");
         TridentTest.jar(loader, id + ".jar", "{\"id\": \"" + id + "\", \"version\": \"1.0.0\", \"reloadable\": true, \"depends\": {" + depends + "}}", TridentTest.compile(Map.of(id + ".Main", main, id + ".Entry", entry)));
@@ -733,7 +733,7 @@ public class AddonFailureTest {
      *
      * @param change the change
      */
-    private static void succeeds(CompletableFuture<AddonReloader.Result> change) throws Exception {
+    static void succeeds(CompletableFuture<AddonReloader.Result> change) throws Exception {
         var result = change.get(30, TimeUnit.SECONDS);
         assertThat(result.success()).as(String.join("\n", result.messages())).isTrue();
     }

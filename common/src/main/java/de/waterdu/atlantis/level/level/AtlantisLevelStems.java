@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.level.level;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -9,6 +10,7 @@ import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.server.WorldFiles;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.FileToIdConverter;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -21,7 +23,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicReference;
@@ -47,13 +51,17 @@ import java.util.concurrent.atomic.AtomicReference;
  * world keeps every saved level stem, so {@code level.dat} does not lose one, and an older {@code level.dat}, such as
  * {@code level.dat_old} or a backup, can still hold it. The state is one immutable record behind an atomic reference,
  * so any thread can read it.
+ * <p>
+ * A world that lost a level before Atlantis kept this record still shows the warning, and nothing in {@code level.dat}
+ * tells who made a level stem. So an owner names the level, and {@link #trust(MinecraftServer, ResourceKey)} records
+ * it.
  */
 public final class AtlantisLevelStems {
 
     private static final String FILE_NAME = "level_stems.json";
     private static final String LEVEL_STEMS = "level_stems";
     private static final Set<ResourceKey<LevelStem>> VANILLA = Set.of(LevelStem.OVERWORLD, LevelStem.NETHER, LevelStem.END);
-    private static final AtomicReference<State> STATE = new AtomicReference<>(new State(Set.of(), Set.of()));
+    private static final AtomicReference<State> STATE = new AtomicReference<>(new State(Set.of(), Set.of(), Set.of()));
 
     /**
      * Prevents instantiation.
@@ -63,9 +71,10 @@ public final class AtlantisLevelStems {
     }
 
     /**
-     * Replaces the keys of the last load with the level stem keys that listeners registered through the payload, if
-     * the payload is for the level stem registry. Payloads of other registries change nothing. The saved keys of the
-     * open world stay. {@code MixinRegistryDataLoader} calls this after each emit of {@link UEvent#REGISTRY_INJECT}.
+     * Replaces the keys of the last load with the level stem keys that listeners registered through the payload, and
+     * the provided keys with every key of the registry, if the payload is for the level stem registry. Payloads of
+     * other registries change nothing. The saved keys of the open world stay. {@code MixinRegistryDataLoader} calls
+     * this after each emit of {@link UEvent#REGISTRY_INJECT}.
      *
      * @param payload the payload of the registry that loaded
      */
@@ -82,8 +91,11 @@ public final class AtlantisLevelStems {
             }
         }
 
+        var provided = new HashSet<ResourceKey<LevelStem>>();
+        payload.registryKeys().forEach(key -> provided.add((ResourceKey<LevelStem>) key));
+
         var loaded = Set.copyOf(stems);
-        STATE.updateAndGet(state -> new State(loaded, state.saved()));
+        STATE.updateAndGet(state -> new State(loaded, state.saved(), Set.copyOf(provided)));
     }
 
     /**
@@ -94,14 +106,14 @@ public final class AtlantisLevelStems {
      */
     public static void openWorld(Path worldFolder) {
         var saved = AtlantisLevelStems.read(worldFolder);
-        STATE.updateAndGet(state -> new State(state.loaded(), saved));
+        STATE.updateAndGet(state -> new State(state.loaded(), saved, state.provided()));
     }
 
     /**
      * Clears the saved keys, for a new world that has no saved level stems.
      */
     public static void openNewWorld() {
-        STATE.updateAndGet(state -> new State(state.loaded(), Set.of()));
+        STATE.updateAndGet(state -> new State(state.loaded(), Set.of(), state.provided()));
     }
 
     /**
@@ -171,27 +183,144 @@ public final class AtlantisLevelStems {
      * @param server the server that starts
      */
     public static void save(MinecraftServer server) {
-        var worldStems = server.registryAccess().registryOrThrow(Registries.LEVEL_STEM).registryKeySet();
-        AtlantisLevelStems.save(server.getWorldPath(LevelResource.ROOT), worldStems);
+        AtlantisLevelStems.save(server.getWorldPath(LevelResource.ROOT), AtlantisLevelStems.worldStems(server));
     }
 
     /**
      * Adds the recorded keys that the world holds to the saved level stems of the world. Keys that the file holds stay.
      * The file is written to a temporary file, synced to the disk and moved into place, and only if it changes. A
-     * failure is logged.
+     * failure is logged. It has one lock with {@link #trust}, so that neither loses a key of the other.
      *
      * @param worldFolder the folder of the world
      * @param worldStems the keys of the level stems of the world
      */
-    public static void save(Path worldFolder, Collection<ResourceKey<LevelStem>> worldStems) {
+    public static synchronized void save(Path worldFolder, Collection<ResourceKey<LevelStem>> worldStems) {
         var saved = AtlantisLevelStems.read(worldFolder);
         var stems = new HashSet<>(worldStems);
         stems.retainAll(AtlantisLevelStems.keys());
         stems.addAll(saved);
-        if (stems.equals(saved)) {
-            return;
+        if (!stems.equals(saved)) {
+            AtlantisLevelStems.write(worldFolder, stems);
+        }
+    }
+
+    /**
+     * Finds the levels that the world of the server saves, that nothing provides now and that Atlantis has no record
+     * of, so that {@link #trust(MinecraftServer, ResourceKey)} accepts them.
+     *
+     * @param server the running server
+     * @return the keys of the level stems, sorted by location
+     */
+    public static List<ResourceKey<LevelStem>> lost(MinecraftServer server) {
+        var worldStems = AtlantisLevelStems.worldStems(server);
+        var provided = AtlantisLevelStems.provided(server);
+        return worldStems.stream()
+                .filter(key -> AtlantisLevelStems.check(key, worldStems, provided) == Trust.TRUSTED)
+                .sorted(Comparator.comparing(ResourceKey::location))
+                .toList();
+    }
+
+    /**
+     * Adds a level that the world lost to the saved level stems of the world, so that it causes no experimental
+     * warning from the next time the world opens. Call it on the server thread, because it reads the registries and the
+     * data packs of the server without a lock. Only its work on the file is safe on each thread.
+     *
+     * @param server the running server
+     * @param key the key of the level stem
+     * @return {@link Trust#TRUSTED} if the key is on record now, else why it is not
+     */
+    public static Trust trust(MinecraftServer server, ResourceKey<LevelStem> key) {
+        return AtlantisLevelStems.trust(server.getWorldPath(LevelResource.ROOT), key, AtlantisLevelStems.worldStems(server), AtlantisLevelStems.provided(server));
+    }
+
+    /**
+     * Adds a level that a world lost to the saved level stems of the world. Keys that the file holds stay, and so do
+     * the saved keys in memory, which the file lost if it broke while the server ran.
+     *
+     * @param worldFolder the folder of the open world
+     * @param key the key of the level stem
+     * @param worldStems the keys of the level stems of the world
+     * @param provided the keys of the level stems that mods, addons and data packs provide now
+     * @return {@link Trust#TRUSTED} if the key is on record now, else why it is not
+     */
+    @VisibleForTesting
+    public static synchronized Trust trust(Path worldFolder, ResourceKey<LevelStem> key, Collection<ResourceKey<LevelStem>> worldStems, Collection<ResourceKey<LevelStem>> provided) {
+        var result = AtlantisLevelStems.check(key, worldStems, provided);
+        if (result != Trust.TRUSTED) {
+            return result;
         }
 
+        var stems = new HashSet<>(STATE.get().saved());
+        stems.addAll(AtlantisLevelStems.read(worldFolder));
+        stems.add(key);
+        AtlantisLevelStems.write(worldFolder, stems);
+
+        var saved = AtlantisLevelStems.read(worldFolder);
+        if (!saved.contains(key)) {
+            return Trust.NOT_WRITTEN;
+        }
+
+        STATE.updateAndGet(state -> new State(state.loaded(), saved, state.provided()));
+        return Trust.TRUSTED;
+    }
+
+    /**
+     * Checks if a level can be trusted.
+     *
+     * @param key the key of the level stem
+     * @param worldStems the keys of the level stems of the world
+     * @param provided the keys of the level stems that mods, addons and data packs provide now
+     * @return {@link Trust#TRUSTED} if it can, else why it cannot
+     */
+    private static Trust check(ResourceKey<LevelStem> key, Collection<ResourceKey<LevelStem>> worldStems, Collection<ResourceKey<LevelStem>> provided) {
+        if (VANILLA.contains(key)) {
+            return Trust.VANILLA;
+        }
+
+        if (!worldStems.contains(key)) {
+            return Trust.NOT_SAVED;
+        }
+
+        if (AtlantisLevelStems.contains(key)) {
+            return Trust.RECORDED;
+        }
+
+        return provided.contains(key) ? Trust.PROVIDED : Trust.TRUSTED;
+    }
+
+    /**
+     * Gets the level stems that the world of the server saves in its {@code level.dat}.
+     *
+     * @param server the running server
+     * @return the keys
+     */
+    private static Set<ResourceKey<LevelStem>> worldStems(MinecraftServer server) {
+        return server.registryAccess().registryOrThrow(Registries.LEVEL_STEM).registryKeySet();
+    }
+
+    /**
+     * Gets the level stems that mods, addons and data packs provide now: those of the last load of the registry, and
+     * those in the data packs that a {@code /reload} enabled since then.
+     *
+     * @param server the running server
+     * @return the keys
+     */
+    private static Set<ResourceKey<LevelStem>> provided(MinecraftServer server) {
+        var provided = new HashSet<>(STATE.get().provided());
+        var files = FileToIdConverter.json(Registries.elementsDirPath(Registries.LEVEL_STEM));
+        files.listMatchingResources(server.getResourceManager()).keySet().forEach(file -> provided.add(ResourceKey.create(Registries.LEVEL_STEM, files.fileToId(file))));
+
+        return provided;
+    }
+
+    /**
+     * Writes the saved level stems of a world to a temporary file, syncs it to the disk and moves it into place. A
+     * failure is logged.
+     *
+     * @param worldFolder the folder of the world
+     * @param stems every key that the file must hold
+     */
+    private static void write(Path worldFolder, Collection<ResourceKey<LevelStem>> stems) {
         var locations = new TreeSet<String>();
         stems.forEach(key -> locations.add(key.location().toString()));
         var array = new JsonArray();
@@ -229,22 +358,60 @@ public final class AtlantisLevelStems {
     }
 
     /**
-     * Holds the keys of the last load and the saved keys of the open world.
-     *
-     * @param loaded the keys that the last load of the level stem registry registered
-     * @param saved the saved keys of the open world
-     * @param all both sets in one
+     * Tells if a level is trusted, or why it is not.
      */
-    private record State(Set<ResourceKey<LevelStem>> loaded, Set<ResourceKey<LevelStem>> saved, Set<ResourceKey<LevelStem>> all) {
+    public enum Trust {
 
         /**
-         * Creates the state and joins both sets.
-         *
-         * @param loaded the keys that the last load of the level stem registry registered
-         * @param saved the saved keys of the open world
+         * The level is on record now, or can be.
          */
-        private State(Set<ResourceKey<LevelStem>> loaded, Set<ResourceKey<LevelStem>> saved) {
-            this(loaded, saved, AtlantisLevelStems.join(loaded, saved));
+        TRUSTED,
+
+        /**
+         * The level belongs to Minecraft.
+         */
+        VANILLA,
+
+        /**
+         * The world does not save the level.
+         */
+        NOT_SAVED,
+
+        /**
+         * Atlantis has a record of the level already.
+         */
+        RECORDED,
+
+        /**
+         * A mod, an addon or a data pack provides the level now.
+         */
+        PROVIDED,
+
+        /**
+         * The file could not be written. The cause is logged.
+         */
+        NOT_WRITTEN
+    }
+
+    /**
+     * Holds the keys of the last load and the saved keys of the open world.
+     *
+     * @param loaded the keys that listeners registered in the last load of the level stem registry
+     * @param saved the saved keys of the open world
+     * @param provided every key of the last load of the level stem registry, also those of data packs
+     * @param all the loaded and the saved keys in one set
+     */
+    private record State(Set<ResourceKey<LevelStem>> loaded, Set<ResourceKey<LevelStem>> saved, Set<ResourceKey<LevelStem>> provided, Set<ResourceKey<LevelStem>> all) {
+
+        /**
+         * Creates the state and joins the loaded and the saved keys.
+         *
+         * @param loaded the keys that listeners registered in the last load of the level stem registry
+         * @param saved the saved keys of the open world
+         * @param provided every key of the last load of the level stem registry
+         */
+        private State(Set<ResourceKey<LevelStem>> loaded, Set<ResourceKey<LevelStem>> saved, Set<ResourceKey<LevelStem>> provided) {
+            this(loaded, saved, provided, AtlantisLevelStems.join(loaded, saved));
         }
     }
 

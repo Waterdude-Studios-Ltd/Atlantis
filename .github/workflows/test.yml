@@ -110,9 +110,11 @@ jobs:
         include:
           - name: Fabric
             task: ":fabric:1.21.1:runGameTest"
+            refused-world: ":fabric:1.21.1:runRefusedWorldServer :fabric:1.21.1:runRefusedRegistryServer"
             distribution: temurin
           - name: NeoForge
             task: ":neoforge:1.21.1:runGameTestServer"
+            refused-world: ":neoforge:1.21.1:runRefusedWorldServer :neoforge:1.21.1:runRefusedRegistryServer"
             distribution: temurin
           - name: Fabric JBR
             task: ":fabric:1.21.1:runGameTest -PgameTestAgent"
@@ -132,12 +134,18 @@ jobs:
       - name: Run GameTests with a stock agent
         if: ${{ !cancelled() && matrix.distribution == 'temurin' }}
         run: ./gradlew ${{ matrix.task }} -PgameTestAgent=stock
+      - name: Check that a server refuses a world with incomplete addons
+        if: ${{ !cancelled() && matrix.refused-world }}
+        run: ./gradlew --continue ${{ matrix.refused-world }}
       - name: Upload server logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: gametest-logs-${{ matrix.name }}
-          path: "*/versions/1.21.1/build/run/gameTest/logs/"
+          path: |
+            */versions/1.21.1/build/run/gameTest/logs/
+            */versions/1.21.1/build/run/refusedWorld/logs/
+            */versions/1.21.1/build/run/refusedRegistry/logs/
 
   joincheck-prepare:
     name: Join check files

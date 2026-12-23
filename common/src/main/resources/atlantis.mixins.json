@@ -29,6 +29,7 @@
     "level.MixinServerGamePacketListenerImplReconfigure",
     "level.MixinServerLevel",
     "level.MixinServerLoginPacketListenerImpl",
+    "level.MixinServerMain",
     "level.MixinServerPlayerChangeDimension",
     "level.MixinWorldDimensions",
     "network.MixinConnection",
@@ -47,6 +48,8 @@
   ],
   "client": [
     "level.MixinCreateWorldScreen",
+    "level.MixinMinecraftDoWorldLoad",
+    "level.MixinOptimizeWorldScreen",
     "level.MixinWorldOpenFlows",
     "network.MixinClientCommonPacketListenerImpl",
     "network.MixinClientConfigurationPacketListenerImpl",

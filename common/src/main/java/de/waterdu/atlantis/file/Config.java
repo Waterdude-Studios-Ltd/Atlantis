@@ -86,6 +86,7 @@ public class Config<T extends Configuration> {
 
     private final Map<String, String> readFailures = new ConcurrentHashMap<>();
     private volatile boolean retired;
+    private volatile CompletableFuture<Boolean> lastRead = CompletableFuture.completedFuture(false);
 
     /**
      * Creates a config and sets its configuration.
@@ -841,11 +842,23 @@ public class Config<T extends Configuration> {
      *     {@link #readFailures()})
      */
     public CompletableFuture<Boolean> read(boolean skipNulls) {
-        return this.storage.read(this, skipNulls).whenComplete((data, err) -> {
+        var stored = this.storage.read(this, skipNulls);
+        this.lastRead = stored;
+
+        return stored.whenComplete((data, err) -> {
             this.afterLoadTasks.forEach(Runnable::run);
             Mods.modLoader().event(UEvent.READ_CONFIG).emit(new ConfigEventPayload.Read(this, this.cc.get()));
             ConfigurationHolder.invalidateOf(this.classes.getConfigurationClass());
         });
+    }
+
+    /**
+     * Gets the newest full read of this config alone, without the tasks and listeners that run after it.
+     *
+     * @return a future as {@link #read(boolean)} gives it, or a completed future before the first read
+     */
+    public CompletableFuture<Boolean> lastRead() {
+        return this.lastRead;
     }
 
     /**

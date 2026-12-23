@@ -121,6 +121,16 @@ neoForge {
             server()
             ideName = "NeoForge Server (${project.path})"
         }
+        register("refusedWorldServer") {
+            server()
+            gameDirectory = project.file("build/run/refusedWorld")
+            disableIdeRun()
+        }
+        register("refusedRegistryServer") {
+            server()
+            gameDirectory = project.file("build/run/refusedRegistry")
+            disableIdeRun()
+        }
         register("gameTestServer") {
             type = "gameTestServer"
             sourceSet = gametest
@@ -174,6 +184,7 @@ val addonEarlyFixture = configurations.named("addonEarlyFixture")
 val addonRefusedFixture = configurations.named("addonRefusedFixture")
 val addonClientFixture = configurations.named("addonClientFixture")
 val addonFailedFixture = configurations.named("addonFailedFixture")
+val addonFailedRegistryFixture = configurations.named("addonFailedRegistryFixture")
 
 /**
  * The class load log of the GameTest server, in its run folder. `ClientPartGameTest` reads it to check that the server
@@ -208,6 +219,14 @@ tasks.withType<JavaExec>().matching { it.name == "runGameTestServer" }.configure
             }
         }
     }
+}
+
+tasks.withType<JavaExec>().matching { it.name == "runRefusedWorldServer" }.configureEach {
+    checkRefusedWorld(project.file("build/run/refusedWorld"), files(addonRefusedFixture, addonFailedFixture), REFUSED_ADDONS)
+}
+
+tasks.withType<JavaExec>().matching { it.name == "runRefusedRegistryServer" }.configureEach {
+    checkRefusedRegistry(project.file("build/run/refusedRegistry"), files(addonFailedRegistryFixture), listOf("trident_failed_registry"))
 }
 
 tasks.withType<JavaExec>().matching { it.name == "runPixelmonGameTestServer" }.configureEach {

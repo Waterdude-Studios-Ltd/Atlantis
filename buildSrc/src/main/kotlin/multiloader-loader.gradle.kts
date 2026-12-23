@@ -30,6 +30,9 @@ val addonClientFixture: Configuration = configurations.create("addonClientFixtur
 val addonFailedFixture: Configuration = configurations.create("addonFailedFixture") {
     isCanBeResolved = true
 }
+val addonFailedRegistryFixture: Configuration = configurations.create("addonFailedRegistryFixture") {
+    isCanBeResolved = true
+}
 val addonJoinCheckFixture: Configuration = configurations.create("addonJoinCheckFixture") {
     isCanBeResolved = true
 }
@@ -63,6 +66,7 @@ dependencies {
     addonRefusedFixture(project(path = commonPath, configuration = "addonRefusedFixture"))
     addonClientFixture(project(path = commonPath, configuration = "addonClientFixture"))
     addonFailedFixture(project(path = commonPath, configuration = "addonFailedFixture"))
+    addonFailedRegistryFixture(project(path = commonPath, configuration = "addonFailedRegistryFixture"))
     addonJoinCheckFixture(project(path = commonPath, configuration = "addonJoinCheckFixture"))
 
     "compileOnly"("org.jspecify:jspecify:1.0.0")

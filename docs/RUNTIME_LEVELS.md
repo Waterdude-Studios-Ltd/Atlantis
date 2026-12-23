@@ -306,7 +306,7 @@ Removal reasons: `REQUESTED`, `EXPIRED`, `OWNER_TEARDOWN`, `SHUTDOWN`.
 
 ## 12. Commands
 
-All need the permission `atlantis.level.manage` (default: op level 4). They only act on runtime levels.
+All need the permission `atlantis.level.manage` (default: op level 4). They only act on runtime levels, except `trust`.
 
 | Command | Effect |
 | --- | --- |
@@ -320,8 +320,22 @@ All need the permission `atlantis.level.manage` (default: op level 4). They only
 | `/atlantis level tp <level> [player]` | Teleports to 0, 0 of a level. |
 | `/atlantis level evacuate <level>` | Moves every player out of a level. |
 | `/atlantis level gc` | Lists removed levels that are still in memory, which shows a leak. |
+| `/atlantis level trust <level>` | Ends the warning about experimental settings for a static level that the world lost. See below. |
 
 `/atlantis goto <dimension>` suggests every loaded level, including runtime levels.
+
+**The warning about experimental settings.** Minecraft shows it for a world that saves a level of another source.
+Atlantis records the static levels of each world, so that they do not cause it, also after they are gone. A world that
+lost a static level before Atlantis kept this record (before 10.0.0) still shows it. Atlantis cannot know who made such
+a level, so name it: `/atlantis level trust <level>` adds it to the record, and the warning ends from the next time the
+world opens. The command suggests the levels that it accepts: the world saves them, no installed mod, addon or data pack
+provides them, and they are not on record. Atlantis does not see a mod that adds its levels only after the registries
+load, so the command also accepts a level of such a mod. Trust only a level that you know. If another level, a data pack
+or an experimental feature also causes the warning, it stays.
+
+To keep a world closed while an addon that makes its levels is missing or failed, see "Worlds and incomplete addons" in
+the [hotswapping guide](TRIDENT_HOTSWAPPING.md#worlds-and-incomplete-addons). If `atlantis.aon` cannot be parsed, that
+check runs only if the text of the file turns it on.
 
 ## 13. Settings
 
@@ -345,6 +359,7 @@ In `config/atlantis/atlantis.aon`:
 | Path | Content |
 | --- | --- |
 | `world/atlantis/runtime_levels.json` | Live levels, stored specs of persistent levels and removed levels. Written at once on each change. A file that cannot be read, or that is empty, is renamed to `.broken-<time>`, never deleted. If the rename fails, nothing is saved until it works. |
+| `world/atlantis/level_stems.json` | The static levels that this world ever had, and those that `trust` added. They cause no warning about experimental settings. Atlantis never removes a level from it. |
 | `world/atlantis/transient/` | Folders of transient and in-memory levels. Deleted at startup. |
 | `world/atlantis/staging/` | Copies that are not checked yet. Deleted at startup. |
 | `world/atlantis/trash/` | Files of removed persistent levels whose files were deleted. Emptied by `purge`, except the files of another level that an older version moved there, and folders that Atlantis did not make. The reply gives their number. |

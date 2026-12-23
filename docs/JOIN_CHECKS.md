@@ -46,6 +46,18 @@ servers run with `online-mode=false`.
 
 The `*-single` cells turn on the static level `atlantis:example` (`create_default_atlantis_level: true`) and create the world through the screen of a new world, so the experimental settings warning fails them; their server records `static_level` first, when the integrated server has that level.
 
+The client of the `*-single` cells first checks `trident_require_all_addons`. Its game folder has a broken addon jar and
+the saved world `refused`. With the system property of the setting on, each of these steps must show the screen "This
+World Cannot Open", and its button must go back to the title screen. Then the property is off, and the same client
+creates its world.
+
+| Side | Step | Passes when |
+|---|---|---|
+| client | `saved_world_refused` | the saved world does not open, and its folder has no new file |
+| client | `new_world_refused` | the create button makes no world folder |
+| client | `optimize_refused` | Optimize World does not start, `level.dat` is the same, and the folder is not locked |
+| client | `loaded_world_refused` | a world that is loaded already starts no server, has no `level.dat`, and is not locked |
+
 The `*-reconfigure` cells add steps before `held`. The server creates a runtime level with a runtime dimension type and
 moves the player into it, which reconfigures the connection. Then these steps run:
 

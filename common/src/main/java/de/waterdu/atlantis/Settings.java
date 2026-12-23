@@ -8,6 +8,7 @@ import de.waterdu.atlantis.file.auto.LoadOrder;
 import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.file.storage.Database;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
+import de.waterdu.atlantis.trident.WorldGuard;
 import de.waterdu.atlantis.util.item.ConfigurableItemStack;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
@@ -101,6 +102,9 @@ public class Settings implements Configuration {
 
     @AonComment({"Whether a reinitialize or reload replays the login event of each online player to the addon.", "An addon can turn this off with 'reloadReplaysLogins' in its addon.json.", "The system property 'atlantis.trident.reload.replayLogins' overrides this.", "Default: true"})
     private boolean tridentReloadReplayLogins = true;
+
+    @AonComment({"Whether Atlantis refuses to open a world when an installed addon failed or was skipped when the game started, or failed in a REGISTRY_INJECT listener while the world loaded.", "Without the addon, the game drops its levels, blocks and items from the world.", "The system property 'atlantis.trident.requireAllAddons' overrides this.", "Default: false"})
+    private boolean tridentRequireAllAddons = false;
 
     @AonComment({"Whether to remove extra data after a schematic is prepared for placement.", "Default: true"})
     private boolean cleanSchematicsAfterPrepare = true;
@@ -736,6 +740,24 @@ public class Settings implements Configuration {
      */
     public boolean isTridentReloadReplayLogins() {
         return Settings.booleanOverride("trident.reload.replayLogins", this.tridentReloadReplayLogins);
+    }
+
+    /**
+     * Sets if Atlantis refuses to open a world while content of an installed addon can be missing.
+     *
+     * @param tridentRequireAllAddons {@code true} to refuse
+     */
+    public void setTridentRequireAllAddons(boolean tridentRequireAllAddons) {
+        this.tridentRequireAllAddons = tridentRequireAllAddons;
+    }
+
+    /**
+     * @return {@code true} if Atlantis refuses to open a world while content of an installed addon can be missing, as
+     *     {@link WorldGuard} decides. The system property {@code atlantis.trident.requireAllAddons} overrides the
+     *     setting.
+     */
+    public boolean isTridentRequireAllAddons() {
+        return Settings.booleanOverride("trident.requireAllAddons", this.tridentRequireAllAddons);
     }
 
     /**

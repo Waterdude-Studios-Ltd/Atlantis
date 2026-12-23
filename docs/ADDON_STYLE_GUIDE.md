@@ -1649,7 +1649,7 @@ defaults:
 | the default replies of an `AddonCommand` | `command.not_a_player`, `command.failed`, `command.help_header`, `command.help_line`, `command.help_line_with_description`, `command.about_version`, `command.about_authors`, `format.unknown_version` |
 | the reply of `CommandArgument.playerData(...)` without `unreadable`, for a player whose data cannot be read | `command.player_data_unreadable` (with `%player%`) |
 | the refusal of an editor page to a player who cannot change its values | `editor.no_permission_to_change` |
-| the prefixes of Atlantis, its error after a failed page task, its messages about Water, and the texts of runtime levels | `prefixes`, `general.error`, the `credits` group, the other texts of the `format` group, `level.wait_to_enter`, `level.removed` |
+| the prefixes of Atlantis, its error after a failed page task, its messages about Water, the texts of runtime levels, and the screen of a world that does not open | `prefixes`, `general.error`, the `credits` group, the other texts of the `format` group, `level.wait_to_enter`, `level.removed`, the `world_guard` group |
 
 Pass the text of the addon when the text must look like the other texts of the addon, such as its prefix and colors, or
 when the lang file of the addon has it: each of these APIs has an overload or a method to override that takes it, and

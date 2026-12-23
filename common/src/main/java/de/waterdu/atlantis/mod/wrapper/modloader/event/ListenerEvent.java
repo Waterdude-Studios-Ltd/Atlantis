@@ -5,6 +5,7 @@ import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.mod.impl.common.event.Cancellable;
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
+import de.waterdu.atlantis.mod.impl.common.event.registry.RegistryInjectEventPayload;
 import de.waterdu.atlantis.mod.object.ModObjectKey;
 import de.waterdu.atlantis.trident.AddonContext;
 import de.waterdu.atlantis.trident.AddonOwnership;
@@ -70,7 +71,7 @@ public final class ListenerEvent<Payload extends EventPayload> extends UEvent<Pa
      * {@link InteractionResult#PASS} cancels it, and the loop stops before the next listener. A listener that throws
      * does not stop the other listeners: the exception is logged with the owner of the listener, and the listener
      * counts as a {@link InteractionResult#PASS}. Repeated exceptions of one type from one listener are logged at most
-     * once a minute.
+     * once a minute. A {@link RegistryInjectEventPayload} also records the exceptions of the addons.
      *
      * @param payload the payload to give to the listeners
      * @return the same payload
@@ -171,6 +172,10 @@ public final class ListenerEvent<Payload extends EventPayload> extends UEvent<Pa
             try {
                 result = listener.handler().apply(payload);
             } catch (RuntimeException | LinkageError error) {
+                if (listener.owner() != null && payload instanceof RegistryInjectEventPayload registry) {
+                    registry.recordFailure(listener.owner(), error);
+                }
+
                 this.report(listener, error);
                 continue;
             }

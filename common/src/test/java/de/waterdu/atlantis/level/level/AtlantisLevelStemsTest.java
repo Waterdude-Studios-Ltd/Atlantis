@@ -4,6 +4,7 @@ import com.mojang.serialization.Lifecycle;
 import de.waterdu.atlantis.mod.impl.common.event.registry.RegistryInjectEventPayload;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import net.minecraft.core.MappedRegistry;
+import net.minecraft.core.RegistrationInfo;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
@@ -11,9 +12,11 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.dimension.LevelStem;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -304,5 +307,141 @@ class AtlantisLevelStemsTest {
         AtlantisLevelStems.openWorld(world);
 
         assertThat(AtlantisLevelStems.keys()).containsExactlyInAnyOrder(ARENA, LOBBY, LevelStem.NETHER);
+    }
+
+    /**
+     * Checks that a trusted level joins the keys of the file, is stable at once and after the next open of the world,
+     * and that a later save keeps it.
+     *
+     * @param world a world folder
+     * @throws IOException if the file cannot be written
+     */
+    @Test
+    void aTrustedLevelIsRecorded(@TempDir Path world) throws IOException {
+        writeSaved(world, "{\"level_stems\":[\"atlantis_test:lobby\"]}");
+        AtlantisLevelStems.openWorld(world);
+        var worldStems = Set.of(LevelStem.OVERWORLD, LOBBY, OTHER);
+
+        assertThat(AtlantisLevelStems.trust(world, OTHER, worldStems, Set.of())).isEqualTo(AtlantisLevelStems.Trust.TRUSTED);
+        assertThat(AtlantisLevelStems.contains(OTHER)).isTrue();
+        assertThat(AtlantisLevelStems.trust(world, OTHER, worldStems, Set.of())).isEqualTo(AtlantisLevelStems.Trust.RECORDED);
+
+        AtlantisLevelStems.save(world, Set.of(LevelStem.OVERWORLD));
+        AtlantisLevelStems.openWorld(world);
+
+        assertThat(AtlantisLevelStems.keys()).containsExactlyInAnyOrder(LOBBY, OTHER);
+        try (var files = Files.list(AtlantisLevelStems.file(world).getParent())) {
+            assertThat(files).containsExactly(AtlantisLevelStems.file(world));
+        }
+    }
+
+    /**
+     * Checks that a level that is not a lost level of the world is refused with its reason, and changes no file.
+     *
+     * @param world a world folder
+     */
+    @Test
+    void onlyALostLevelIsTrusted(@TempDir Path world) {
+        load(Registries.LEVEL_STEM, ARENA);
+        var worldStems = Set.of(LevelStem.OVERWORLD, ARENA, OTHER);
+
+        assertThat(AtlantisLevelStems.trust(world, LevelStem.OVERWORLD, worldStems, Set.of())).isEqualTo(AtlantisLevelStems.Trust.VANILLA);
+        assertThat(AtlantisLevelStems.trust(world, LOBBY, worldStems, Set.of())).isEqualTo(AtlantisLevelStems.Trust.NOT_SAVED);
+        assertThat(AtlantisLevelStems.trust(world, ARENA, worldStems, Set.of(ARENA))).isEqualTo(AtlantisLevelStems.Trust.RECORDED);
+        assertThat(AtlantisLevelStems.trust(world, OTHER, worldStems, Set.of(OTHER))).isEqualTo(AtlantisLevelStems.Trust.PROVIDED);
+        assertThat(AtlantisLevelStems.file(world)).doesNotExist();
+        assertThat(AtlantisLevelStems.contains(OTHER)).isFalse();
+    }
+
+    /**
+     * Checks that a level is not reported as trusted if its record cannot be written.
+     *
+     * @param world a world folder
+     * @throws IOException if the blocking file cannot be written
+     */
+    @Test
+    void aFailedWriteIsReported(@TempDir Path world) throws IOException {
+        Files.writeString(AtlantisLevelStems.file(world).getParent(), "a file in place of the folder");
+
+        assertThat(AtlantisLevelStems.trust(world, OTHER, Set.of(OTHER), Set.of())).isEqualTo(AtlantisLevelStems.Trust.NOT_WRITTEN);
+        assertThat(AtlantisLevelStems.contains(OTHER)).isFalse();
+    }
+
+    /**
+     * Checks that the payload gives every entry of the registry, also one that no listener registered, but no empty
+     * entry that a lookup made.
+     */
+    @Test
+    void thePayloadGivesTheEntriesOfDataPacks() {
+        var registry = new MappedRegistry<LevelStem>(Registries.LEVEL_STEM, Lifecycle.stable());
+        registry.register(OTHER, new LevelStem(null, null), RegistrationInfo.BUILT_IN);
+        registry.createRegistrationLookup().getOrThrow(LOBBY);
+        var payload = new RegistryInjectEventPayload(registry, null);
+        payload.register(ARENA, new LevelStem(null, null));
+
+        assertThat(payload.registryKeys()).isEqualTo(Set.of(OTHER, ARENA));
+        assertThat(payload.registeredKeys()).isEqualTo(Set.of(ARENA));
+    }
+
+    /**
+     * Checks that a trust keeps the saved keys in memory if the file broke after the world opened.
+     *
+     * @param world a world folder
+     * @throws IOException if the file cannot be written
+     */
+    @Test
+    void trustKeepsTheKeysOfAFileThatBroke(@TempDir Path world) throws IOException {
+        writeSaved(world, "{\"level_stems\":[\"atlantis_test:lobby\"]}");
+        AtlantisLevelStems.openWorld(world);
+        writeSaved(world, "{ not json");
+
+        assertThat(AtlantisLevelStems.trust(world, OTHER, Set.of(OTHER), Set.of())).isEqualTo(AtlantisLevelStems.Trust.TRUSTED);
+
+        AtlantisLevelStems.openWorld(world);
+        assertThat(AtlantisLevelStems.keys()).containsExactlyInAnyOrder(LOBBY, OTHER);
+    }
+
+    /**
+     * Checks that a trust and a save wait for the same lock, so that neither loses a key of the other.
+     *
+     * @param world a world folder
+     */
+    @Test
+    @Timeout(30)
+    void trustAndSaveShareOneLock(@TempDir Path world) throws InterruptedException {
+        load(Registries.LEVEL_STEM, ARENA);
+        var trust = new Thread(() -> AtlantisLevelStems.trust(world, OTHER, List.of(OTHER), Set.of()));
+        var save = new Thread(() -> AtlantisLevelStems.save(world, List.of(ARENA)));
+
+        synchronized (AtlantisLevelStems.class) {
+            for (var thread : List.of(trust, save)) {
+                thread.start();
+                assertThat(waitsForThisThread(thread)).isTrue();
+            }
+        }
+
+        trust.join();
+        save.join();
+        AtlantisLevelStems.openWorld(world);
+        assertThat(AtlantisLevelStems.keys()).containsExactlyInAnyOrder(ARENA, OTHER);
+    }
+
+    /**
+     * Waits until a thread needs a lock that the calling thread holds, or ends.
+     *
+     * @param thread the thread
+     * @return {@code true} if the thread waits for the lock, {@code false} if it ended without it
+     */
+    private static boolean waitsForThisThread(Thread thread) throws InterruptedException {
+        while (thread.isAlive()) {
+            var info = ManagementFactory.getThreadMXBean().getThreadInfo(thread.threadId());
+            if (info != null && info.getLockOwnerId() == Thread.currentThread().threadId()) {
+                return true;
+            }
+
+            Thread.sleep(1L);
+        }
+
+        return false;
     }
 }

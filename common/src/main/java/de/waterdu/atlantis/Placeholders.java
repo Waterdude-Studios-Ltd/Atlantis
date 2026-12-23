@@ -45,6 +45,23 @@ public final class Placeholders {
      */
     public static final Placeholder PLAYER = Placeholder.of("player");
 
+    /**
+     * The ID or the file name of an addon.
+     */
+    public static final Placeholder ADDON = Placeholder.of("addon");
+    /**
+     * Why something failed.
+     */
+    public static final Placeholder REASON = Placeholder.of("reason");
+    /**
+     * The name of a setting or a system property.
+     */
+    public static final Placeholder SETTING = Placeholder.of("setting");
+    /**
+     * A number of things.
+     */
+    public static final Placeholder COUNT = Placeholder.of("count");
+
     private Placeholders() {
         ExceptionUtils.throwCannotInstantiateClassException();
     }

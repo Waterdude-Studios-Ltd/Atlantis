@@ -3,6 +3,7 @@ package de.waterdu.joincheck;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
+import java.util.stream.Stream;
 
 /**
  * The kinds of join check cells. A cell name is {@code <client>-<server>}, and its kind decides which sides have
@@ -28,10 +29,11 @@ public enum CellKind {
     ),
 
     /**
-     * Single player: the client creates a world that has a static Atlantis level, and its integrated server runs the
+     * Single player: the client checks that no world opens while an addon is incomplete and the setting for it is on.
+     * With the setting off, it creates a world that has a static Atlantis level, and its integrated server runs the
      * server side in the same process.
      */
-    SINGLE(List.of(Steps.STATIC_LEVEL, Steps.HANDSHAKE, Steps.TO_SERVER, Steps.REQUEST, Steps.SYNCED_SET, Steps.HELD), PAIR.clientSteps),
+    SINGLE(List.of(Steps.STATIC_LEVEL, Steps.HANDSHAKE, Steps.TO_SERVER, Steps.REQUEST, Steps.SYNCED_SET, Steps.HELD), Stream.concat(Stream.of(Steps.SAVED_WORLD_REFUSED, Steps.NEW_WORLD_REFUSED, Steps.OPTIMIZE_REFUSED, Steps.LOADED_WORLD_REFUSED), PAIR.clientSteps.stream()).toList()),
 
     /**
      * A vanilla client on a dedicated server with Atlantis. Only the server side runs.

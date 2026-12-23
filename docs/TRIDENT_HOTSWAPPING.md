@@ -162,8 +162,44 @@ Set these in `config/atlantis/atlantis.aon`. A system property (`-D<name>=<value
 | `tridentWatch` | `atlantis.trident.watch` | `AUTO` | Watches the addon folders (the Trident directory and `mods/`) and the dev addon paths, and acts when files change. It acts on `*.addon` and `*.jar` files; in `mods/`, a `*.jar` file must be an addon and not a mod. Changes are debounced until writes stop. `AUTO` watches only when `atlantis.trident.dev` is set; `ON` and `OFF` (`true` and `false` as a property) always or never watch. |
 | `tridentWatchAction` | `atlantis.trident.watch.action` | `HOTSWAP` | What the watcher does on a change: `HOTSWAP`, `RELOAD` or `NOTIFY` (log only). |
 | `tridentReloadReplayLogins` | `atlantis.trident.reload.replayLogins` | `true` | Replays the login event of each online player to an addon after a reinit or reload. An addon can turn this off with `reloadReplaysLogins`. |
+| `trident_require_all_addons` | `atlantis.trident.requireAllAddons` | `false` | Refuses to open a world when an installed addon failed or was skipped when the game started, or failed in a `REGISTRY_INJECT` listener while the world loaded. See [Worlds and incomplete addons](#worlds-and-incomplete-addons). |
 | none | `atlantis.trident.dev` | none | One extra addon, as paths joined by the path separator, for example its classes and resources directories. |
 | none | `atlantis.trident.mods` | `true` | Finds addons in the mods folder of the loader too. Trident reads it at discovery, before `atlantis.aon` loads, so it is a system property only. |
+
+### Worlds and incomplete addons
+
+Without an addon, the game drops the levels, blocks and items of the addon when it reads a world, and a save then
+makes the loss final. With `trident_require_all_addons: true`, Atlantis does not open a world in that case:
+
+- **Dedicated server:** the process ends with exit code 1, before the game opens the world folder. The error names each
+  addon with its reason, and the setting. A host that restarts the server after an exit code other than 0, such as a
+  panel or a Docker restart policy, starts it again and again until you fix the addon.
+- **Single player:** a screen shows the same in place of the world, and its button goes back to the menu. This is also
+  so for a new world, a copy made with Re-Create, and Optimize World. The log has every addon and the full reasons.
+
+A second check runs when the levels and registries of the world are loaded, before the game writes `level.dat` or a
+chunk. It finds an addon whose listener of `REGISTRY_INJECT` threw in this load, and a world that a mod opens in its own
+way. The world folder then has its lock file, and nothing of a saved world is changed. The folder of a new world can
+stay without `level.dat`: the list of worlds does not show it, and you can delete it.
+
+Fix the addon, then start the game again. If you delete its file, the world opens and loses the content.
+
+If `atlantis.aon` cannot be read, for example because it has a mistake, the setting is off, as by default: the world
+opens, and one error says that the check did not run and why. The system property `atlantis.trident.requireAllAddons`
+always decides alone and needs no file.
+
+| Addon | Does it count? |
+| --- | --- |
+| Skipped at the start: a missing dependency, a wrong version, a shared class that uses the client API of Atlantis, an ID that two files or a mod also have, an invalid or unreadable file | Yes. A file that only lost against another file with the same ID does not count. |
+| Failed at the start: `@Addon.Setup` or an entrypoint threw, an annotated class cannot load, or an addon that it depends on failed | Yes |
+| Failed in a `REGISTRY_INJECT` listener while the world loaded | Yes, for this world. The next load decides again. |
+| Failed when `load` added it | Yes, for the next world |
+| Failed in a `reinit` or `reload` | For the next world, only if it registered levels or other registry content, or such an addon depends on it. The content stays registered, but the teardown can have cleared what it needs. |
+| Set up by a later `reinit` or `load` | No longer, unless it has registry content, which only a start registers completely |
+| Turned off by you: `unload`, no file in an addon folder (also a skipped file that you delete before you open the next world, if no other file has its ID), or `-Datlantis.trident.mods=false` for the mods folder | No |
+
+A change while a world is open never closes that world. Mixin configs that do not apply, and a client part that fails,
+do not count.
 
 ## 5. Commands
 
