@@ -31,7 +31,15 @@ object ManagedInstall {
      */
     const val LOCK = ".atlantis-managed.lock"
 
+    /**
+     * The monitor of each game folder, by its canonical path, for the installs of one process.
+     */
     private val monitors = ConcurrentHashMap<String, Any>()
+
+    /**
+     * The canonical paths of the game folders whose lock the thread holds, so that an install in a [withLock] block does
+     * not lock its folder again.
+     */
     private val held = ThreadLocal.withInitial { mutableSetOf<String>() }
 
     /**

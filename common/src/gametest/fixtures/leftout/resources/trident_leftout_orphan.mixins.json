@@ -1,0 +1,5 @@
+{
+  "parent": "trident_leftout_optional.mixins.json",
+  "package": "de.waterdu.tridentleftout.mixin",
+  "mixins": []
+}

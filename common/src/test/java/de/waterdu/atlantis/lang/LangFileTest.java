@@ -91,6 +91,40 @@ class LangFileTest {
     }
 
     /**
+     * Checks that a table with only the keys of a text names the value that is wrong, or the missing message.
+     */
+    @Test
+    void aBrokenTextNamesItsWrongValue() throws LangFile.ParseException {
+        var file = LangFile.parse("a = { message = \"x\", plural = 5 }\nb = { article = \"an \" }");
+
+        assertThat(file.entries()).isEmpty();
+        assertThat(file.problems()).containsExactly("Skipped a: its plural is a number, not a string.", "Skipped b: it has no message.");
+    }
+
+    /**
+     * Checks that an array of tables is a problem, and that an empty key is shown in quotes.
+     */
+    @Test
+    void anArrayOfTablesAndAnEmptyKeyAreProblems() throws LangFile.ParseException {
+        var file = LangFile.parse("\"\" = \"x\"\n[[a]]\nb = \"y\"");
+
+        assertThat(file.entries()).isEmpty();
+        assertThat(file.problems()).hasSize(2);
+        assertThat(file.problems().get(0)).startsWith("Skipped \"\": a key must");
+        assertThat(file.problems().get(1)).isEqualTo("Skipped a: it is an array, not a text.");
+    }
+
+    /**
+     * Checks that a string that is not closed gives an error that does not claim to know the exact line.
+     */
+    @Test
+    void anUnclosedStringGivesTheLastLine() {
+        assertThatThrownBy(() -> LangFile.parse("a = \"\"\"x\ny\nz"))
+                .isInstanceOf(LangFile.ParseException.class)
+                .hasMessageStartingWith("At or before line 3: ");
+    }
+
+    /**
      * Checks that a table with {@code message} and other keys is a group, in which {@code message} is a problem.
      */
     @Test
@@ -161,10 +195,10 @@ class LangFileTest {
     void syntaxErrorThrowsWithTheLine() {
         assertThatThrownBy(() -> LangFile.parse("a = \"x\"\na = \"y\""))
                 .isInstanceOf(LangFile.ParseException.class)
-                .hasMessageStartingWith("Line 2: ");
+                .hasMessageStartingWith("At or before line 2: ");
         assertThatThrownBy(() -> LangFile.parse("a = \"x\"\r\nb = \"y\"\r\n\r\nc = \"z\" d\r\n"))
                 .isInstanceOf(LangFile.ParseException.class)
-                .hasMessageStartingWith("Line 4: ");
+                .hasMessageStartingWith("At or before line 4: ");
     }
 
     /**
@@ -175,7 +209,7 @@ class LangFileTest {
     void dottedKeyThroughTextThrowsParseException() {
         assertThatThrownBy(() -> LangFile.parse("[gym.leader]\nname = \"x\"\n[gym]\nleader.name.first = \"y\"\n"))
                 .isInstanceOf(LangFile.ParseException.class)
-                .hasMessageStartingWith("Line 4: ");
+                .hasMessageStartingWith("At or before line 4: ");
     }
 
     /**

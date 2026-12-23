@@ -133,13 +133,15 @@ abstract class GenerateAddonIdeaRuns : DefaultTask() {
 
         val tracked = TrackedRuns.read(trackedRuns.get().asFile)
         val expected = gradleRuns.get().keys.map(::fileName).toSet() + loomRuns.get()
-        tracked.removeStale(folder, expected).forEach { (file, deleted) ->
-            if (deleted) {
-                logger.lifecycle("Deleted ${file.name}, the run configuration of a cell that is no longer selected.")
-            } else {
-                logger.lifecycle("Kept ${file.name}, the run configuration of a cell that is no longer selected, because it changed after the addon plugin wrote it.")
+        tracked.removeStale(folder, expected).forEach { (file, result) ->
+            val name = "${file.name}, the run configuration of a cell that is no longer selected"
+            when (result) {
+                TrackedRuns.StaleRun.DELETED -> logger.lifecycle("Deleted $name.")
+                TrackedRuns.StaleRun.KEPT_CHANGED -> logger.lifecycle("Kept $name, because it changed after the addon plugin wrote it.")
+                TrackedRuns.StaleRun.KEPT_UNKNOWN -> logger.lifecycle("Kept $name, because an earlier sync ended before the addon plugin recorded its content. Delete it if you did not change it.")
             }
         }
+
         removeOldModules(folder, tracked)
         removeOldAddresses(folder, tracked)
 

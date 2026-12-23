@@ -61,6 +61,12 @@ class RunFoldersTest {
         val lan = RunNetwork.load(mapOf("addon.runs.serverIp" to "192.168.0.5")::get)
         assertEquals("192.168.0.5", lan.clientHost, "the clients join the address that the servers bind")
         assertEquals("127.0.0.1", RunNetwork.hostOf("0.0.0.0"))
+        assertEquals("192.168.0.5:25610", lan.quickPlayAddress(Cell.DEFAULT))
+
+        listOf("fd00::1", "[fd00::1]").forEach { address ->
+            val ipv6 = RunNetwork.load(mapOf("addon.runs.serverIp" to address)::get)
+            assertEquals("[fd00::1]:25610", ipv6.quickPlayAddress(Cell.DEFAULT), "Minecraft needs an IPv6 address in brackets")
+        }
 
         listOf("80", "65499", "port").forEach { value ->
             val failure = assertThrows(GradleException::class.java) { RunNetwork.load(mapOf("addon.runs.basePort" to value)::get) }

@@ -205,7 +205,7 @@ object FabricRuns {
             source(addonRunClient)
             runDir(RunFolders.client(cell))
             ideConfigGenerated(true)
-            programArgs(QUICK_PLAY, "${network.clientHost}:${network.serverPort(cell)}")
+            programArgs(QUICK_PLAY, network.quickPlayAddress(cell))
         }
 
         tasks.named(RunNames.clientTask(cell)) {
@@ -216,7 +216,7 @@ object FabricRuns {
         ideaRuns.configure {
             gameFolders.add(layout.projectDirectory.dir(RunFolders.client(cell)).asFile)
             loomRuns.add(fileName)
-            quickPlay.put(fileName, "${network.clientHost}:${network.serverPort(cell)}")
+            quickPlay.put(fileName, network.quickPlayAddress(cell))
             modules.put(fileName, GenerateAddonIdeaRuns.moduleName(this@devClient, addonRunClient))
         }
     }
@@ -266,7 +266,7 @@ object FabricRuns {
             dependsOn(RunNames.prepareTask(cell), jar)
             mods.setFrom()
             runDir.set(layout.projectDirectory.dir(RunFolders.client(cell)))
-            programArgs.addAll(QUICK_PLAY, "${network.clientHost}:${network.serverPort(cell)}")
+            programArgs.addAll(QUICK_PLAY, network.quickPlayAddress(cell))
             jvmArgs.add(provider { "-D${HotswapArguments.DEV_PROPERTY}=${jar.get().archiveFile.get().asFile.absolutePath}" })
             jvmArgs.add(HotswapArguments.NO_WATCH)
         }

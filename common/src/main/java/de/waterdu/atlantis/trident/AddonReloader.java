@@ -834,7 +834,19 @@ public final class AddonReloader {
      * @throws Refused if the JVM does not allow a change
      */
     private static CodeChange prepare(AddonContainer current, AddonContainer next) {
-        return AddonReloader.prepare(current, next, current.metadata().mixins());
+        return AddonReloader.prepare(current, next, AddonReloader.registeredConfigs(current));
+    }
+
+    /**
+     * Finds the mixin configs of an addon that are registered with Mixin. A config that Mixin could not create when the
+     * game started is not, until a change adds it.
+     *
+     * @param container the current generation of the addon
+     * @return the resource names of the configs
+     */
+    private static List<String> registeredConfigs(AddonContainer container) {
+        var names = CONFIG_NAMES.getOrDefault(container.id(), Map.of());
+        return container.metadata().mixins().stream().filter(config -> names.containsKey(config) || !AddonMixins.isLeftOut(config)).toList();
     }
 
     /**
@@ -1253,7 +1265,7 @@ public final class AddonReloader {
     private static void replace(AddonContainer current, AddonContainer next) {
         Trident.replace(next);
         var setUp = AddonReloader.state(next.id()) == State.LOADED;
-        var manifest = setUp ? next.source().read(PermissionRegistry.MANIFEST) : null;
+        var manifest = setUp ? next.source().snapshot().read(PermissionRegistry.MANIFEST) : null;
         if (manifest != null) {
             PermissionRegistry.load(next.id(), manifest, Trident.classLoader());
         }
@@ -1310,7 +1322,7 @@ public final class AddonReloader {
         var host = Trident.requireHost();
         var names = CONFIG_NAMES.computeIfAbsent(container.id(), __ -> new ConcurrentHashMap<>());
         var kept = new ArrayList<String>();
-        for (var config : container.metadata().mixins()) {
+        for (var config : AddonReloader.registeredConfigs(container)) {
             var live = names.getOrDefault(config, config);
             try {
                 var removed = AddonMixinReloader.removeConfig(live, host::retransformTarget);
@@ -1690,7 +1702,7 @@ public final class AddonReloader {
      * @param container the addon
      */
     private static void loadResources(AddonContainer container) {
-        var manifest = container.source().read(PermissionRegistry.MANIFEST);
+        var manifest = container.source().snapshot().read(PermissionRegistry.MANIFEST);
         if (manifest != null) {
             PermissionRegistry.load(container.id(), manifest, Trident.classLoader());
         }

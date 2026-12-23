@@ -31,6 +31,13 @@ abstract class DownloadFile : DefaultTask() {
     abstract val sha1: Property<String>
 
     /**
+     * The expected SHA-256 of the file, as hexadecimal digits. Without it, the task does not check it.
+     */
+    @get:Input
+    @get:Optional
+    abstract val sha256: Property<String>
+
+    /**
      * The file to write.
      */
     @get:OutputFile
@@ -40,5 +47,5 @@ abstract class DownloadFile : DefaultTask() {
      * Downloads [url] into [destination].
      */
     @TaskAction
-    fun download() = Downloads.fetch(url.get(), destination.get().asFile, sha1.orNull)
+    fun download() = Downloads.fetch(url.get(), destination.get().asFile, sha1.orNull, sha256.orNull)
 }

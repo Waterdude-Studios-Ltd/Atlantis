@@ -52,7 +52,7 @@ class LangWriterTest {
 
                 [gym]
                 # Placeholders: %facility%
-                # Default: %facility% Gym does not exist!
+                # Default: "%facility% Gym does not exist!"
                 doesnt_exist = "%facility% Arena does not exist!"
                 """);
     }
@@ -202,6 +202,37 @@ class LangWriterTest {
     }
 
     /**
+     * Checks that the {@code Default:} comment of a text with an article and a plural is a value that the owner can copy.
+     */
+    @Test
+    void theDefaultCommentHasTheArticleAndThePlural() {
+        var defaults = new LinkedHashMap<String, Message>();
+        defaults.put("item", Message.of("item").withArticle("an ").withPlural("s"));
+        var texts = new LinkedHashMap<String, Message>();
+        texts.put("item", Message.of("thing"));
+
+        assertThat(LangWriter.write("m", texts, defaults, Set.of("item")))
+                .contains("# Default: { message = \"item\", article = \"an \", plural = \"s\" }\nitem = \"thing\"\n");
+    }
+
+    /**
+     * Checks that a {@code Default:} comment, copied behind the key, reads back as the default, also with characters
+     * that need an escape.
+     */
+    @Test
+    void theDefaultCommentReadsBackAsTheDefault() throws LangFile.ParseException {
+        var fallback = Message.of("a\nb \"c\" \\ \u0001").withArticle("an \"\t").withPlural("s\r\u007F");
+        var defaults = new LinkedHashMap<String, Message>();
+        defaults.put("item", fallback);
+
+        var toml = LangWriter.write("mod", texts("item", "Mine"), defaults, Set.of("item"));
+        var comment = toml.lines().filter(line -> line.startsWith("# Default: ")).findFirst().orElseThrow();
+        var read = LangFile.parse("item = " + comment.substring("# Default: ".length()) + "\n").entries().get("item");
+
+        assertThat(LangMerge.same(read, fallback)).as(comment).isTrue();
+    }
+
+    /**
      * Checks that only changed texts get a {@code Default:} comment, which shows a line break as {@code \n}.
      */
     @Test
@@ -218,7 +249,7 @@ class LangWriterTest {
         var toml = LangWriter.write("mod", texts, defaults, Set.of("changed"));
 
         assertThat(body(toml)).isEqualTo("""
-                # Default: Old\\ntext
+                # Default: "Old\\ntext"
                 changed = "New"
 
                 same = "Same"
@@ -246,7 +277,7 @@ class LangWriterTest {
         assertThat(body(toml)).isEqualTo("""
                 [prefixes]
                 # Put in front of information messages.
-                # Default: %p%\s
+                # Default: "%p% "
                 prefix = "> "
                 # Put in front of success messages.
                 success = "+ "

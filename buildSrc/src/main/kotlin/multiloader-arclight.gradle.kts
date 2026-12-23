@@ -2,6 +2,9 @@ import de.waterdu.atlantis.addon.gradle.remote.ArclightInstaller
 import de.waterdu.atlantis.addon.gradle.remote.ArclightLauncher
 import de.waterdu.atlantis.addon.gradle.remote.DownloadFile
 import de.waterdu.atlantis.addon.gradle.remote.ManagedInstall
+import de.waterdu.atlantis.addon.gradle.remote.PrivateFiles
+import de.waterdu.atlantis.addon.gradle.remote.RunFile
+import de.waterdu.atlantis.addon.gradle.remote.RunFiles
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
 import java.security.SecureRandom
 import java.util.Base64
@@ -19,25 +22,23 @@ require(arclightEconomy in setOf("vault", "impactor")) {
 val arclightRunDir = layout.projectDirectory.dir("arclight-run")
 val arclightDownloads = layout.buildDirectory.dir("arclight/downloads")
 
-fun download(name: String, url: String, fileName: String) = tasks.register<DownloadFile>("download${name.upperCaseFirst()}") {
+fun download(name: String, file: RunFile, checksum: String) = tasks.register<DownloadFile>("download${name.upperCaseFirst()}") {
     group = "arclight"
-    this.url = url
-    destination = arclightDownloads.map { it.file(fileName) }
+    url = file.url
+    sha256 = commonMod.prop(checksum)
+    destination = arclightDownloads.map { it.file(file.fileName) }
 }
 
-val arclightJarName = ArclightInstaller.jarName(arclightLoader, commonMod.mc, commonMod.prop("arclight_build"))
 val downloadArclight = download(
     "arclight",
-    ArclightInstaller.jarUrl(commonMod.prop("arclight_release"), arclightLoader, commonMod.mc, commonMod.prop("arclight_build")),
-    arclightJarName
+    RunFiles.arclight(commonMod.prop("arclight_release"), commonMod.prop("arclight_build"), arclightLoader, commonMod.mc),
+    "arclight_${arclightLoader}_sha256"
 )
 
 val pluginDownloads = if (arclightEconomy == "vault") {
-    val vault = commonMod.prop("vault_plugin_version")
-    val essentials = commonMod.prop("essentialsx_version")
     listOf(
-        download("vaultPlugin", "https://github.com/MilkBowl/Vault/releases/download/$vault/Vault.jar", "Vault-$vault.jar"),
-        download("essentialsXPlugin", "https://github.com/EssentialsX/Essentials/releases/download/$essentials/EssentialsX-$essentials.jar", "EssentialsX-$essentials.jar")
+        download("vaultPlugin", RunFiles.vault(commonMod.prop("vault_plugin_version")), "vault_plugin_sha256"),
+        download("essentialsXPlugin", RunFiles.essentialsx(commonMod.prop("essentialsx_version")), "essentialsx_sha256")
     )
 } else {
     emptyList()
@@ -78,7 +79,9 @@ val prepareArclightServer = tasks.register("prepareArclightServer") {
 
         runDir.resolve("eula.txt").writeText("eula=true\n")
         val passwordFile = runDir.resolve("rcon.password")
-        if (!passwordFile.isFile) {
+        val hasPassword = passwordFile.isFile && passwordFile.length() > 0
+        PrivateFiles.ownerOnly(passwordFile.toPath(), logger::warn)
+        if (!hasPassword) {
             val bytes = ByteArray(18).also { SecureRandom().nextBytes(it) }
             passwordFile.writeText(Base64.getUrlEncoder().withoutPadding().encodeToString(bytes))
         }
@@ -101,6 +104,7 @@ val prepareArclightServer = tasks.register("prepareArclightServer") {
             }
         }
 
+        PrivateFiles.ownerOnly(properties.toPath(), logger::warn)
         properties.writeText(lines.joinToString("\n") + "\n")
     }
 }

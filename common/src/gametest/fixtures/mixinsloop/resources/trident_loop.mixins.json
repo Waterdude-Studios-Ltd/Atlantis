@@ -1,0 +1,5 @@
+{
+  "parent": "trident_loop.mixins.json",
+  "package": "de.waterdu.tridentbroken.mixin",
+  "mixins": []
+}

@@ -2,6 +2,7 @@ package de.waterdu.atlantis.addon.gradle.runs
 
 import org.gradle.api.GradleException
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -81,19 +82,48 @@ class AgentJarTest {
     }
 
     /**
+     * Checks that a universal jar whose agent is only for a later Java than the game's fails.
+     */
+    @Test
+    fun anAgentForALaterJavaOnlyFails() {
+        val universal = universalJar("META-INF/versions/25/de/waterdu/atlantis/agent/AtlantisAgent.class")
+
+        val error = assertThrows(GradleException::class.java) { AgentJar.extract(universal, dir.resolve("atlantis-agent.jar"), 21) }
+
+        assertTrue("universal.jar has no Atlantis agent for Java 21" in error.message.orEmpty(), error.message)
+    }
+
+    /**
+     * Checks that a universal jar with the classes of the agent but without `Premain-Class` in its manifest fails.
+     */
+    @Test
+    fun aManifestWithoutThePremainClassFails() {
+        val universal = universalJar("META-INF/versions/21/de/waterdu/atlantis/agent/AtlantisAgent.class", premain = false)
+
+        val error = assertThrows(GradleException::class.java) { AgentJar.extract(universal, dir.resolve("atlantis-agent.jar"), 21) }
+
+        assertTrue("universal.jar has no Atlantis agent" in error.message.orEmpty(), error.message)
+        assertFalse(dir.resolve("atlantis-agent.jar").exists())
+    }
+
+    /**
      * Writes a universal jar with the agent attributes in its manifest.
      *
      * @param entries the names of its entries; each entry holds the text `bytes of <name>`, without the release folder
      *     for the name of a single release
+     * @param premain whether the manifest has the attribute `Premain-Class`
      * @return the jar
      */
-    private fun universalJar(vararg entries: String): File {
+    private fun universalJar(vararg entries: String, premain: Boolean = true): File {
         val file = dir.resolve("universal.jar")
         val manifest = Manifest().apply {
             mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0"
             mainAttributes.putValue("Multi-Release", "true")
             mainAttributes.putValue("FMLModType", "LIBRARY")
-            mainAttributes.putValue("Premain-Class", AGENT)
+            if (premain) {
+                mainAttributes.putValue("Premain-Class", AGENT)
+            }
+
             mainAttributes.putValue("Agent-Class", AGENT)
             mainAttributes.putValue("Can-Redefine-Classes", "true")
             mainAttributes.putValue("Can-Retransform-Classes", "true")

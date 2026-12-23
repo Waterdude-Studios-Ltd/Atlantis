@@ -72,6 +72,7 @@ record RunningMixin(@Nullable String version, Set<String> features, Compatibilit
                 supported.add(level);
             }
         }
+
         return new RunningMixin(MixinEnvironment.getCurrentEnvironment().getVersion(), Set.copyOf(features), MixinEnvironment.getCompatibilityLevel(), Set.copyOf(supported));
     }
 

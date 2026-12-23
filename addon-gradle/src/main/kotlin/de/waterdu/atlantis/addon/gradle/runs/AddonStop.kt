@@ -105,7 +105,7 @@ abstract class AddonStop : DefaultTask() {
             }
         }
         if (stopping.isEmpty() && problems.isEmpty()) {
-            val nothing = if (all.get()) "no server of the addon is running" else "${targets.single().description} is not running"
+            val nothing = if (all.get()) "no server of the addon is running" else "${targets.single().description} does not answer over RCON, so it is not running, or its RCON is off"
             logger.lifecycle("Nothing to stop: $nothing.")
             return
         }

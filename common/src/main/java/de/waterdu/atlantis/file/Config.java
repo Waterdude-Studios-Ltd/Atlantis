@@ -937,7 +937,9 @@ public class Config<T extends Configuration> {
     }
 
     /**
-     * Reads the named instance from storage, then fires {@link UEvent#READ_CONFIG}.
+     * Reads the named instance from storage, then fires {@link UEvent#READ_CONFIG}. Do not call this on the server
+     * thread for data in files: if no file has the name, the storage reads every file of the config, on the calling
+     * thread.
      *
      * @param name the name of the instance
      * @return a future of the instance

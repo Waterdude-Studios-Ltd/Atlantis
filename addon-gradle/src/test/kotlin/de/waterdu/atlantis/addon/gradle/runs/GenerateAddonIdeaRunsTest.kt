@@ -86,7 +86,7 @@ class GenerateAddonIdeaRunsTest {
         val tracked = TrackedRuns.read(record)
         val result = tracked.removeStale(folder, setOf(kept.name, "Addon_Client__Fabric__None_.xml"))
 
-        assertEquals(setOf(stale.name to true, changed.name to false), result.map { (file, deleted) -> file.name to deleted }.toSet())
+        assertEquals(setOf(stale.name to TrackedRuns.StaleRun.DELETED, changed.name to TrackedRuns.StaleRun.KEPT_CHANGED), result.map { (file, result) -> file.name to result }.toSet())
         assertFalse(stale.exists(), "an unchanged run of another cell is deleted")
         assertTrue(changed.isFile, "a changed run stays")
         assertTrue(kept.isFile && own.isFile)
@@ -94,6 +94,21 @@ class GenerateAddonIdeaRunsTest {
 
         tracked.write()
         assertEquals(listOf(kept.name), record.readLines().map { it.substringBefore('=') }, "the record keeps only the run that is still expected")
+    }
+
+    /**
+     * Checks that a run configuration that Loom wrote in a sync that ended before the plugin recorded its hash stays when
+     * its cell is no longer selected, and that the result does not say that it changed.
+     */
+    @Test
+    fun aRunWithoutARecordedHashStays() {
+        val folder = dir.resolve("runConfigurations").apply { mkdirs() }
+        val tracked = TrackedRuns.read(dir.resolve("run-configurations.properties"))
+        tracked.expect("Addon_Client__Fabric__None_.xml")
+        val written = folder.resolve("Addon_Client__Fabric__None_.xml").apply { writeText("written by Loom") }
+
+        assertEquals(listOf(written to TrackedRuns.StaleRun.KEPT_UNKNOWN), tracked.removeStale(folder, emptySet()))
+        assertTrue(written.isFile)
     }
 
     /**

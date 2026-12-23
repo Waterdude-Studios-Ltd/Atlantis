@@ -38,8 +38,10 @@ class ManagedInstallTest {
         val copied = root.resolve("mods/atlantis.jar").toPath()
         assertTrue(Files.isSameFile(downloaded.toPath(), linked), "the download is a hard link")
         assertFalse(Files.isSameFile(local.toPath(), copied), "the local file is a copy")
-        assertEquals(1, Files.getAttribute(copied, "unix:nlink"))
-        assertEquals(1, Files.getAttribute(local.toPath(), "unix:nlink"))
+        if ("unix" in dir.toPath().fileSystem.supportedFileAttributeViews()) {
+            assertEquals(1, Files.getAttribute(copied, "unix:nlink"))
+            assertEquals(1, Files.getAttribute(local.toPath(), "unix:nlink"))
+        }
 
         local.outputStream().use { it.write("changed in place".toByteArray()) }
         assertEquals("atlantis", copied.toFile().readText(), "a write to the source in place does not reach the copy")

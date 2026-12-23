@@ -57,7 +57,9 @@ class AddonRunsExtension(val versions: AddonVersions, val network: RunNetwork = 
      *
      * A string is a dependency notation, `group:name:version`. To install a local jar, pass a `File`, for example
      * `file("libs/x.jar")`. A mod that the cell already installs, such as Cobblemon in a Cobblemon cell, is not
-     * installed again: its Gradle property, such as `addon.cobblemon`, sets its version.
+     * installed again: its Gradle property, such as `addon.cobblemon`, sets its version. In the Fabric dev runs, a mod
+     * whose module the addon declares for its run class path is not installed again either. The check does not see a mod
+     * that is there only as a dependency of another one, so do not add such a mod: it would load twice.
      *
      * @param cells the filter that selects the cells
      * @param notation the mod, as a dependency notation or a `File`

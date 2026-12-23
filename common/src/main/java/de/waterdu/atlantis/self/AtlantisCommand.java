@@ -142,12 +142,12 @@ public class AtlantisCommand {
                     var settings = Atlantis.CONFIG.config(Settings.class);
                     var decorations = Atlantis.CONFIG.config(Decorations.class);
                     CompletableFuture.allOf(settings.read(), decorations.read()).whenCompleteAsync((done, error) -> {
+                        PermissionRegistry.runProviders();
+
                         if (error != null) {
-                            MessageUtils.send(AtlantisCommand.prefixed(Tags.RED + "Failed to reload the Atlantis configuration. See the log!"), source);
+                            MessageUtils.send(AtlantisCommand.prefixed(Tags.RED + "Failed to reload the Atlantis configuration" + (langFailed ? " and lang file" : "") + ". See the log!"), source);
                             return;
                         }
-
-                        PermissionRegistry.runProviders();
 
                         var failed = new TreeSet<String>(settings.readFailures().keySet());
                         failed.addAll(decorations.readFailures().keySet());

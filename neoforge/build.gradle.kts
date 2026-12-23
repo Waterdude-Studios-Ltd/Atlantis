@@ -216,6 +216,7 @@ sourceSets.main {
 val addonEarlyFixture = configurations.named("addonEarlyFixture")
 val addonRefusedFixture = configurations.named("addonRefusedFixture")
 val addonClientFixture = configurations.named("addonClientFixture")
+val addonLeftoutFixture = configurations.named("addonLeftoutFixture")
 val addonFailedFixture = configurations.named("addonFailedFixture")
 val addonFailedRegistryFixture = configurations.named("addonFailedRegistryFixture")
 
@@ -225,8 +226,22 @@ val addonFailedRegistryFixture = configurations.named("addonFailedRegistryFixtur
  */
 val CLASS_LOAD_LOG = "class-load.log"
 
+/**
+ * The line that a GameTest server logs after its last test, if it ran at least one required test and none failed.
+ * NeoForge ends the process with exit code 0 also when the mods fail to load, so only this line shows that the tests ran.
+ */
+val TESTS_PASSED = Regex("All [1-9][0-9]* required tests passed")
+
 tasks.withType<JavaExec>().matching { it.name in setOf("runGameTestServer", "runPixelmonGameTestServer", "runCobblemonGameTestServer") }.configureEach {
     jvmArgs(offlineArguments)
+    val log = layout.buildDirectory.file("run/${name.removePrefix("run").removeSuffix("Server").replaceFirstChar { it.lowercase() }}/logs/latest.log")
+    doFirst { log.get().asFile.delete() }
+    doLast {
+        val file = log.get().asFile
+        if (!file.isFile || file.useLines { lines -> lines.none(TESTS_PASSED::containsMatchIn) }) {
+            throw GradleException("The GameTest server ended before its tests passed. See ${file.path}.")
+        }
+    }
 }
 
 tasks.withType<JavaExec>().matching { it.name == "runGameTestServer" }.configureEach {
@@ -234,8 +249,9 @@ tasks.withType<JavaExec>().matching { it.name == "runGameTestServer" }.configure
     val earlyFixture = addonEarlyFixture.get()
     val refusedFixture = addonRefusedFixture.get()
     val clientFixture = addonClientFixture.get()
+    val leftoutFixture = addonLeftoutFixture.get()
     val failedFixture = addonFailedFixture.get()
-    dependsOn(earlyFixture, refusedFixture, clientFixture, failedFixture)
+    dependsOn(earlyFixture, refusedFixture, clientFixture, leftoutFixture, failedFixture)
     jvmArgumentProviders.add(CommandLineArgumentProvider {
         listOf(
             "-Datlantis.trident.dev=" + earlyFixture.files.joinToString(File.pathSeparator),
@@ -247,7 +263,7 @@ tasks.withType<JavaExec>().matching { it.name == "runGameTestServer" }.configure
     doFirst {
         runDir.get().asFile.let { dir ->
             listOf("config", "world", "ops.json", CLASS_LOAD_LOG).forEach { dir.resolve(it).deleteRecursively() }
-            listOf(refusedFixture, clientFixture, failedFixture).forEach { fixture ->
+            listOf(refusedFixture, clientFixture, leftoutFixture, failedFixture).forEach { fixture ->
                 fixture.files.forEach { jar -> jar.copyTo(dir.resolve("config/atlantis/trident/${jar.name}")) }
             }
         }

@@ -3,6 +3,9 @@ name: Tests
 on:
   push:
 
+permissions:
+  contents: read
+
 concurrency:
   group: tests-${{ github.ref }}-${{ contains(github.event.head_commit.message, '[test]') }}
   cancel-in-progress: true

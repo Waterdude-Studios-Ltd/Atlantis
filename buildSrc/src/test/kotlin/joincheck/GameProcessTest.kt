@@ -1,5 +1,6 @@
 package joincheck
 
+import de.waterdu.atlantis.addon.gradle.RconClient
 import org.gradle.api.logging.Logging
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -8,11 +9,16 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayInputStream
+import java.io.DataInputStream
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.stream.Stream
+import kotlin.concurrent.thread
 
 /**
  * Tests the stop and kill of a [GameProcess] with a fake operating system process.
@@ -46,6 +52,30 @@ class GameProcessTest {
 
         assertFalse(game.isAlive)
         assertEquals(137, game.exitCode)
+    }
+
+    /** Checks that a stop of a server with RCON logs in with its password and sends `stop`. */
+    @Test
+    fun aStopSendsTheCommandOverRcon() {
+        ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { server ->
+            File(dir, "server.properties").writeText("enable-rcon=true\nrcon.port=${server.localPort}\nrcon.password=secret\n")
+            val received = CopyOnWriteArrayList<String>()
+            val worker = thread {
+                server.accept().use { socket ->
+                    val input = DataInputStream(socket.getInputStream())
+                    repeat(2) {
+                        val packet = RconClient.decode(ByteArray(Integer.reverseBytes(input.readInt())).also(input::readFully))
+                        received += packet.payload
+                        socket.getOutputStream().write(RconClient.encode(packet.id, RconClient.TYPE_RESPONSE, ""))
+                    }
+                }
+            }
+
+            GameProcess("server", FakeOsProcess(survivesKill = false), dir, Logging.getLogger(GameProcessTest::class.java)).stop()
+            worker.join(10_000)
+
+            assertEquals(listOf("secret", "stop"), received.toList())
+        }
     }
 
     /**

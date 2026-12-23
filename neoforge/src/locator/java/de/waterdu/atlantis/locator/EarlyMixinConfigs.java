@@ -24,6 +24,7 @@ import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
@@ -179,7 +180,9 @@ final class EarlyMixinConfigs {
      * {@link DeferredMixinConfigRegistration#addMixinConfig(String, String)}, which takes configs until FML prepares
      * Mixin for the launch. FML registers the configs of the mods later, in {@code LoadingModList.addMixinConfigs}, and
      * decorates each config with its mod ID. A name registered twice gets two decorations, which Mixin refuses with an
-     * exception, so a name that a mod file declares must never be registered here.
+     * exception, so a name that a mod file declares must never be registered here. A config that is named only with the
+     * program argument {@code --mixin.config}, as in some development runs, is not known here, so no addon can use its
+     * name.
      *
      * @param configDir the config folder of the game
      * @param modsDir the mods folder of the game
@@ -243,7 +246,7 @@ final class EarlyMixinConfigs {
      * Reads the ID and the mixin configs of an addon. An addon without an {@code addon.json} is skipped without a
      * warning, because Trident reports it.
      *
-     * @param paths the jar of the addon, or the folders of a dev addon
+     * @param paths the jar of the addon, or the folders and jars of a dev addon
      * @return the ID and the configs, or {@code null} if the addon has no valid {@code addon.json}. A broken
      *     {@code addon.json} is logged with one warning. A listed config that the addon does not have is logged with a
      *     warning and left out.
@@ -251,7 +254,7 @@ final class EarlyMixinConfigs {
     static @Nullable AddonConfigs read(List<Path> paths) {
         var first = paths.getFirst();
         if (paths.size() != 1 || !Files.isRegularFile(first)) {
-            return EarlyMixinConfigs.read(first, name -> EarlyMixinConfigs.readFolders(paths, name));
+            return EarlyMixinConfigs.read(first, name -> EarlyMixinConfigs.readPaths(paths, name));
         }
 
         try (var zip = new ZipFile(first.toFile())) {
@@ -342,6 +345,7 @@ final class EarlyMixinConfigs {
         if (!parsed.isJsonObject()) {
             throw new IllegalArgumentException("the config is not a JSON object");
         }
+
         return parsed.getAsJsonObject();
     }
 
@@ -462,10 +466,29 @@ final class EarlyMixinConfigs {
         }
 
         var folder = early.resolve(name);
-        EarlyMixinConfigs.deleteRecursively(folder);
-        Files.createDirectories(folder);
+        try {
+            EarlyMixinConfigs.deleteRecursively(folder);
+            Files.createDirectories(folder);
+        } catch (IOException | RuntimeException e) {
+            channel.close();
+            throw e;
+        }
+
         EarlyMixinConfigs.deleteUnused(early, name);
         return new Session(folder, lock);
+    }
+
+    /**
+     * Closes the early folders of this process, which releases their locks. Only tests need this.
+     *
+     * @throws IOException if a lock cannot be released
+     */
+    static synchronized void resetForTesting() throws IOException {
+        for (var session : SESSIONS.values()) {
+            session.close();
+        }
+
+        SESSIONS.clear();
     }
 
     /**
@@ -507,11 +530,17 @@ final class EarlyMixinConfigs {
 
         var configs = new LinkedHashMap<String, byte[]>();
         for (var name : metadata.mixins()) {
+            if (!EarlyMixinConfigs.isSafeName(name)) {
+                LOGGER.warn("Skipping mixin config {} of {}, because its name is not a safe path", name, EarlyMixinConfigs.describe(file));
+                continue;
+            }
+
             byte[] config;
             try {
-                config = EarlyMixinConfigs.isSafeName(name) ? entries.read(name) : null;
+                config = entries.read(name);
             } catch (IOException | RuntimeException e) {
-                config = null;
+                LOGGER.warn("Skipping mixin config {} of {}, because it cannot be read: {}", name, EarlyMixinConfigs.describe(file), e.toString());
+                continue;
             }
 
             if (config == null) {
@@ -619,7 +648,7 @@ final class EarlyMixinConfigs {
                 copy = EarlyMixinConfigs.rewrite(config, addon.id());
                 reason = EarlyMixinConfigs.reasonToLeave(config, mixin);
             } catch (RuntimeException e) {
-                LOGGER.warn("Leaving mixin config {} of addon {} to Trident, it is not valid: {}", name, addon.id(), e.getMessage());
+                LOGGER.warn("Leaving mixin config {} of addon {} to Trident, it is not valid: {}", name, addon.id(), e.getMessage() == null ? e.toString() : e.getMessage());
                 continue;
             }
 
@@ -932,25 +961,32 @@ final class EarlyMixinConfigs {
     }
 
     /**
-     * Reads a file from the first folder that has it.
+     * Reads a file from the first folder or jar that has it.
      *
-     * @param folders the folders of a dev addon
-     * @param name the path of the file in a folder
-     * @return the bytes, or {@code null} if no folder has the file
+     * @param paths the folders and jars of a dev addon
+     * @param name the path of the file in a folder or jar
+     * @return the bytes, or {@code null} if no folder or jar has the file
      * @throws IOException if the file cannot be read
      */
-    private static @Nullable byte[] readFolders(List<Path> folders, String name) throws IOException {
-        for (var folder : folders) {
-            var file = folder.resolve(name);
-            if (Files.isDirectory(folder) && Files.isRegularFile(file)) {
-                return Files.readAllBytes(file);
+    private static @Nullable byte[] readPaths(List<Path> paths, String name) throws IOException {
+        for (var path : paths) {
+            if (Files.isRegularFile(path)) {
+                try (var zip = new ZipFile(path.toFile())) {
+                    var bytes = EarlyMixinConfigs.readZip(zip, name);
+                    if (bytes != null) {
+                        return bytes;
+                    }
+                }
+            } else if (Files.isRegularFile(path.resolve(name))) {
+                return Files.readAllBytes(path.resolve(name));
             }
         }
         return null;
     }
 
     /**
-     * Checks that a config name is a relative path that stays in the folder of the addon.
+     * Checks that a config name is a relative path that stays in the folder of the addon. A name that the system reads
+     * in another way, such as one with a drive letter on Windows, is not safe.
      *
      * @param name the config name
      * @return {@code true} if the name is safe to read and to write into the early folder
@@ -965,7 +1001,13 @@ final class EarlyMixinConfigs {
                 return false;
             }
         }
-        return true;
+
+        try {
+            var folder = Path.of(CONFIG);
+            return folder.resolve(name).normalize().startsWith(folder);
+        } catch (InvalidPathException e) {
+            return false;
+        }
     }
 
     /**

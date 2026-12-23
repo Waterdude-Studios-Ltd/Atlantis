@@ -233,10 +233,6 @@ abstract class AddonReload : DefaultTask() {
      * Constants of the task.
      */
     companion object {
-        const val ENABLE_RCON = RunTarget.ENABLE_RCON
-        const val RCON_PORT = RunTarget.RCON_PORT
-        const val RCON_PASSWORD = RunTarget.RCON_PASSWORD
-
         /**
          * The default of [timeoutSeconds].
          */

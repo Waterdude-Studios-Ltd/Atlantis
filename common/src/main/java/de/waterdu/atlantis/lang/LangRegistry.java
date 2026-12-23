@@ -16,15 +16,23 @@ import java.io.IOException;
 import java.lang.reflect.Type;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.DirectoryIteratorException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.SequencedMap;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -48,6 +56,7 @@ public final class LangRegistry {
             .setPrettyPrinting()
             .create();
     private static final String TEMPORARY_SUFFIX = ".tmp";
+    private static final Duration TEMPORARY_MAX_AGE = Duration.ofDays(1);
 
     private LangRegistry() {
         ExceptionUtils.throwCannotInstantiateClassException();
@@ -317,18 +326,16 @@ public final class LangRegistry {
         var directory = directory(owner);
         var ownerFile = directory.resolve(LangFile.OWNER_FILE);
         SequencedMap<String, Message> ownerTexts = null;
-        if (Files.exists(ownerFile)) {
-            try {
-                var file = LangFile.parse(Files.readString(ownerFile, StandardCharsets.UTF_8));
-                file.problems().forEach(problem -> AtlantisLogger.info("{}: {}", ownerFile, problem));
-                ownerTexts = file.entries();
-            } catch (IOException | LangFile.ParseException e) {
-                var error = readError(e);
-                AtlantisLogger.error("Could not read {}, so the texts of {} did not change: {}", ownerFile, owner, error);
-                return new Loaded(defaults, previous == null ? Map.copyOf(defaults) : previous.texts(), error);
-            }
-        } else {
+        try {
+            var file = LangFile.parse(Files.readString(ownerFile, StandardCharsets.UTF_8));
+            file.problems().forEach(problem -> AtlantisLogger.info("{}: {}", ownerFile, problem));
+            ownerTexts = file.entries();
+        } catch (NoSuchFileException e) {
             logOldFile(owner, directory, ownerFile);
+        } catch (IOException | LangFile.ParseException e) {
+            var error = readError(e);
+            AtlantisLogger.error("Could not read {}, so the texts of {} did not change: {}", ownerFile, owner, error);
+            return new Loaded(defaults, previous == null ? Map.copyOf(defaults) : previous.texts(), error);
         }
 
         var result = LangMerge.merge(defaults, ownerTexts, readRecord(directory.resolve(LangFile.DEFAULTS_RECORD)));
@@ -397,7 +404,8 @@ public final class LangRegistry {
     }
 
     /**
-     * Writes the owner file and then the defaults record. A failure is logged as an error.
+     * Writes the owner file and then the defaults record. Before that, it deletes the old temporary files of both. A
+     * failure is logged as an error.
      *
      * @param owner the mod or addon ID
      * @param texts the text of each path, in the order of the defaults
@@ -409,6 +417,7 @@ public final class LangRegistry {
         var directory = directory(owner);
         try {
             Files.createDirectories(directory);
+            deleteOldTemporaries(directory);
             writeAtomically(directory.resolve(LangFile.OWNER_FILE), LangWriter.write(owner, texts, defaults, changed));
             writeAtomically(directory.resolve(LangFile.DEFAULTS_RECORD), GSON.toJson(defaults, RECORD_TYPE));
             return true;
@@ -419,20 +428,51 @@ public final class LangRegistry {
     }
 
     /**
-     * Writes a file through a temporary file next to it, so that the file is never partly written.
+     * Deletes the temporary files of the owner file and the defaults record that are older than a day, which a crash
+     * left. A newer one can belong to another server that shares the folder. A file that cannot be deleted stays.
+     *
+     * @param directory the config directory of an owner
+     */
+    private static void deleteOldTemporaries(Path directory) {
+        var limit = Instant.now().minus(TEMPORARY_MAX_AGE);
+        for (var name : List.of(LangFile.OWNER_FILE, LangFile.DEFAULTS_RECORD)) {
+            try (var files = Files.newDirectoryStream(directory, name + ".*" + TEMPORARY_SUFFIX)) {
+                for (var file : files) {
+                    if (Files.getLastModifiedTime(file).toInstant().isBefore(limit)) {
+                        Files.deleteIfExists(file);
+                    }
+                }
+            } catch (IOException | DirectoryIteratorException e) {
+                AtlantisLogger.debug("Could not delete the old temporary files in {}: {}", directory, e.toString());
+            }
+        }
+    }
+
+    /**
+     * Writes a file through a temporary file of its own next to it, so that the file is never partly written, also if
+     * two servers share the folder. A file that has the content already is not touched.
      *
      * @param target the file to write
      * @param content the content, written in UTF-8
      * @throws IOException if the file cannot be written
      */
     private static void writeAtomically(Path target, String content) throws IOException {
-        var temporary = target.resolveSibling(target.getFileName() + TEMPORARY_SUFFIX);
+        var bytes = content.getBytes(StandardCharsets.UTF_8);
+        if (Files.isRegularFile(target) && Arrays.equals(Files.readAllBytes(target), bytes)) {
+            return;
+        }
+
+        var temporary = target.resolveSibling(target.getFileName() + "." + UUID.randomUUID() + TEMPORARY_SUFFIX);
         try {
-            Files.writeString(temporary, content, StandardCharsets.UTF_8);
-            Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } catch (IOException e) {
+            Files.write(temporary, bytes);
+
+            try {
+                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
             Files.deleteIfExists(temporary);
-            throw e;
         }
     }
 

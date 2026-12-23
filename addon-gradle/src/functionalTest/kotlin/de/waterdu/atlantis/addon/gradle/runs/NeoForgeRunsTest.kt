@@ -183,6 +183,61 @@ class NeoForgeRunsTest {
         assertFalse("javaagent" in off.getValue("jvm"), "without hotswap the server loads no agent: $off")
         assertFalse("hotswap" in off.getValue("jvm"), "without hotswap the server turns no hotswap on: $off")
         assertFalse("extractAtlantisAgent" in off.getValue("before"), "without hotswap no agent is extracted: $off")
+
+        build.build = "addon { hotswap { jbr = true } }"
+        build.settings += """
+            |
+            |gradle.projectsEvaluated {
+            |    val launcher = rootProject.project(":addon-runs-neoforge").tasks.named("runAddonServerNeoforgeCobblemon", JavaExec::class.java).get().javaLauncher.get().metadata
+            |    println("PROBE-JBR vendor=" + launcher.vendor + " java=" + launcher.languageVersion)
+            |}
+            """.trimMargin()
+        val jbr = build.run("help").output
+        assertTrue("-XX:+AllowEnhancedClassRedefinition" in probes(jbr).getValue("addonServerNeoforgeCobblemon").getValue("jvm").split('|'), "with jbr the server allows enhanced class redefinition: $jbr")
+        assertTrue("PROBE-JBR vendor=JetBrains java=21" in jbr, "with jbr the server task runs on a JetBrains Runtime: $jbr")
+    }
+
+    /**
+     * Checks that a broken build script of the addon fails with its own error, and not with one of the hidden project,
+     * also when Gradle applies the hidden project's plugin before it evaluates the addon project.
+     */
+    @Test
+    fun aBrokenAddonBuildScriptGivesItsOwnError() {
+        val build = neoForgeBuild("neoforge-broken-addon")
+        build.settings = selecting("cell(Platform.NEOFORGE, Integration.NONE)") + """
+            |
+            |gradle.allprojects {
+            |    tasks.withType(JavaExec::class.java).configureEach { }
+            |}
+            """.trimMargin()
+        build.build = "throw GradleException(\"the script of the addon is broken\")"
+
+        val output = build.fail("help", "--continue").output
+
+        assertTrue("the script of the addon is broken" in output, output)
+        assertFalse("The hidden NeoForge run project" in output, "the hidden project adds no error of its own: $output")
+    }
+
+    /**
+     * Checks that `addon.pixelmon.jar` puts the local jar into the `mods` folders of a Pixelmon cell, that nothing
+     * downloads Pixelmon, and that a file that does not exist fails with the name of the property.
+     */
+    @Test
+    fun aLocalPixelmonJarReplacesTheDownload() {
+        val build = neoForgeBuild("neoforge-pixelmon-override")
+        build.settings = selecting("cell(Platform.NEOFORGE, Integration.PIXELMON)")
+        build.properties = "addon.pixelmon.jar=libs/MyPixelmon.jar"
+        build.files["libs/MyPixelmon.jar"] = "a local Pixelmon"
+
+        build.run("prepareAddonRunNeoforgePixelmon")
+
+        listOf("server", "client").forEach { side ->
+            assertEquals(setOf("atlantis-10.0.0+1.21.1.jar", "MyPixelmon.jar"), build.dir.resolve("run/neoforge-pixelmon/$side/mods").list()?.toSet(), "the $side gets the local jar")
+        }
+
+        build.files.remove("libs/MyPixelmon.jar")
+        val missing = build.fail("prepareAddonRunNeoforgePixelmon").output
+        assertTrue(Regex("The Gradle property addon\\.pixelmon\\.jar names .*MyPixelmon\\.jar, which does not exist") in missing, missing)
     }
 
     /**

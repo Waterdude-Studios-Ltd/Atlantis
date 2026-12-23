@@ -165,6 +165,7 @@ afterEvaluate {
 val addonEarlyFixture = configurations.named("addonEarlyFixture")
 val addonRefusedFixture = configurations.named("addonRefusedFixture")
 val addonClientFixture = configurations.named("addonClientFixture")
+val addonLeftoutFixture = configurations.named("addonLeftoutFixture")
 val addonFailedFixture = configurations.named("addonFailedFixture")
 val addonFailedRegistryFixture = configurations.named("addonFailedRegistryFixture")
 
@@ -183,8 +184,9 @@ tasks.withType<JavaExec>().matching { it.name == "runGameTest" }.configureEach {
     val earlyFixture = addonEarlyFixture.get()
     val refusedFixture = addonRefusedFixture.get()
     val clientFixture = addonClientFixture.get()
+    val leftoutFixture = addonLeftoutFixture.get()
     val failedFixture = addonFailedFixture.get()
-    dependsOn(earlyFixture, refusedFixture, clientFixture, failedFixture)
+    dependsOn(earlyFixture, refusedFixture, clientFixture, leftoutFixture, failedFixture)
     jvmArgumentProviders.add(CommandLineArgumentProvider {
         listOf(
             "-Datlantis.trident.dev=" + earlyFixture.files.joinToString(File.pathSeparator),
@@ -196,7 +198,7 @@ tasks.withType<JavaExec>().matching { it.name == "runGameTest" }.configureEach {
     doFirst {
         runDir.get().asFile.let { dir ->
             listOf("config", "world", "ops.json", CLASS_LOAD_LOG).forEach { dir.resolve(it).deleteRecursively() }
-            listOf(refusedFixture, clientFixture, failedFixture).forEach { fixture ->
+            listOf(refusedFixture, clientFixture, leftoutFixture, failedFixture).forEach { fixture ->
                 fixture.files.forEach { jar -> jar.copyTo(dir.resolve("config/atlantis/trident/${jar.name}")) }
             }
         }

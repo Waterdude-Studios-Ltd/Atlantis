@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.addon.gradle.runs
 
+import de.waterdu.atlantis.addon.gradle.remote.Downloads
 import groovy.json.JsonSlurper
 import org.gradle.api.GradleException
 import org.gradle.testfixtures.ProjectBuilder
@@ -127,7 +128,10 @@ class PrepareAddonRunTest {
             clientMods.from(clientMod)
         }
         assertFalse(Files.isSameFile(kept.toPath(), server.resolve("mods/kept.jar").toPath()), "the mod is a copy")
-        assertEquals(1, Files.getAttribute(server.resolve("mods/kept.jar").toPath(), "unix:nlink"), "the copy has one link")
+        if ("unix" in dir.toPath().fileSystem.supportedFileAttributeViews()) {
+            assertEquals(1, Files.getAttribute(server.resolve("mods/kept.jar").toPath(), "unix:nlink"), "the copy has one link")
+        }
+
         assertTrue(server.resolve("plugins/Plugin.jar").isFile)
         assertTrue(client.resolve("mods/client-mod.jar").isFile)
         server.resolve("mods/own.jar").writeText("the author's mod")
@@ -215,11 +219,32 @@ class PrepareAddonRunTest {
         val source = jar("Pixelmon-source.jar")
 
         prepare(cell) {
-            downloads.add(RunDownload(source.toURI().toString(), "Pixelmon.jar", Side.CLIENT, "mods", IntegrationArtifacts.PIXELMON_JAR_PROPERTY))
+            downloads.add(RunDownload(source.toURI().toString(), "Pixelmon.jar", Side.CLIENT, "mods", IntegrationArtifacts.PIXELMON_JAR_PROPERTY, null))
         }
 
         assertTrue(dir.resolve("cache/Pixelmon.jar").isFile)
         assertTrue(Files.isSameFile(dir.resolve("cache/Pixelmon.jar").toPath(), dir.resolve(RunFolders.client(cell)).resolve("mods/Pixelmon.jar").toPath()))
+        assertFalse(dir.resolve(RunFolders.server(cell)).resolve("mods/Pixelmon.jar").exists())
+    }
+
+    /**
+     * Checks that a download with a known SHA-256 is refused if it has another one, with both hashes and the property for
+     * a local file in the error, and that nothing reaches the game folder.
+     */
+    @Test
+    fun aDownloadWithAnotherHashIsRefused() {
+        val cell = Cell(Platform.NEOFORGE, Integration.PIXELMON)
+        val source = jar("Pixelmon-source.jar")
+        val expected = "0".repeat(64)
+
+        val failure = assertThrows(GradleException::class.java) {
+            prepare(cell) {
+                downloads.add(RunDownload(source.toURI().toString(), "Pixelmon.jar", Side.SERVER, "mods", IntegrationArtifacts.PIXELMON_JAR_PROPERTY, expected))
+            }
+        }
+
+        listOf("Pixelmon-source.jar", expected, Downloads.sha256(source), "addon.pixelmon.jar").forEach { assertTrue(it in failure.message.orEmpty(), failure.message) }
+        assertFalse(dir.resolve("cache/Pixelmon.jar").exists())
         assertFalse(dir.resolve(RunFolders.server(cell)).resolve("mods/Pixelmon.jar").exists())
     }
 
@@ -239,6 +264,33 @@ class PrepareAddonRunTest {
         }
 
         assertEquals("The Gradle property addon.pixelmon.jar names ${missing.path}, which does not exist.", failure.message)
+    }
+
+    /**
+     * Checks that the local jar of `addon.arclight.jar` seeds the loader of an Arclight cell without a download of the
+     * Arclight jar. The installer that the jar names is in the server folder already, so nothing else is downloaded.
+     */
+    @Test
+    fun aLocalArclightJarIsNotDownloaded() {
+        val cell = Cell(Platform.ARCLIGHT_NEOFORGE, Integration.NONE)
+        val installer = dir.resolve(RunFolders.server(cell)).resolve("neoforge-1-installer.jar").apply { parentFile.mkdirs() }.apply { writeText("installer") }
+        val arclightJar = dir.resolve("arclight.jar")
+        ZipOutputStream(arclightJar.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("META-INF/installer.json"))
+            zip.write("""{"installer": {"neoforge": "1", "neoforgeHash": "${Downloads.sha1(installer)}"}}""".toByteArray())
+            zip.closeEntry()
+        }
+
+        prepare(cell) {
+            arclight.set(ArclightDownload("http://127.0.0.1:1/arclight.jar", "cached.jar", "neoforge", null))
+            overrides.put(IntegrationArtifacts.ARCLIGHT_JAR_PROPERTY, arclightJar)
+        }
+
+        assertFalse(dir.resolve("cache/cached.jar").exists())
+        val failure = assertThrows(GradleException::class.java) {
+            prepare(cell) { arclight.set(ArclightDownload("http://127.0.0.1:1/arclight.jar", "cached.jar", "neoforge", null)) }
+        }
+        assertTrue("set the Gradle property addon.arclight.jar to its path" in failure.message.orEmpty(), failure.message)
     }
 
     /**

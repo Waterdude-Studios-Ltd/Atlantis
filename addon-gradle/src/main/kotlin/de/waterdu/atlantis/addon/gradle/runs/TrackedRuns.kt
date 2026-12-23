@@ -77,11 +77,10 @@ class TrackedRuns private constructor(private val file: File, private val hashes
      *
      * @param folder the `.idea/runConfigurations` folder
      * @param expected the file names of the run configurations of the selected cells
-     * @return each run configuration that is no longer expected and exists, with `true` if it was deleted and `false`
-     *     if it changed and stays
+     * @return each run configuration that is no longer expected and exists, with what happened to it
      */
-    fun removeStale(folder: File, expected: Set<String>): List<Pair<File, Boolean>> {
-        val stale = mutableListOf<Pair<File, Boolean>>()
+    fun removeStale(folder: File, expected: Set<String>): List<Pair<File, StaleRun>> {
+        val stale = mutableListOf<Pair<File, StaleRun>>()
         hashes.toMap().forEach { (name, recorded) ->
             val run = GenerateAddonIdeaRuns.exactFile(folder, name)
             val unchanged = run != null && matches(run, recorded)
@@ -96,7 +95,11 @@ class TrackedRuns private constructor(private val file: File, private val hashes
                         run.delete()
                     }
 
-                    stale += run to unchanged
+                    stale += run to when {
+                        unchanged -> StaleRun.DELETED
+                        recorded == EXPECTED -> StaleRun.KEPT_UNKNOWN
+                        else -> StaleRun.KEPT_CHANGED
+                    }
                 }
             }
         }
@@ -121,6 +124,28 @@ class TrackedRuns private constructor(private val file: File, private val hashes
      */
     private fun matches(run: File, recorded: String): Boolean =
         recorded != EXPECTED && run.isFile && (recorded == hash(run) || recorded == bytesHash(run.readBytes()))
+
+    /**
+     * What [removeStale] did with a run configuration that is no longer expected.
+     */
+    enum class StaleRun {
+
+        /**
+         * It was deleted, because it did not change.
+         */
+        DELETED,
+
+        /**
+         * It stays, because it changed.
+         */
+        KEPT_CHANGED,
+
+        /**
+         * It stays, because the sync that wrote it ended before the plugin recorded its content, so nothing tells if it
+         * changed.
+         */
+        KEPT_UNKNOWN
+    }
 
     companion object {
 

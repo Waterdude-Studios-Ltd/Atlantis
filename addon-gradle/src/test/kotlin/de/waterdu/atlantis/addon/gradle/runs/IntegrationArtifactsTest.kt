@@ -40,7 +40,7 @@ class IntegrationArtifactsTest {
         assertEquals(listOf(Module(UNIVERSAL), Module(FABRIC_API), Module(COBBLEMON_FABRIC)), of(Cell(Platform.FABRIC, Integration.COBBLEMON), Side.SERVER).mods)
         assertEquals(listOf(Module(UNIVERSAL), Module(FABRIC_API), Module(COBBLEMON_FABRIC)), of(Cell(Platform.FABRIC, Integration.COBBLEMON), Side.CLIENT).mods)
 
-        val pixelmon = Download(PIXELMON_URL, "Pixelmon-1.21.1-9.4.2-universal.jar", IntegrationArtifacts.PIXELMON_JAR_PROPERTY)
+        val pixelmon = Download(PIXELMON_URL, "Pixelmon-1.21.1-9.4.2-universal.jar", "addon.pixelmon.jar", versions.checksums.pixelmon)
         assertEquals(listOf(Module(UNIVERSAL), pixelmon), of(Cell(Platform.NEOFORGE, Integration.PIXELMON), Side.SERVER).mods)
         assertEquals(listOf(Module(UNIVERSAL), pixelmon), of(Cell(Platform.ARCLIGHT_NEOFORGE, Integration.PIXELMON), Side.CLIENT).mods)
         assertEquals(listOf(Module(UNIVERSAL), Module(COBBLEMON_NEOFORGE), Module(KOTLIN_FOR_FORGE)), of(Cell(Platform.NEOFORGE, Integration.COBBLEMON), Side.CLIENT).mods)
@@ -48,8 +48,8 @@ class IntegrationArtifactsTest {
         val vault = of(Cell(Platform.ARCLIGHT_FABRIC, Integration.VAULT), Side.SERVER)
         assertEquals(listOf(Module(UNIVERSAL), Module(FABRIC_API)), vault.mods)
         val plugins = listOf(
-            Download("https://github.com/MilkBowl/Vault/releases/download/1.7.3/Vault.jar", "Vault-1.7.3.jar", null),
-            Download("https://github.com/EssentialsX/Essentials/releases/download/2.21.2/EssentialsX-2.21.2.jar", "EssentialsX-2.21.2.jar", null)
+            Download("https://github.com/MilkBowl/Vault/releases/download/1.7.3/Vault.jar", "Vault-1.7.3.jar", "addon.vault.jar", versions.checksums.vault),
+            Download("https://github.com/EssentialsX/Essentials/releases/download/2.21.2/EssentialsX-2.21.2.jar", "EssentialsX-2.21.2.jar", "addon.essentialsx.jar", versions.checksums.essentialsx)
         )
         assertEquals(plugins, vault.plugins)
         assertEquals(CellArtifacts(emptyList(), emptyList()), of(Cell(Platform.ARCLIGHT_FABRIC, Integration.VAULT), Side.CLIENT))
@@ -66,8 +66,8 @@ class IntegrationArtifactsTest {
 
         listOf(Cell(Platform.NEOFORGE, Integration.PIXELMON), Cell(Platform.ARCLIGHT_NEOFORGE, Integration.PIXELMON)).forEach { cell ->
             Side.entries.forEach { side ->
-                val mods = IntegrationArtifacts.of(cell, side, versions, pixelmonJar = jar).mods
-                assertTrue(Local(jar) in mods, "$cell $side uses the local Pixelmon jar")
+                val mods = IntegrationArtifacts.of(cell, side, versions, localJars = mapOf("addon.pixelmon.jar" to jar)).mods
+                assertTrue(Local(jar, "addon.pixelmon.jar") in mods, "$cell $side uses the local Pixelmon jar")
                 assertFalse(mods.any { it is Download }, "$cell $side downloads nothing")
             }
         }
@@ -107,6 +107,29 @@ class IntegrationArtifactsTest {
             assertEquals(name in both, IntegrationArtifacts.isOnClassPath(name, Side.SERVER), "$name server")
             assertEquals(name in both || name in clientOnly, IntegrationArtifacts.isOnClassPath(name, Side.CLIENT), "$name client")
         }
+    }
+
+    /**
+     * Checks that `addon.vault.jar` and `addon.essentialsx.jar` replace the downloads of the plugins, each on its own.
+     */
+    @Test
+    fun aLocalPluginReplacesItsDownload() {
+        val jar = File("/libs/Vault.jar")
+
+        val plugins = IntegrationArtifacts.of(Cell(Platform.ARCLIGHT_NEOFORGE, Integration.VAULT), Side.SERVER, versions, localJars = mapOf("addon.vault.jar" to jar)).plugins
+
+        assertEquals(Local(jar, "addon.vault.jar"), plugins.first())
+        assertEquals("addon.essentialsx.jar", (plugins.last() as Download).overrideProperty)
+    }
+
+    /**
+     * Checks that each Arclight cell gets the SHA-256 of the jar of its own loader.
+     */
+    @Test
+    fun arclightHasTheChecksumOfItsLoader() {
+        assertEquals(versions.checksums.arclightNeoforge, IntegrationArtifacts.arclight(Cell(Platform.ARCLIGHT_NEOFORGE, Integration.NONE), versions)?.sha256)
+        assertEquals(versions.checksums.arclightFabric, IntegrationArtifacts.arclight(Cell(Platform.ARCLIGHT_FABRIC, Integration.NONE), versions)?.sha256)
+        assertTrue(versions.checksums.arclightNeoforge != versions.checksums.arclightFabric)
     }
 
     /**

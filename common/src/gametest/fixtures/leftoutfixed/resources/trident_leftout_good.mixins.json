@@ -1,0 +1,7 @@
+{
+  "parent": "trident_leftout_base.json",
+  "package": "de.waterdu.tridentleftout.mixin",
+  "mixins": [
+    "ServerWatchdogMixin"
+  ]
+}

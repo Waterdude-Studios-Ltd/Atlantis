@@ -81,7 +81,8 @@ class UpdateCheckerTest {
     }
 
     /**
-     * Checks each status branch of the NeoForge algorithm.
+     * Checks each status branch of the NeoForge algorithm, and that a version with any qualifier is older than its
+     * release.
      *
      * @param recommended the recommended version, or an empty string for none
      * @param latest the latest version, or an empty string for none
@@ -102,6 +103,10 @@ class UpdateCheckerTest {
             "'', '', 1.0.0, BETA, ''",
             "'', 1.0.0, 1.0.0-beta.1, BETA_OUTDATED, 1.0.0",
             "1.0, '', 1.0.0, UP_TO_DATE, ''",
+            "10.0.0, 10.0.0, 10.0.0-dev, OUTDATED, 10.0.0",
+            "'', 10.0.0-dev.2, 10.0.0-dev.1, BETA_OUTDATED, 10.0.0-dev.2",
+            "10.0.0, 10.1.0-dev, 10.0.0, UP_TO_DATE, ''",
+            "10.0.0, '', 10.0.0+1.21.1, UP_TO_DATE, ''",
     })
     void evaluatesLikeNeoForge(String recommended, String latest, String current, VersionStatus status, String target) {
         var promos = new HashMap<String, String>();

@@ -59,6 +59,47 @@ class FabricRunsTest {
     }
 
     /**
+     * Checks that with `jbr`, the server run of Fabric × None allows enhanced class redefinition and its task runs on a
+     * JetBrains Runtime.
+     */
+    @Test
+    fun theDevServerCanUseAJetBrainsRuntime() {
+        val build = AddonBuild("fabric-none-jbr")
+        build.build = """
+            |addon { hotswap { jbr = true } }
+            |
+            |gradle.projectsEvaluated {
+            |    val launcher = tasks.named<JavaExec>("$SERVER_TASK").get().javaLauncher.get().metadata
+            |    println("PROBE-JBR vendor=" + launcher.vendor + " java=" + launcher.languageVersion)
+            |    println("PROBE-VM " + project.extensions.getByType(net.fabricmc.loom.api.LoomGradleExtensionAPI::class.java).runs.getByName("addonServerFabricNone").vmArgs.joinToString("|"))
+            |}
+            """.trimMargin()
+
+        val output = build.run("help").output
+
+        assertTrue("PROBE-JBR vendor=JetBrains java=21" in output, "the task runs on a JetBrains Runtime: $output")
+        val vmArgs = output.lines().first { it.startsWith("PROBE-VM ") }.removePrefix("PROBE-VM ").split('|')
+        assertTrue("-XX:+AllowEnhancedClassRedefinition" in vmArgs, "$vmArgs")
+    }
+
+    /**
+     * Checks that without hotswap, the server run of Fabric × None still loads the dev addon, but gets no agent and no
+     * argument that turns hotswap or the file watcher on.
+     */
+    @Test
+    fun theDevServerHasNoAgentWithoutHotswap() {
+        val build = AddonBuild("fabric-none-no-hotswap")
+        build.build = "addon { hotswap { enabled = false } }"
+
+        build.run("help", "-Didea.sync.active=true")
+
+        val vmArgs = arguments(option(build.dir.resolve(RUN_CONFIGURATIONS).resolve(SERVER_XML).readText(), "VM_PARAMETERS"))
+        assertTrue(vmArgs.any { it.startsWith("-Datlantis.trident.dev=") }, "the server loads the dev addon: $vmArgs")
+        assertFalse(vmArgs.any { it.startsWith("-javaagent:") }, "the server loads no agent: $vmArgs")
+        assertFalse(vmArgs.any { it.startsWith("-Datlantis.trident.hotswap") || it == "-Datlantis.trident.watch=true" }, "the server turns no hotswap on: $vmArgs")
+    }
+
+    /**
      * Checks that the Fabric dev client runs on the `addonRunClient` source set and loads the addon as the dev addon
      * from the output folders of `main` and `client` and the folder of the list of client classes, with Trident's file
      * watcher off, and that the client run builds the client classes and their list first.

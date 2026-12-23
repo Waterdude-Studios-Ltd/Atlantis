@@ -33,7 +33,9 @@ import java.util.TreeMap
  * which [Result.dynamic] reports.
  *
  * In the body of a lambda, a value that the lambda captures is followed to the method that makes the lambda, so the rules
- * above hold for that method. A node that the lambda gets when it is called is a dynamic site.
+ * above hold for that method. A node that the lambda gets when it is called is a dynamic site. So is a constant that a
+ * local function of Kotlin captures, because the compiler passes it as a parameter: write the constant in the function, or
+ * make it a `const val`.
  */
 class PermissionScanner {
 

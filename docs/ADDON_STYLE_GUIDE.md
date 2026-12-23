@@ -361,12 +361,15 @@ addonRuns {
   as `addon_Server__Fabric__None_.xml`.
 - When you remove a cell from the selection, the next IDE sync deletes the run configurations that the plugin and Loom
   wrote for it, if you did not change them. A run configuration that you changed in IntelliJ, or made yourself, stays.
+  One thing always comes back: the Gradle step before launch that prepares the cell. The run needs it, so the sync adds
+  it again if you delete it.
   The plugin keeps its record in `.gradle/addon-runs/`, so `clean` does not reset it.
 - Before 10.0.0, the Fabric runs used `run/server` and `run/client`. To keep that world and its configs, move
   `run/server` to `run/fabric-none/server` and `run/client` to `run/fabric-none/client` before the first run.
 - Each cell has its own game folders, `run/<cell>/server` and `run/<cell>/client`, such as `run/neoforge-cobblemon/`.
   Cells with the same client share its folder: Arclight NeoForge × Cobblemon uses `run/neoforge-cobblemon/client`, and
-  the Vault cells use the client folder of their loader with no integration.
+  the Vault cells use the client folder of their loader with no integration. If your `extraMods` differ between two such
+  cells, do not prepare or start one while the client of the other runs: the prepare changes the shared `mods/`.
 - `prepareAddonRun<Cell>` runs before each run. It writes `eula.txt`, the ports, offline mode and RCON in
   `server.properties`, the jars of the cell in `mods/` and `plugins/`, and the first-run keys in the client's
   `options.txt`, so that no accessibility screen stops the client. Your own lines in the two files stay. It removes only
@@ -433,8 +436,13 @@ addonRuns {
   no battle was tested.
 - Pixelmon (401 MB), the Arclight jars, Vault and EssentialsX download once into
   `~/.gradle/caches/atlantis/addon-runs/`. The Gradle property `addon.pixelmon.jar` names a local Pixelmon jar to use
-  instead. The Arclight jar has no local override: `addon.arclightRelease` and `addon.arclightBuild` select another
-  release.
+  instead, and `addon.arclight.jar` a local Arclight server jar, for example when GitHub does not answer. Both paths are
+  relative to the root project. `addon.arclight.jar` applies to each Arclight cell, and the jars for NeoForge and Fabric
+  differ, so run only the cells of its loader while it is set. `addon.vault.jar` and `addon.essentialsx.jar` do the same
+  for the two plugins. `addon.arclightRelease` and `addon.arclightBuild` select another release.
+- Atlantis pins the SHA-256 of these files for its default versions. The prepare checks each download and each file in the
+  cache, and downloads a wrong file once more. If it is wrong again, the prepare fails and names both hashes. A local
+  file, or a file whose version you set with a Gradle property, is not checked, and the log says so.
 - The runs set no heap limit, so each JVM gets the default of the JVM, a quarter of the memory. Pixelmon can need more,
   for example on a computer with 8 GB. Set it in `build.gradle.kts`:
   ```kotlin
@@ -483,7 +491,8 @@ addonRuns {
   ```
 - A cell does not install an extra mod whose module it installs itself, such as Cobblemon in a Cobblemon cell, and the
   build logs a warning that names the Gradle property that sets the version of that module, such as
-  `addon.cobblemon`.
+  `addon.cobblemon`. It does not see a mod that is there only as a dependency of another one, so do not add such a mod: it
+  would load twice.
 - On Fabric × None, the server and the client are separate: an extra mod that the addon has only on `modClient…`
   goes into the `mods/` of the server.
 - On Fabric × None, a mod on the run class path of the addon (`modLocalRuntime`) reaches the runs as before, and the
@@ -821,14 +830,15 @@ Each entry has four methods. Each takes `Placeholder.Value...` and gives a new `
 - The prefix sets the color of a message. Do not start the text with a color, such as `<red>`, for that.
 - `article()` gives a form with the article in front of the text. `plural(count)` gives a form with the plural after
   the text when `count` is not 1, and `plural(boolean)` when the value is `true`. A form has the same four methods, and
-  the two calls chain: `Strings.Time.Day.plural(days).format(Placeholders.COUNT.with(days))`.
+  the two calls chain: `Strings.Shop.Item.article().plural(count).format(Placeholders.COUNT.with(count))`.
 - An entry is a value. Code can pick an entry and pass it on, such as one entry for each kind of venue.
 - Before Atlantis reads the lang file, and in unit tests, an entry gives its default.
 - `placeholders()` gives the names of the placeholders of the default text. A test that checks one text uses it.
 
 Owners change the texts in `config/<id>/lang.toml`. Atlantis writes that file each time that it loads the texts, with
 every text, a `Placeholders:` comment above each text that has placeholders, and a `Default:` comment above each text
-that the owner changed. A text that the owner did not change gets the new default after an update.
+that the owner changed. This comment is the default as a TOML value, with its article and plural, so the owner can copy
+it. A text that the owner did not change gets the new default after an update.
 
 A hotswap or a reload that adds or removes a text is refused: restart the server. A changed default applies at once
 (see [Trident hotswapping](TRIDENT_HOTSWAPPING.md)). A change of the order of the texts also changes the order of the
@@ -2195,6 +2205,8 @@ A hotswap or reload that changes the messages or the synced values of an addon i
   owner, so `party.remove(pokemon)` and then `pokemon.spawn(...)` releases it. Call them on the server thread.
   `spawn(...)` gives `null` when the level refuses the entity. In a `POKEMON_EVOLVE_PRE` listener, spawn it one tick
   later, because Pixelmon takes the entity that it knew out of the world after the listeners.
+- **`add(...)` does not move a Pokémon.** Remove it from its old storage first, such as `party.remove(pokemon)` and then
+  `pc.add(pokemon)`. Without the removal, both storages save it, so the player has it twice.
 - **Store a Pokémon as `StoredPokemon`**, in configs and in data files: `StoredPokemon.of(pokemon)`, `actual()`, and
   `set(pokemon)` after a change. It keeps the saved data also while the mod cannot read it, for example because a data
   pack with its species is missing. Then `isReadable()` is `false` and `actual()` gives a placeholder, which is never
@@ -2450,8 +2462,18 @@ Use events first. If you need a mixin:
   - a config whose values the locator fails to check, such as a `minVersion` with a part above 32767
   - a config that the locator cannot read or copy
 
-  Such a config applies only to classes that load after mods are constructed: for an earlier target, Mixin fails with
-  "loaded too early".
+  Such a config applies only to classes that load after mods are constructed, or not at all: for an earlier target,
+  Mixin fails with "loaded too early". A config that Mixin cannot create, for example because the jar does not have it or
+  its JSON is not valid, is left out with an error that names the addon, the config and the cause. The other configs and
+  the game still load.
+- With `"required": true`, a mixin of the config that cannot apply at the launch (its class is missing or not valid, its
+  target loaded too early, or a required injector fails) stops the game with Mixin's error, on both loaders, as for a
+  mod. Use it for an addon that cannot work without its mixins. With `false`, the game starts without that mixin, and
+  only Mixin's error is in the log. Use it only for mixins that the addon can miss. In both cases, a target that does
+  not exist gives only a warning of Mixin, and a runtime load, reload or hotswap refuses a mixin class that is missing or
+  not valid.
+- Put the ID of the addon in the name of each config, such as `example.mixins.json` for `example`. If two addons, or an
+  addon and a mod, use one name, only one of the configs applies.
 - Use `@Accessor` and `@Invoker`. There are no access wideners.
 - Reflection that finds Minecraft members by name breaks on Fabric production, because only references in bytecode
   are remapped.

@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Tests the attachments of {@link ConnectionFrames} and their close.
@@ -102,6 +103,21 @@ class ConnectionFramesTest {
         state.sendAll(List.of(), sink::add);
 
         assertThat(state.sentFrames()).isEqualTo(3);
+    }
+
+    /**
+     * Checks that a frame counts also if its sender throws, and that the frames after it do not go to the sender.
+     */
+    @Test
+    void aFrameCountsAlsoIfTheSenderThrows() {
+        var state = new ConnectionFrames(PacketFlow.CLIENTBOUND);
+        var error = new IllegalStateException("test");
+
+        assertThatThrownBy(() -> state.sendAll(List.of(new byte[]{1}, new byte[]{2}), frame -> {
+            throw error;
+        })).isSameAs(error);
+
+        assertThat(state.sentFrames()).isEqualTo(1);
     }
 
     /**

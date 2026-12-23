@@ -87,7 +87,6 @@ public class NeoForgeProxy extends NeoForgeTridentHost implements ModLoaderDeleg
     private final NeoForgeEventBus modEventBus;
     private final NeoForgeEventBus neoForgeEventBus;
 
-
     /**
      * Creates the proxy with wrappers for the mod event bus and {@link NeoForge#EVENT_BUS}.
      *
