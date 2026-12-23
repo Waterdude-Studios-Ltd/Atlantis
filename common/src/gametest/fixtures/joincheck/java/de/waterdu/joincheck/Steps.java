@@ -54,14 +54,20 @@ public final class Steps {
     public static final String ARENA_SAVED = "arena_saved";
 
     /**
-     * Server: after the crash, the saved player is still the one of that save, and no occasion has the player.
+     * Server: after the crash, the saved player is still the one of that save, in the arena and with the mark of the occasion.
      */
     public static final String ARENA_KEPT = "arena_kept";
 
     /**
-     * Server: after the crash, the player who logged in stands at the recovery position.
+     * Server: after the crash, the player who logged in stands at the recovery position. In a crash cell their occasion waits
+     * for the other member, and in a reopen cell they are in no occasion.
      */
     public static final String RECOVERED = "recovered";
+
+    /**
+     * Server: after the crash, the occasion with a type goes on from its checkpoint, without another start.
+     */
+    public static final String RESUMED = "resumed";
 
     /**
      * Server: after the reconfiguration, the host of the reopened world is in the runtime level and has exactly the items and

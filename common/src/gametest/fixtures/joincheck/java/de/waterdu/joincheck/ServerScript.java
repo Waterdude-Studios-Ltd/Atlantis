@@ -21,6 +21,7 @@ import de.waterdu.atlantis.network.internal.Frames;
 import de.waterdu.atlantis.occasion.Occasion;
 import de.waterdu.atlantis.occasion.OccasionManager;
 import de.waterdu.atlantis.occasion.OccasionMark;
+import de.waterdu.atlantis.occasion.OccasionType;
 import de.waterdu.atlantis.trident.AddonContext;
 import de.waterdu.atlantis.trident.TridentLogger;
 import de.waterdu.atlantis.util.entity.PlayerReference;
@@ -57,7 +58,9 @@ import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ScheduledFuture;
@@ -79,13 +82,16 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *     After one whole tick more, whose end sends the synced values again, it sends {@link JoinReconfigured}, and sets
  *     the value to 9 ({@code synced_after_reconfigure}). At the end it sends
  *     {@link JoinDone} and checks that the player stays connected for the hold time ({@code held}).</li>
- *     <li>In the first run of a crash cell: puts the player into the arena of an occasion ({@code arena}), saves the
- *     world and checks the player file ({@code arena_saved}). The runner then kills the server. In the second run, checks
- *     that the file still has the player in the arena ({@code arena_kept}) and that the login put the player at the
- *     recovery position ({@code recovered}), before the steps for a client with Atlantis.</li>
+ *     <li>In the first run of a crash cell: puts the player and a member who never comes into the arena of an occasion with a
+ *     type ({@code arena}), saves the world and checks the player file ({@code arena_saved}). The runner then kills the
+ *     server. In the second run, checks that the file still has the player in the arena ({@code arena_kept}) and that the
+ *     player waits at the recovery position ({@code recovered}). Then removes the other member, and checks that the occasion
+ *     goes on with the player in the arena ({@code resumed}), before the steps for a client with Atlantis.</li>
  *     <li>In the two runs of a reopen cell: the steps of a crash cell in single player, with the data of the host in
- *     {@code level.dat}. The second run then gives the host items and experience, reconfigures the host as a reconfigure
- *     cell does, and checks that the host has exactly those and is in the runtime level ({@code host_kept}).</li>
+ *     {@code level.dat}. The occasion of the host has no type, so the host stays at the recovery position. An occasion with a
+ *     type and without members resumes at the start. The second run then gives the host items and experience, reconfigures
+ *     the host as a reconfigure cell does, and checks that the host has exactly those and is in the runtime level
+ *     ({@code host_kept}).</li>
  *     <li>For a vanilla client: records the join ({@code vanilla_joined}), and after the hold time checks that
  *     Atlantis sent no frame to the client ({@code nothing_sent}) and that the client is still connected
  *     ({@code held}).</li>
@@ -102,6 +108,10 @@ final class ServerScript {
     private static final int RECOVERY_OFFSET = -200;
     private static final int GIVEN_ITEMS = 3;
     private static final int GIVEN_LEVELS = 5;
+    private static final PlayerReference ABSENT = PlayerReference.get(UUID.fromString("5f0e7c1a-7f0d-4c57-9d5e-0a1b2c3d4e5f"));
+    private static final Duration REJOIN_WINDOW = Duration.ofMinutes(30);
+    private static final String STARTS = "starts";
+    private static final String TICK = "tick";
     private static final String RECONFIGURE_PATH = "reconfigure";
     private static final ResourceKey<Level> STATIC_LEVEL = ResourceKey.create(Registries.DIMENSION, ResourceLocation.fromNamespaceAndPath("atlantis", "example"));
 
@@ -116,6 +126,9 @@ final class ServerScript {
     private @Nullable ScheduledFuture<?> poll;
     private @Nullable ResourceKey<Level> reconfigureLevel;
     private @Nullable String given;
+    private @Nullable OccasionType match;
+    private @Nullable Occasion resumed;
+    private boolean timeKept;
     private long loggedInAt;
     private boolean valueSet;
     private boolean reconfigured;
@@ -150,6 +163,10 @@ final class ServerScript {
 
         Mods.modLoader().event(UEvent.LOG_IN).listen(script::onLogIn);
         Mods.modLoader().event(UEvent.LOG_OUT).listen(script::onLogOut);
+
+        if (kind.crashes()) {
+            script.match = OccasionType.register(JoinCheck.ID + ":match", script::buildMatch);
+        }
 
         if (kind == CellKind.VANILLA_CLIENT || kind == CellKind.CRASH || kind == CellKind.REOPEN) {
             return;
@@ -202,6 +219,26 @@ final class ServerScript {
     }
 
     /**
+     * Adds the moment of the occasion with a type. It counts its starts and its ticks in the data of the occasion, so that the
+     * {@code onResume} can compare the time that Atlantis restored.
+     *
+     * @param builder the builder
+     * @param data the data of the occasion
+     */
+    private void buildMatch(Occasion.Builder builder, CompoundTag data) {
+        var server = Objects.requireNonNull(ServerUtils.server(), "server");
+        builder.recoveryPosition(ServerScript.position(server, RECOVERY_OFFSET)).rejoinWindow(REJOIN_WINDOW)
+                .newMoment("fight").startPosition(ServerScript.position(server, ARENA_OFFSET))
+                .onStart(moment -> data.putInt(STARTS, data.getInt(STARTS) + 1))
+                .onTick((tick, moment) -> data.putLong(TICK, tick))
+                .onResume(moment -> {
+                    this.resumed = moment.occasion();
+                    this.timeKept = moment.currentTick() > 0 && moment.currentTick() == data.getLong(TICK);
+                })
+                .build();
+    }
+
+    /**
      * Makes a floor at the arena and at the recovery position, builds an occasion with them, moves the player to its start,
      * and continues with {@link #saveArena()} after the next tick.
      *
@@ -213,8 +250,13 @@ final class ServerScript {
         ServerScript.buildFloor(player.server, arena);
         ServerScript.buildFloor(player.server, recovery);
 
-        var occasion = Occasion.builder().recoveryPosition(recovery).newMoment().startPosition(arena).build().build();
+        var typed = Objects.requireNonNull(this.match, "match").start(new CompoundTag());
+        var occasion = this.kind == CellKind.CRASH ? typed : Occasion.builder().recoveryPosition(recovery).newMoment().startPosition(arena).build().build();
         occasion.addMembers(player);
+        if (occasion == typed) {
+            occasion.addMembers(ABSENT);
+        }
+
         occasion.teleportAllToStart();
 
         if (this.verdict.record(Steps.ARENA, occasion.isMember(player) && ServerScript.isAt(player.position(), arena), "The player is at " + player.position() + ", and the arena is at " + ServerScript.describe(arena))) {
@@ -253,8 +295,9 @@ final class ServerScript {
     }
 
     /**
-     * Checks after the crash that the login put the player at the recovery position. Then starts the steps for a client with
-     * Atlantis. Runs on the server thread.
+     * Checks after the crash that the login put the player at the recovery position, and that their occasion waits for the
+     * other member in a crash cell. Then removes that member, so that the occasion resumes at the next tick. Runs on the
+     * server thread.
      */
     private void checkRecovery() {
         var player = this.player();
@@ -263,8 +306,38 @@ final class ServerScript {
         }
 
         var recovery = ServerScript.position(player.server, RECOVERY_OFFSET);
-        var recovered = !OccasionManager.isIn(PlayerReference.get(player)) && ServerScript.isAt(player.position(), recovery);
-        if (this.verdict.record(Steps.RECOVERED, recovered, "The player is at " + player.position() + ", and the recovery position is at " + ServerScript.describe(recovery))) {
+        var occasion = OccasionManager.getFor(PlayerReference.get(player));
+        var waits = occasion != null && occasion.waiting();
+        var expected = this.kind == CellKind.CRASHED ? waits : occasion == null;
+        var recovered = expected && ServerScript.isAt(player.position(), recovery);
+        if (!this.verdict.record(Steps.RECOVERED, recovered, "The player is at " + player.position() + " and " + (occasion == null ? "in no occasion" : waits ? "waits" : "in an occasion that runs") + ", and the recovery position is at " + ServerScript.describe(recovery))) {
+            return;
+        }
+
+        if (occasion != null) {
+            occasion.removeMember(ABSENT);
+        }
+
+        this.afterNextTick(player.server, this::checkResumed);
+    }
+
+    /**
+     * Checks after the crash that the occasion with a type goes on from its checkpoint: its {@code onResume} ran, its
+     * {@code onStart} did not run again, and its time went on from the one that the first run saved. In a crash cell, the
+     * player must be in the arena again. Then starts the steps for a client with Atlantis. Runs on the server thread.
+     */
+    private void checkResumed() {
+        var player = this.player();
+        if (player == null || !this.verdict.isRunning()) {
+            return;
+        }
+
+        var occasion = this.resumed;
+        var starts = occasion == null ? 0 : occasion.data().getInt(STARTS);
+        var runs = occasion != null && !occasion.waiting() && starts == 1 && this.timeKept;
+        var inPlace = this.kind != CellKind.CRASHED || occasion != null && occasion.isMember(player) && ServerScript.isAt(player.position(), ServerScript.position(player.server, ARENA_OFFSET));
+        var detail = occasion == null ? "No occasion resumed" : "The occasion is at tick " + occasion.currentTick() + ", its time was " + (this.timeKept ? "" : "not ") + "kept, it had " + starts + " starts, and the player is at " + player.position();
+        if (this.verdict.record(Steps.RESUMED, runs && inPlace, detail)) {
             this.poll = this.pollOnServer(this::handshake);
         }
     }

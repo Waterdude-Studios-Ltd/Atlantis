@@ -90,13 +90,24 @@ public final class OccasionListeners {
     }
 
     /**
-     * Ticks all occasions after each server tick.
+     * Ticks all occasions after each server tick, then saves the checkpoints that are due, also if an occasion threw.
+     * Does nothing in the tick in which the server is told to stop: when the host of a single-player world leaves, the timeout
+     * of a moment must not remove them from an occasion that goes on at the next start.
      *
      * @param event the server tick event
      * @return {@link InteractionResult#PASS}
      */
     public InteractionResult onTick(ServerTickEventPayload.Post event) {
-        OccasionManager.tick();
+        if (!event.server().isRunning()) {
+            return InteractionResult.PASS;
+        }
+
+        try {
+            OccasionManager.tick();
+        } finally {
+            OccasionCheckpoints.tick();
+        }
+
         return InteractionResult.PASS;
     }
 }

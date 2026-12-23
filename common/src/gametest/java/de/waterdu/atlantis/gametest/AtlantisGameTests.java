@@ -26,6 +26,7 @@ import de.waterdu.atlantis.gametest.network.SyncedGameTest;
 import de.waterdu.atlantis.gametest.network.UntrustedTextGameTest;
 import de.waterdu.atlantis.gametest.occasion.OccasionGameTest;
 import de.waterdu.atlantis.gametest.occasion.OccasionRecoveryGameTest;
+import de.waterdu.atlantis.gametest.occasion.OccasionResumeGameTest;
 import de.waterdu.atlantis.gametest.permission.PermissionsGameTest;
 import de.waterdu.atlantis.gametest.registry.RegistryExtGameTest;
 import de.waterdu.atlantis.gametest.trident.ClientPartGameTest;
@@ -94,6 +95,7 @@ public final class AtlantisGameTests {
             StableWorldGameTest.class,
             OccasionGameTest.class,
             OccasionRecoveryGameTest.class,
+            OccasionResumeGameTest.class,
             ItemUtilsGameTest.class,
             ServerUtilsGameTest.class,
             SettingsGameTest.class,

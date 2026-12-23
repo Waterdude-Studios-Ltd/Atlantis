@@ -62,6 +62,11 @@ public final class Placeholders {
      */
     public static final Placeholder COUNT = Placeholder.of("count");
 
+    /**
+     * A time that is left, such as {@code 1:40}.
+     */
+    public static final Placeholder TIME = Placeholder.of("time");
+
     private Placeholders() {
         ExceptionUtils.throwCannotInstantiateClassException();
     }

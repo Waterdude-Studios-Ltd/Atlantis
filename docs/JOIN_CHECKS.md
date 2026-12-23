@@ -72,22 +72,25 @@ moves the player into it, which reconfigures the connection. Then these steps ru
 | server | `synced_after_reconfigure` | the value of the player is still 7, `JoinReconfigured` goes out after the next tick, and the server sets 9 |
 | client | `synced_after_reconfigure` | 7 arrived from the server again before `JoinReconfigured`, the client reads 7 then, and then 9 arrives |
 
-The `*-crash` cells run twice in the same game folders. In the first run, the server puts the player into the arena of an
-occasion and saves, and its verdict ends. The runner then kills the server and the client with `SIGKILL`, moves their
-verdicts and logs to `before-crash/`, and starts both again. The second run must pass these steps and then the steps
-above. The client gets the name `JoinCheck`, so that it is the same player in both runs.
+The `*-crash` cells run twice in the same game folders. In the first run, the server puts the player and a second member,
+who never comes, into the arena of an occasion with an `OccasionType` and saves, and its verdict ends. The runner then
+kills the server and the client with `SIGKILL`, moves their verdicts and logs to `before-crash/`, and starts both again.
+The second run must pass these steps and then the steps above. The client gets the name `JoinCheck`, so that it is the
+same player in both runs.
 
 | Run | Side | Step | Passes when |
 |---|---|---|---|
 | first | server | `arena` | the player is a member of the occasion and stands in the arena |
 | first | server | `arena_saved` | after a save of the world, the player file has the arena and the mark of the occasion |
 | second | server | `arena_kept` | at the login, the player file still has the arena and the mark |
-| second | server | `recovered` | the player stands at the recovery position, and is in no occasion |
+| second | server | `recovered` | the player stands at the recovery position, and the occasion waits for the second member |
+| second | server | `resumed` | the server removed the second member, `onResume` ran with the time that was saved, `onStart` did not run again, and the player is in the arena |
 
-The `*-reopen` cells do the same in single player. The first run creates the world as a `*-single` cell does, and the
-second run opens it from the disk. The host's data is then in `level.dat`, so `arena_saved` and `arena_kept` read that
-file. After `recovered`, the second run gives the host items and experience and does the steps of a `*-reconfigure` cell,
-with one more:
+The `*-reopen` cells do the same in single player, but the occasion of the host has no type. So `recovered` passes when the
+host stands at the recovery position and is in no occasion. An occasion with a type and without members runs next to it,
+and `resumed` checks that it went on. The first run creates the world as a `*-single` cell does, and the second run opens
+it from the disk. The host's data is then in `level.dat`, so `arena_saved` and `arena_kept` read that file. After
+`resumed`, the second run gives the host items and experience and does the steps of a `*-reconfigure` cell, with one more:
 
 | Side | Step | Passes when |
 |---|---|---|

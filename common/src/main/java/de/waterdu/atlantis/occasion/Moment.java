@@ -31,10 +31,11 @@ import java.util.function.Function;
  */
 public class Moment extends EventHandler<Moment> {
 
-    public static final Moment VOID = new Moment(Occasion.VOID);
+    public static final Moment VOID = new Moment(Occasion.VOID, null);
 
     protected final Occasion occasion;
 
+    private final @Nullable String name;
     protected final UUID uuid;
     protected final AtomicLong tick;
     protected final AtomicLong duration;
@@ -46,6 +47,7 @@ public class Moment extends EventHandler<Moment> {
 
     protected final AtomicReference<Consumer<Moment>> onStart;
     protected final AtomicReference<Consumer<Moment>> onEnd;
+    private final AtomicReference<@Nullable Consumer<Moment>> onResume;
     protected final AtomicReference<BiConsumer<Long, Moment>> onTick;
     protected final AtomicReference<BiConsumer<PlayerReference, Moment>> onPlayerAdded;
     protected final AtomicReference<BiConsumer<PlayerReference, Moment>> onPlayerRemoved;
@@ -55,10 +57,12 @@ public class Moment extends EventHandler<Moment> {
      * Creates a moment with a random UUID, a duration of 100 ticks and callbacks that do nothing.
      *
      * @param occasion the occasion that the moment belongs to
+     * @param name the name of the moment, or {@code null} for none
      */
-    private Moment(Occasion occasion) {
+    private Moment(Occasion occasion, @Nullable String name) {
         super();
         this.occasion = occasion;
+        this.name = name;
         this.uuid = UUID.randomUUID();
         this.tick = new AtomicLong(0);
         this.duration = new AtomicLong(100);
@@ -68,6 +72,7 @@ public class Moment extends EventHandler<Moment> {
         this.individualHeaders = new HashMap<>();
         this.onStart = new AtomicReference<>(moment -> {});
         this.onEnd = new AtomicReference<>(moment -> {});
+        this.onResume = new AtomicReference<>();
         this.onTick = new AtomicReference<>((tick, moment) -> {});
         this.onPlayerAdded = new AtomicReference<>((player, moment) -> {});
         this.onPlayerRemoved = new AtomicReference<>((player, moment) -> {});
@@ -81,7 +86,7 @@ public class Moment extends EventHandler<Moment> {
      * @return the new moment
      */
     public static Moment create(Occasion occasion) {
-        return new Moment(occasion);
+        return new Moment(occasion, null);
     }
 
     /**
@@ -164,6 +169,42 @@ public class Moment extends EventHandler<Moment> {
                 bar.removePlayer(player);
             }
         }
+    }
+
+    /**
+     * @return the name of this moment, or {@code null} if it has none. An occasion of an {@link OccasionType} finds its current
+     *     moment by the name when it resumes.
+     */
+    public @Nullable String name() {
+        return this.name;
+    }
+
+    /**
+     * Checks if the occasion can resume in this moment.
+     *
+     * @return {@code true} if the moment has an {@link Builder#onResume(Consumer)}
+     */
+    boolean canResume() {
+        return this.onResume.get() != null;
+    }
+
+    /**
+     * Runs the {@link Builder#onResume(Consumer)} callback.
+     */
+    void resume() {
+        var callback = this.onResume.get();
+        if (callback != null) {
+            callback.accept(this);
+        }
+    }
+
+    /**
+     * Makes this moment go on from a saved tick.
+     *
+     * @param tick the tick of this moment
+     */
+    void restoreTick(long tick) {
+        this.tick.set(tick);
     }
 
     /**
@@ -293,10 +334,11 @@ public class Moment extends EventHandler<Moment> {
      * Creates a builder for a new moment of the occasion that the parent builder builds.
      *
      * @param occasion the builder of the occasion
+     * @param name the name of the moment, or {@code null} for none
      * @return the new builder
      */
-    protected static Builder builder(Occasion.Builder occasion) {
-        return new Builder(occasion);
+    static Builder builder(Occasion.Builder occasion, @Nullable String name) {
+        return new Builder(occasion, name);
     }
 
     /**
@@ -311,10 +353,11 @@ public class Moment extends EventHandler<Moment> {
          * Creates a builder and a new moment for the occasion of the parent builder.
          *
          * @param parent the builder of the occasion
+         * @param name the name of the moment, or {@code null} for none
          */
-        private Builder(Occasion.Builder parent) {
+        private Builder(Occasion.Builder parent, @Nullable String name) {
             this.parent = parent;
-            this.moment = Moment.create(this.parent.occasion());
+            this.moment = new Moment(this.parent.occasion(), name);
         }
 
         /**
@@ -422,6 +465,24 @@ public class Moment extends EventHandler<Moment> {
          */
         public Builder onEnd(Consumer<Moment> onEnd) {
             this.moment.onEnd.set(onEnd);
+            return this;
+        }
+
+        /**
+         * Lets an occasion of an {@link OccasionType} resume in this moment, after a stop or a crash of the server or a reload of
+         * the addon. The callback runs in place of {@link #onStart(Consumer)}, and makes again what is only in memory, such as a
+         * scoreboard. After a start of the server, the members who are online are at the nearest start position at or before this
+         * moment. After a reload, they are where they were. The time of the moment goes on from the last checkpoint;
+         * {@link Moment#resetTick()} starts it again. The moment needs a name.
+         * <p>
+         * Leave it out if the moment must not go on. The occasion then ends with {@link OccasionType#onAbandoned(Consumer)}. Give
+         * rewards in {@link Occasion.Builder#onComplete(Consumer)}, because an occasion that completed never comes back.
+         *
+         * @param onResume the callback
+         * @return this builder
+         */
+        public Builder onResume(Consumer<Moment> onResume) {
+            this.moment.onResume.set(onResume);
             return this;
         }
 
