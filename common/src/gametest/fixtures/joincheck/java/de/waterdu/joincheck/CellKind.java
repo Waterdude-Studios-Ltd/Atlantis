@@ -12,11 +12,12 @@ import java.util.stream.Stream;
 public enum CellKind {
 
     /**
-     * A client with Atlantis on a dedicated server with Atlantis, of the same loader or of the other loader.
+     * A client with Atlantis on a dedicated server with Atlantis, of the same loader or of the other loader. At the end the
+     * server turns the messages of the addon off and on again, as an unload and a load do.
      */
     PAIR(
-            List.of(Steps.HANDSHAKE, Steps.TO_SERVER, Steps.REQUEST, Steps.SYNCED_SET, Steps.HELD),
-            List.of(Steps.SYNCED_DEFAULT, Steps.TO_CLIENT, Steps.REQUEST_REPLY, Steps.SYNCED_VALUE, Steps.HELD)
+            List.of(Steps.HANDSHAKE, Steps.TO_SERVER, Steps.REQUEST, Steps.SYNCED_SET, Steps.ADDON_OFF, Steps.HELD),
+            List.of(Steps.SYNCED_DEFAULT, Steps.TO_CLIENT, Steps.REQUEST_REPLY, Steps.SYNCED_VALUE, Steps.ADDON_OFF, Steps.HELD)
     ),
 
     /**
@@ -32,25 +33,25 @@ public enum CellKind {
      * The first run of a crash cell: the server puts the player into the arena of an occasion and saves. The runner then
      * kills both processes, so the client side does not end.
      */
-    CRASH(List.of(Steps.ARENA, Steps.ARENA_SAVED), PAIR.clientSteps),
+    CRASH(List.of(Steps.ARENA, Steps.ARENA_SAVED), CellKind.joinSteps()),
 
     /**
      * The second run of a crash cell, in the same world and without the occasion: the server checks that the player went
-     * from the arena to the recovery position, and then does the steps of a {@link #PAIR}.
+     * from the arena to the recovery position, and then does the steps of a {@link #PAIR}, but does not turn the addon off.
      */
-    CRASHED(List.of(Steps.ARENA_KEPT, Steps.RECOVERED, Steps.HANDSHAKE, Steps.TO_SERVER, Steps.REQUEST, Steps.SYNCED_SET, Steps.HELD), PAIR.clientSteps),
+    CRASHED(List.of(Steps.ARENA_KEPT, Steps.RECOVERED, Steps.HANDSHAKE, Steps.TO_SERVER, Steps.REQUEST, Steps.SYNCED_SET, Steps.HELD), CellKind.joinSteps()),
 
     /**
      * Single player: the client checks that no world opens while an addon is incomplete and the setting for it is on.
      * With the setting off, it creates a world that has a static Atlantis level, and its integrated server runs the
      * server side in the same process.
      */
-    SINGLE(List.of(Steps.STATIC_LEVEL, Steps.HANDSHAKE, Steps.TO_SERVER, Steps.REQUEST, Steps.SYNCED_SET, Steps.HELD), Stream.concat(Stream.of(Steps.SAVED_WORLD_REFUSED, Steps.NEW_WORLD_REFUSED, Steps.OPTIMIZE_REFUSED, Steps.LOADED_WORLD_REFUSED), PAIR.clientSteps.stream()).toList()),
+    SINGLE(List.of(Steps.STATIC_LEVEL, Steps.HANDSHAKE, Steps.TO_SERVER, Steps.REQUEST, Steps.SYNCED_SET, Steps.HELD), Stream.concat(Stream.of(Steps.SAVED_WORLD_REFUSED, Steps.NEW_WORLD_REFUSED, Steps.OPTIMIZE_REFUSED, Steps.LOADED_WORLD_REFUSED), CellKind.joinSteps().stream()).toList()),
 
     /**
      * The first run of a reopen cell: as {@link #CRASH}, in the world that the client of {@link #SINGLE} creates.
      */
-    REOPEN(List.of(Steps.STATIC_LEVEL, Steps.ARENA, Steps.ARENA_SAVED), PAIR.clientSteps),
+    REOPEN(List.of(Steps.STATIC_LEVEL, Steps.ARENA, Steps.ARENA_SAVED), CellKind.joinSteps()),
 
     /**
      * The second run of a reopen cell: the client opens the world of the first run from the disk. The server side checks the
@@ -84,6 +85,13 @@ public enum CellKind {
     CellKind(List<String> serverSteps, List<String> clientSteps) {
         this.serverSteps = serverSteps;
         this.clientSteps = clientSteps;
+    }
+
+    /**
+     * @return the steps of a client that joins a server with Atlantis, without those of only one kind
+     */
+    private static List<String> joinSteps() {
+        return List.of(Steps.SYNCED_DEFAULT, Steps.TO_CLIENT, Steps.REQUEST_REPLY, Steps.SYNCED_VALUE, Steps.HELD);
     }
 
     /**

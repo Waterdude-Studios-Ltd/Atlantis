@@ -9,6 +9,7 @@ import de.waterdu.atlantis.file.AtlantisConfigProxy;
 import de.waterdu.atlantis.file.ConfigFixtures.SamplePlayerData;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
 import de.waterdu.atlantis.network.internal.AddonSchemas;
+import de.waterdu.atlantis.network.internal.Handshake;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.LogCapture;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
@@ -100,7 +101,7 @@ public class AddonReloaderTest {
                 @Addon.Setup
                 static void setup() {
                     AddonReloaderTest.CALLS.add("a.setup");
-                    Synced.perPlayer("a", "points", %s.class, %s);
+                    Synced.perPlayer("points", %s.class, %s);
                 }
             }
             """;
@@ -221,6 +222,7 @@ public class AddonReloaderTest {
         assertThat(ListenerEvent.countAllOwnedBy("a")).isEqualTo(1);
         assertThat(AddonReloader.state("a")).isEqualTo(AddonReloader.State.LOADED);
         assertThat(AddonReloader.lastResult("a")).isEqualTo(result);
+        assertThat(Handshake.isOff("a")).isFalse();
     }
 
     /**
@@ -316,10 +318,12 @@ public class AddonReloaderTest {
             assertThat(Trident.isLoaded("b")).isFalse();
             assertThat(ListenerEvent.countAllOwnedBy("b")).isZero();
             assertThat(AddonReloader.state("b")).isEqualTo(AddonReloader.State.UNLOADED);
+            assertThat(Handshake.isOff("b")).isTrue();
 
             var loaded = AddonReloader.load(jar).get(30, TimeUnit.SECONDS);
             assertThat(loaded.success()).as(String.join("\n", loaded.messages())).isTrue();
             assertThat(CALLS).containsExactly("b.teardown", "b.setup");
+            assertThat(Handshake.isOff("b")).isFalse();
             assertThat(Trident.container("b")).isNotNull().satisfies(container -> assertThat(container.generation()).isEqualTo(2));
             assertThat(ListenerEvent.countAllOwnedBy("b")).isEqualTo(1);
         } finally {
@@ -489,6 +493,8 @@ public class AddonReloaderTest {
             assertThat(failed.success()).isFalse();
             assertThat(AddonReloader.state("b")).isEqualTo(AddonReloader.State.FAILED);
             assertThat(CALLS).doesNotContain("b.setup");
+            assertThat(Handshake.isOff("a")).isTrue();
+            assertThat(Handshake.isOff("b")).isTrue();
         } finally {
             System.clearProperty("atlantis.test.fail.a");
         }
@@ -499,6 +505,7 @@ public class AddonReloaderTest {
 
         assertThat(fixed.success()).as(String.join("\n", fixed.messages())).isTrue();
         assertThat(CALLS).containsSubsequence("a.setup", "b.setup", "b.restore:b.state");
+        assertThat(Handshake.isOff("a") || Handshake.isOff("b")).isFalse();
     }
 
     /**

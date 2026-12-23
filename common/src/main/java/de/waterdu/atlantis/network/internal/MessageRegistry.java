@@ -283,6 +283,7 @@ public final class MessageRegistry {
             return false;
         }
 
+        Handshake.beforeMessage(listener, type.addonId());
         var peer = new PlayerPeer(listener);
         return peer.send(MessageRegistry.write(FrameKind.MESSAGE, 0, type, message, peer.registryAccess(), PacketFlow.CLIENTBOUND));
     }
@@ -307,7 +308,12 @@ public final class MessageRegistry {
         var sent = 0;
         for (var player : server.getPlayerList().getPlayers()) {
             var listener = player.connection;
-            if (listener != null && Handshake.isEnabled(player.getUUID(), type.addonId()) && Frames.send(listener, frames)) {
+            if (listener == null || !Handshake.isEnabled(player.getUUID(), type.addonId())) {
+                continue;
+            }
+
+            Handshake.beforeMessage(listener, type.addonId());
+            if (Frames.send(listener, frames)) {
                 sent++;
             }
         }

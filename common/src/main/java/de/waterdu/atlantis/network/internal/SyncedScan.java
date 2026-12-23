@@ -33,11 +33,10 @@ import java.util.TreeSet;
 /**
  * Finds the synced values that the code of one generation of an addon declares, from the bytes of its classes, without
  * loading them. A declaration is a call of {@link Synced#perPlayer} or {@link Synced#global} whose name is a string
- * constant and whose type is a class literal, such as {@code Synced.perPlayer("example", "points", Integer.class, 0)}.
+ * constant and whose type is a class literal, such as {@code Synced.perPlayer("points", Integer.class, 0)}.
  * Each can also come through local variables that are each set once from it, as javac and kotlinc make for a local
- * variable, an inlined function or a stack that a {@code try} in an expression spills. The ID of the addon and the
- * default value can be any expression: the call checks the ID when it runs, and the default value is not part of the
- * schema.
+ * variable, an inlined function or a stack that a {@code try} in an expression spills. The default value can be any
+ * expression, because it is not part of the schema.
  * <p>
  * The scan lets {@link AddonSchemas} put the synced values of an addon into its schema hash before the code of the
  * addon runs, also for a generation that is not loaded, such as the next generation of a reload. A call that the scan
@@ -56,11 +55,11 @@ public final class SyncedScan {
      */
     public static final String RULE = "Declare a synced value in the setup method of its addon with a name that is a string constant and a type that is a "
             + "class literal, each given directly or through a local variable that is set once, such as "
-            + "Synced.perPlayer(\"example\", \"points\", Integer.class, 0)";
+            + "Synced.perPlayer(\"points\", Integer.class, 0)";
 
     private static final String OWNER = Type.getInternalName(Synced.class);
-    private static final String ARGUMENTS = "(" + Type.getDescriptor(String.class) + Type.getDescriptor(String.class) + Type.getDescriptor(Class.class)
-            + Type.getDescriptor(Object.class) + ")";
+    private static final String ARGUMENTS = "(" + Type.getDescriptor(String.class) + Type.getDescriptor(Class.class) + Type.getDescriptor(Object.class) + ")";
+    private static final String OLD_ARGUMENTS = "(" + Type.getDescriptor(String.class) + ARGUMENTS.substring(1);
     private static final String PER_PLAYER = "perPlayer";
     private static final String GLOBAL = "global";
     private static final int MAX_HOPS = 4;
@@ -132,6 +131,12 @@ public final class SyncedScan {
         }
 
         var where = owner.name.replace('/', '.') + "." + method.name;
+        for (var instruction : method.instructions) {
+            if (SyncedScan.isCall(instruction, OLD_ARGUMENTS)) {
+                skipped.add(where + " was compiled against an Atlantis in which the first argument was the ID of the addon. Remove that argument and compile the addon again");
+            }
+        }
+
         Frame<SourceValue>[] frames;
         try {
             frames = new Analyzer<>(new SourceInterpreter()).analyze(owner.name, method);
@@ -184,11 +189,12 @@ public final class SyncedScan {
 
     /**
      * @param method a method
-     * @return {@code true} if the method calls {@link Synced#perPlayer} or {@link Synced#global}
+     * @return {@code true} if the method calls {@link Synced#perPlayer} or {@link Synced#global}, also in the old form with
+     *     the ID of the addon
      */
     private static boolean declares(MethodNode method) {
         for (var instruction : method.instructions) {
-            if (SyncedScan.isDeclaration(instruction)) {
+            if (SyncedScan.isDeclaration(instruction) || SyncedScan.isCall(instruction, OLD_ARGUMENTS)) {
                 return true;
             }
         }
@@ -201,8 +207,17 @@ public final class SyncedScan {
      * @return {@code true} if it calls {@link Synced#perPlayer} or {@link Synced#global}
      */
     private static boolean isDeclaration(AbstractInsnNode instruction) {
+        return SyncedScan.isCall(instruction, ARGUMENTS);
+    }
+
+    /**
+     * @param instruction an instruction
+     * @param arguments the descriptors of the arguments
+     * @return {@code true} if it calls a method of {@link Synced} with the name of a declaration and the arguments
+     */
+    private static boolean isCall(AbstractInsnNode instruction, String arguments) {
         return instruction instanceof MethodInsnNode call && call.getOpcode() == Opcodes.INVOKESTATIC && call.owner.equals(OWNER)
-                && call.desc.startsWith(ARGUMENTS) && (call.name.equals(PER_PLAYER) || call.name.equals(GLOBAL));
+                && call.desc.startsWith(arguments) && (call.name.equals(PER_PLAYER) || call.name.equals(GLOBAL));
     }
 
     /**

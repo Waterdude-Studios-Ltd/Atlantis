@@ -18,6 +18,7 @@ import de.waterdu.atlantis.network.Network;
 import de.waterdu.atlantis.network.Synced;
 import de.waterdu.atlantis.network.internal.FrameConnection;
 import de.waterdu.atlantis.network.internal.Frames;
+import de.waterdu.atlantis.network.internal.Handshake;
 import de.waterdu.atlantis.occasion.Occasion;
 import de.waterdu.atlantis.occasion.OccasionManager;
 import de.waterdu.atlantis.occasion.OccasionMark;
@@ -119,6 +120,7 @@ final class ServerScript {
     private long loggedInAt;
     private boolean valueSet;
     private boolean reconfigured;
+    private boolean seenOff;
 
     /**
      * Creates the script.
@@ -469,7 +471,8 @@ final class ServerScript {
 
     /**
      * Sets the synced value to 7 once the pong and the request passed, then continues after the end of the next tick,
-     * which sends the value: with the reconfiguration in a reconfigure cell, else with the end.
+     * which sends the value: with the reconfiguration in a reconfigure cell, with {@link #turnAddonOff()} in a cell of a
+     * client and a server, else with the end.
      *
      * @param player the player of the check
      */
@@ -486,7 +489,70 @@ final class ServerScript {
             return;
         }
 
-        this.afterNextTick(player.server, this.kind.reconfigures() ? this::reconfigure : this::finish);
+        Runnable next = switch (this.kind) {
+            case RECONFIGURE, REOPENED -> this::reconfigure;
+            case PAIR -> this::turnAddonOff;
+            default -> this::finish;
+        };
+        this.afterNextTick(player.server, next);
+    }
+
+    /**
+     * Turns the messages and synced values of the check addon off, as an unload does, and checks that no message goes out.
+     * Continues with {@link #turnAddonOn()} when the client selects another hotbar slot, which tells that it saw the off
+     * state. No message of the addon can tell it. The limit is the time of the cell. Runs on the server thread.
+     */
+    private void turnAddonOff() {
+        var player = this.player();
+        if (player == null || !this.verdict.isRunning()) {
+            return;
+        }
+
+        Handshake.turnOff(JoinCheck.ID);
+        if (player.client().hasAddon(JoinCheck.ID) || Network.toClient(player, new JoinPing(this.nonce))) {
+            this.verdict.record(Steps.ADDON_OFF, false, "While the addon is off, a message went out to the client");
+            return;
+        }
+
+        this.verdict.waitFor(Steps.ADDON_OFF);
+        var slot = player.getInventory().selected;
+        this.poll = this.pollOnServer(() -> this.turnAddonOnWhenSeen(slot));
+    }
+
+    /**
+     * Turns the addon on once the client selected another hotbar slot. Runs on the server thread.
+     *
+     * @param slot the slot that was selected when the addon went off
+     */
+    private void turnAddonOnWhenSeen(int slot) {
+        var player = this.player();
+        if (player == null || !this.verdict.isRunning()) {
+            this.cancelPoll();
+            return;
+        }
+
+        if (player.getInventory().selected != slot && !this.seenOff) {
+            this.seenOff = true;
+            this.cancelPoll();
+            this.turnAddonOn();
+        }
+    }
+
+    /**
+     * Turns the messages and synced values of the check addon on again, and sends a second ping, which the client checks,
+     * before the end of the tick. Then continues with the end after the next tick. Runs on the server thread.
+     */
+    private void turnAddonOn() {
+        var player = this.player();
+        if (player == null || !this.verdict.isRunning()) {
+            return;
+        }
+
+        Handshake.turnOn(JoinCheck.ID);
+        var sent = Network.toClient(player, new JoinPing(this.nonce));
+        if (this.verdict.record(Steps.ADDON_OFF, sent, "No message went out while the addon was off. The client saw it, and after that " + (sent ? "a message" : "no message") + " went out")) {
+            this.afterNextTick(player.server, this::finish);
+        }
     }
 
     /**

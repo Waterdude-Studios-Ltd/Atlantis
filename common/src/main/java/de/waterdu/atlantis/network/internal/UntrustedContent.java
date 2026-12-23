@@ -73,7 +73,8 @@ import java.util.stream.Stream;
  * in item stacks, share one budget of sizes. A text that is larger than the budget left makes the decode fail.
  * <p>
  * A text that nests translatable texts deeper than {@link #MAX_TRANSLATION_DEPTH} levels makes the decode fail too. A
- * text that nests deeper than the stack of the decoding thread allows makes the decode fail with a
+ * text that nests siblings and arguments deeper than {@link #MAX_TEXT_DEPTH} levels does so too, and one that nests
+ * deeper than the stack of the decoding thread allows makes the decode fail with a
  * {@link DecoderException}, and not with a {@link StackOverflowError}.
  * <p>
  * The text rule applies to each text that vanilla data components of an item stack hold: the custom name, the item
@@ -82,7 +83,8 @@ import java.util.stream.Stream;
  * components that the client sent change. The components of the item prototype stay.
  * <p>
  * Vanilla's codecs read the texts and the stacks with {@link UntrustedOps}, and this class tells its own steps too, so
- * that a value that takes too long ends the decode ({@link DecodeWork}).
+ * that a value that takes too long ends the decode ({@link DecodeWork}). A decode reads at most {@link #MAX_STACKS}
+ * stacks.
  */
 @NullMarked
 final class UntrustedContent {
@@ -101,6 +103,22 @@ final class UntrustedContent {
      * example a chat message with a player name and an item name.
      */
     static final int MAX_TRANSLATION_DEPTH = 16;
+
+    /**
+     * The most levels of siblings and arguments that a serverbound text can nest. Texts that people write nest a few
+     * levels, and code that puts each line into the one before it nests some tens. The limit keeps the JSON of a text
+     * below 255 levels, which later versions of Gson refuse.
+     */
+    static final int MAX_TEXT_DEPTH = 100;
+
+    /**
+     * The most values of the type {@link ItemStack} that one message of a client can hold, also in lists, maps and
+     * nested records. An empty stack counts, so that the number depends only on the lists of the message, and not on how
+     * full a chest is. A stack inside a stack, such as in a shulker box or a bundle, does not count: a box of 27 full
+     * bundles can hold more than 1700 stacks, and an addon cannot send one box in two messages. The time of the decode
+     * limits those.
+     */
+    static final int MAX_STACKS = 256;
 
     private static final Pattern FORMAT = Pattern.compile("%(?:(\\d+)\\$)?([A-Za-z%]|$)");
 
@@ -121,6 +139,8 @@ final class UntrustedContent {
     private final DecodeWork work;
 
     private long budget;
+
+    private int stacks;
 
     /**
      * Creates the state of one decode with the translation hooks of the active loader.
@@ -154,8 +174,8 @@ final class UntrustedContent {
      * @param buffer the buffer to read from
      * @return the safe text
      * @throws DecoderException if the bytes do not hold a valid text, the decode takes too long, the text is larger than
-     *     the budget left, nests translatable texts deeper than {@link #MAX_TRANSLATION_DEPTH} levels or nests deeper
-     *     than the stack allows. Then the debug log shows the top frames of the {@link StackOverflowError}.
+     *     the budget left, nests translatable texts deeper than {@link #MAX_TRANSLATION_DEPTH} levels, nests siblings and
+     *     arguments deeper than {@link #MAX_TEXT_DEPTH} levels, or nests deeper than the stack allows. Then the debug log shows the top frames of the {@link StackOverflowError}.
      */
     Component readText(RegistryFriendlyByteBuf buffer) {
         try {
@@ -166,7 +186,7 @@ final class UntrustedContent {
             var ops = UntrustedOps.tags(buffer.registryAccess(), this.work);
             var component = ComponentSerialization.CODEC.parse(ops, tag).result()
                 .orElseThrow(() -> new DecoderException("A text is not valid."));
-            return this.spend(sanitize(component, patterns));
+            return this.spend(sanitize(component, patterns, 0));
         } catch (StackOverflowError e) {
             RecordCodec.logOverflow("a text", e);
             throw new DecoderException("A text nests deeper than the stack of the decode allows.");
@@ -180,9 +200,14 @@ final class UntrustedContent {
      *
      * @param buffer the buffer to read from
      * @return the stack
-     * @throws DecoderException if the bytes do not hold a valid stack, or the decode takes too long
+     * @throws OverworkException if the decode already read {@link #MAX_STACKS} stacks, or takes too long
+     * @throws DecoderException if the bytes do not hold a valid stack
      */
     ItemStack readStack(RegistryFriendlyByteBuf buffer) {
+        if (++this.stacks > MAX_STACKS) {
+            throw new OverworkException("The message has more than " + MAX_STACKS + " item stacks. Send them in more than one message.",
+                "No setting changes this limit. The addon must send at most " + MAX_STACKS + " stacks in one message.");
+        }
         return VALIDATED_STACKS.decode(UntrustedOps.limit(buffer, this.work));
     }
 
@@ -204,9 +229,15 @@ final class UntrustedContent {
      * @param component the component to copy
      * @param patterns the selector patterns of the client, by the index that {@link #prepare(Tag, List)}
      *     put in their place, or an empty list if the patterns were not replaced
+     * @param depth the nesting depth of the component
      * @return a new component
+     * @throws DecoderException if the depth is more than {@link #MAX_TEXT_DEPTH}
      */
-    static MutableComponent sanitize(Component component, List<String> patterns) {
+    static MutableComponent sanitize(Component component, List<String> patterns, int depth) {
+        if (depth > MAX_TEXT_DEPTH) {
+            throw new DecoderException("A text nests deeper than " + MAX_TEXT_DEPTH + " levels.");
+        }
+
         var contents = component.getContents();
         if (contents instanceof SelectorContents selector) {
             contents = PlainTextContents.create(patternOf(selector, patterns));
@@ -223,7 +254,7 @@ final class UntrustedContent {
             var arguments = translatable.getArgs().clone();
             for (var i = 0; i < arguments.length; i++) {
                 if (arguments[i] instanceof Component argument) {
-                    arguments[i] = sanitize(argument, patterns);
+                    arguments[i] = sanitize(argument, patterns, depth + 1);
                 }
             }
 
@@ -233,7 +264,7 @@ final class UntrustedContent {
         var style = component.getStyle().withClickEvent(null).withHoverEvent(null).withInsertion(null);
         var copy = MutableComponent.create(contents).setStyle(style);
         for (var sibling : component.getSiblings()) {
-            copy.append(sanitize(sibling, patterns));
+            copy.append(sanitize(sibling, patterns, depth + 1));
         }
 
         return copy;
@@ -386,7 +417,7 @@ final class UntrustedContent {
      * @return the safe text
      */
     private Component text(Component component) {
-        return this.spend(sanitize(component, List.of()));
+        return this.spend(sanitize(component, List.of(), 0));
     }
 
     /**

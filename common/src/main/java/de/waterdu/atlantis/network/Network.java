@@ -25,10 +25,11 @@ import java.util.function.Consumer;
  * <h2>Handlers</h2>
  * An addon handles only its own message records. A server handler runs on the server thread, and a client handler on
  * the client main thread, each as its addon. An exception of a handler is logged for its addon, and the message is
- * dropped. A request handler returns the reply, or a {@link CompletionStage} of it. An exception of the handler fails
- * the request on the client with a message that names only the request, because the text of an exception can hold
- * details of the server. To give the player a reason, throw {@link AddonRequestException}, or fail the stage with it:
- * its message goes to the client. The teardown of an addon removes its handlers.
+ * dropped. A request handler returns the reply ({@link #onRequest(Class, BiFunction)}) or a {@link CompletionStage} of
+ * it ({@link #onRequestAsync(Class, BiFunction)}). An exception of the handler fails the request on the client with a
+ * message that names only the request, because the text of an exception can hold details of the server. To give the
+ * player a reason, throw {@link AddonRequestException}, or fail the stage with it: its message goes to the client. The
+ * teardown of an addon removes its handlers.
  *
  * <h2>Rate</h2>
  * The messages and requests of all addons of a client share two limits, because the server reads them on its thread:
@@ -115,7 +116,8 @@ public final class Network {
      * {@link #toServer(AddonMessage)} returned {@code false} or a request failed with
      * {@link AddonRequestException.Reason#NOT_HANDLED}, it tells if a later try can work: {@code true} means that the
      * client is above its rate or the channel is not ready yet, and {@code false} means that no message of the addon goes
-     * until the client joins again. Call it on a client.
+     * until the client joins again, or until the server loads the addon again after an unload. The server tells its
+     * clients about both at the end of the tick. Call it on a client.
      *
      * @param addonId the ID of the addon
      * @return {@code true} if this client is in the game with an open connection and the server has the addon with the same
@@ -157,22 +159,41 @@ public final class Network {
     }
 
     /**
-     * Sets the server handler of a request type of the calling addon. A second handler for the type replaces the first,
-     * and the replacement is logged.
+     * Sets the server handler of a request type of the calling addon, which gives the reply at once. A second handler
+     * for the type replaces the first, and the replacement is logged. A handler that waits for something, such as a
+     * database, uses {@link #onRequestAsync(Class, BiFunction)}.
      *
      * @param type the request record class
      * @param handler gets the player who sent the request and the request, on the server thread, and returns the
-     *     reply, of type {@code R}, or a {@link CompletionStage} of it. A {@code null} reply fails the request. A
-     *     {@link AddonRequestException} of the handler or the stage fails the request with its message; any other
-     *     exception fails it with a message that names only the request, and is logged on the server: with its stack
-     *     at the warn level at most once a minute for each connection, and otherwise at the debug level.
+     *     reply. A {@code null} reply fails the request. An {@link AddonRequestException} of the handler fails the
+     *     request with its message; any other exception fails it with a message that names only the request, and is
+     *     logged on the server: with its stack at the warn level at most once a minute for each connection, and
+     *     otherwise at the debug level.
      * @param <R> the type of the reply
      * @param <T> the request type
      * @throws IllegalArgumentException if the type is not a request record of the calling addon, or does not give a
      *     supported reply type
      */
     @SuppressWarnings("unchecked")
-    public static <R, T extends AddonRequest<R>> void onRequest(Class<T> type, BiFunction<ServerPlayer, T, ?> handler) {
+    public static <R, T extends AddonRequest<R>> void onRequest(Class<T> type, BiFunction<ServerPlayer, T, ? extends R> handler) {
+        MessageRegistry.onServer(type, (player, request) -> handler.apply(player, (T) request), true);
+    }
+
+    /**
+     * Sets the server handler of a request type of the calling addon, which gives the reply later. It replaces a handler
+     * of {@link #onRequest(Class, BiFunction)} for the type, and the other way around.
+     *
+     * @param type the request record class
+     * @param handler gets the player who sent the request and the request, on the server thread, and returns the stage
+     *     of the reply. The reply goes when the stage completes, on any thread. A {@code null} stage or reply fails the
+     *     request. An exception of the handler or the stage fails it as in {@link #onRequest(Class, BiFunction)}.
+     * @param <R> the type of the reply
+     * @param <T> the request type
+     * @throws IllegalArgumentException if the type is not a request record of the calling addon, or does not give a
+     *     supported reply type
+     */
+    @SuppressWarnings("unchecked")
+    public static <R, T extends AddonRequest<R>> void onRequestAsync(Class<T> type, BiFunction<ServerPlayer, T, ? extends CompletionStage<? extends R>> handler) {
         MessageRegistry.onServer(type, (player, request) -> handler.apply(player, (T) request), true);
     }
 

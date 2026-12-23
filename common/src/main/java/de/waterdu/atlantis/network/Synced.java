@@ -18,7 +18,7 @@ import java.util.function.Consumer;
  * public static Synced.PerPlayer<Integer> points;
  *
  * static void setup() {
- *     points = Synced.perPlayer("example", "points", Integer.class, 0);
+ *     points = Synced.perPlayer("points", Integer.class, 0);
  * }
  * }</pre>
  * Follow these rules:
@@ -44,17 +44,23 @@ import java.util.function.Consumer;
  * was set: set a new value.
  *
  * <h2>Client</h2>
- * A client reads a value with {@link #get()}, which gives the default value until the first value comes from the
+ * A client reads a value with {@link #local()}, which gives the default value until the first value comes from the
  * server, and listens to changes with {@link #onChange(Consumer)}. The listeners run on the client main thread, as the
  * addon that added them. When the server reconfigures the player, such as before the player enters a level with a
  * runtime dimension type, or a proxy moves the player, the client forgets every value without a call of the listeners.
- * So {@link #get()} gives the default value again until the values come after the next login, and the listeners then
+ * So {@link #local()} gives the default value again until the values come after the next login, and the listeners then
  * run for each value, also for one that did not change.
+ *
+ * <h2>Sides</h2>
+ * The name of the method tells the side, never the thread: {@link PerPlayer#get(ServerPlayer)} and {@link Global#get()}
+ * always read the server, and {@link #local()} always reads this client. In single player both are there, and
+ * {@link #local()} gives a change some milliseconds after {@code get}.
  *
  * <h2>Teardown</h2>
  * The teardown of an addon removes its values and their listeners. A value of the old code then does nothing. When a
- * server unloads an addon, it does not tell the clients: each client that is online keeps the last values, and its
- * {@link #get()} gives them, until the next configuration of its connection, at a rejoin or a reconfiguration.
+ * server unloads an addon, or the addon fails to set up again, the server tells the clients at the end of the tick. They
+ * forget the values of the addon without a call of the listeners, as for a reconfiguration, and {@link #local()} gives
+ * the default value. When the addon is on again, every value comes again. A reload that works turns nothing off.
  *
  * @param <T> the type of the value
  */
@@ -83,52 +89,50 @@ public abstract sealed class Synced<T> permits Synced.PerPlayer, Synced.Global {
     }
 
     /**
-     * Declares a value with one value for each player. The client of a player gets the value of that player.
+     * Declares a value of the calling addon with one value for each player. The client of a player gets the value of
+     * that player.
      *
-     * @param addonId the ID of the addon that declares the value, which must be the calling addon
      * @param name the name of the value, a valid resource location path
      * @param type the class of the value
      * @param defaultValue the value of a player before the server sets one
      * @param <T> the type of the value
      * @return the value
-     * @throws IllegalArgumentException if another addon or no addon makes the call, the name is not valid, the addon
-     *     already declared the name, the type is not supported, or the schema of the addon does not have the value
+     * @throws IllegalArgumentException if no addon makes the call, the name is not valid, the addon already declared
+     *     the name, the type is not supported, or the schema of the addon does not have the value
      */
-    public static <T> PerPlayer<T> perPlayer(String addonId, String name, Class<T> type, T defaultValue) {
-        var synced = new PerPlayer<>(addonId, name, type, defaultValue);
+    public static <T> PerPlayer<T> perPlayer(String name, Class<T> type, T defaultValue) {
+        var synced = new PerPlayer<>(SyncedValues.callerAddon(name), name, type, defaultValue);
         SyncedValues.declare(synced);
         return synced;
     }
 
     /**
-     * Declares a value with one value for all players.
+     * Declares a value of the calling addon with one value for all players.
      *
-     * @param addonId the ID of the addon that declares the value, which must be the calling addon
      * @param name the name of the value, a valid resource location path
      * @param type the class of the value
      * @param defaultValue the value before the server sets one
      * @param <T> the type of the value
      * @return the value
-     * @throws IllegalArgumentException if another addon or no addon makes the call, the name is not valid, the addon
-     *     already declared the name, the type is not supported, or the schema of the addon does not have the value
+     * @throws IllegalArgumentException if no addon makes the call, the name is not valid, the addon already declared
+     *     the name, the type is not supported, or the schema of the addon does not have the value
      */
-    public static <T> Global<T> global(String addonId, String name, Class<T> type, T defaultValue) {
-        var synced = new Global<>(addonId, name, type, defaultValue);
+    public static <T> Global<T> global(String name, Class<T> type, T defaultValue) {
+        var synced = new Global<>(SyncedValues.callerAddon(name), name, type, defaultValue);
         SyncedValues.declare(synced);
         return synced;
     }
 
     /**
-     * Gives the value. On a client, it is the value that the server sent last, for the local player if the value is
-     * per player, or the default value until the first value comes. On the server thread, and on a dedicated server,
-     * it is the global value that the server holds.
+     * Gives the value of this client: the value that the server sent last, for the local player if the value is per
+     * player. It is the default value until the first value comes, and while the addon is off on the server.
      *
      * @return the value
-     * @throws IllegalStateException if the server asks for a value that is per player: use
-     *     {@link PerPlayer#get(ServerPlayer)}
+     * @throws IllegalStateException on a dedicated server. There, use {@link PerPlayer#get(ServerPlayer)} or
+     *     {@link Global#get()}.
      */
-    public T get() {
-        return this.boxed.cast(SyncedValues.get(this));
+    public T local() {
+        return this.boxed.cast(SyncedValues.local(this));
     }
 
     /**
@@ -275,6 +279,17 @@ public abstract sealed class Synced<T> permits Synced.PerPlayer, Synced.Global {
          */
         public void set(T value) {
             SyncedValues.set(this, value);
+        }
+
+        /**
+         * Gives the value that the server holds, on any thread.
+         *
+         * @return the value, or the default value if the server did not set one
+         * @throws IllegalStateException on a client without a server of its own, such as one that is on a dedicated
+         *     server, or before a world opens. There, use {@link #local()}.
+         */
+        public T get() {
+            return this.boxedType().cast(SyncedValues.get(this));
         }
 
         /**

@@ -268,7 +268,8 @@ public final class Adventure {
      *
      * @return the JSON operations
      */
-    private static DynamicOps<JsonElement> ops() {
+    @ApiStatus.Internal
+    public static DynamicOps<JsonElement> ops() {
         var registries = Mods.isDelegatePresent(ModLoaderDelegate.class) ? ServerUtils.registryAccess() : RegistryAccess.EMPTY;
         return registries.createSerializationContext(JsonOps.INSTANCE);
     }

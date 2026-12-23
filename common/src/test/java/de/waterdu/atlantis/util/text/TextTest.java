@@ -2,15 +2,23 @@ package de.waterdu.atlantis.util.text;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
+import de.waterdu.atlantis.test.LogCapture;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
+import net.minecraft.ChatFormatting;
+import net.minecraft.SharedConstants;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.contents.TranslatableContents;
+import org.apache.logging.log4j.Level;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Tests {@link Text} and {@link Text.Immutable}.
@@ -21,6 +29,7 @@ class TextTest {
     private final Gson gson = new GsonBuilder()
             .registerTypeAdapter(Text.class, new Text.TypeAdapter())
             .registerTypeAdapter(Text.Immutable.class, new Text.Immutable.TypeAdapter())
+            .registerTypeAdapter(Text.Compiled.class, new Text.Compiled.TypeAdapter())
             .create();
 
     /**
@@ -224,5 +233,80 @@ class TextTest {
         var immutableMiniMessage = this.gson.toJson(flaggedMiniMessage, Text.Immutable.class);
         assertThat(JsonParser.parseString(immutableMiniMessage)).isEqualTo(JsonParser.parseString("{\"value\":\"<red>value\",\"raw\":false,\"translate\":false,\"miniMessage\":true}"));
         assertThat(this.gson.fromJson(immutableMiniMessage, Text.Immutable.class).miniMessage).isTrue();
+    }
+
+    /**
+     * Checks that a compiled text keeps its component in a file, in a field of each text type and in a list, that its
+     * literal text is not read as tags or codes later, and that the file holds the plain text too.
+     */
+    @Test
+    void typeAdaptersKeepACompiledText() {
+        var component = Component.literal("<red>&aNo tag ").withStyle(ChatFormatting.GOLD)
+                .append(Component.translatable("block.minecraft.stone", "x", Component.literal("y").withStyle(ChatFormatting.BOLD)))
+                .append(Component.keybind("key.jump"));
+        var saved = new Saved();
+        saved.text = Text.Compiled.of(component);
+        saved.immutable = Text.Compiled.of(component);
+        saved.compiled = Text.Compiled.of(component);
+        saved.texts = List.of(Text.of("&aplain"), Text.Compiled.of(Component.literal("<red>x")));
+
+        var json = this.gson.toJson(saved);
+        var read = this.gson.fromJson(json, Saved.class);
+
+        assertThat(read.text.compile()).isEqualTo(component);
+        assertThat(read.immutable.compile()).isEqualTo(component);
+        assertThat(read.compiled.compile()).isEqualTo(component);
+        assertThat(read.texts.get(0).get()).isEqualTo("&aplain");
+        assertThat(read.texts.get(1).compile()).isEqualTo(Component.literal("<red>x"));
+        var texts = JsonParser.parseString(json).getAsJsonObject().getAsJsonArray("texts");
+        assertThat(texts.get(0).getAsString()).isEqualTo("&aplain");
+        assertThat(texts.get(1).getAsJsonObject().get("value").getAsString()).isEqualTo("<red>x");
+        assertThat(texts.get(1).getAsJsonObject().get("component").getAsString()).isEqualTo("\"<red>x\"");
+        assertThat(texts.get(1).getAsJsonObject().get("data_version").getAsInt()).isEqualTo(SharedConstants.getCurrentVersion().getDataVersion().getVersion());
+        assertThat(this.gson.toJson(read)).isEqualTo(json);
+        assertThat(this.gson.fromJson("\"&ahand made\"", Text.Compiled.class).compile()).isEqualTo(Text.of("&ahand made").compile());
+    }
+
+    /**
+     * Checks that a component that cannot be read, such as one with contents of a mod that was removed, gives the plain text
+     * as literal text with one warning, that the next save keeps the component, and that a component without plain text is
+     * refused.
+     */
+    @Test
+    void aComponentThatCannotBeReadGivesThePlainText() {
+        try (var log = LogCapture.atlantis()) {
+            var json = "{\"value\":\"<red>Sword\",\"component\":\"{\\\"type\\\":\\\"gone:item\\\"}\",\"data_version\":1}";
+            var read = this.gson.fromJson(json, Text.class);
+
+            assertThat(read.compile()).isEqualTo(Component.literal("<red>Sword"));
+            assertThat(log.events(Level.WARN)).hasSize(1);
+            assertThat(JsonParser.parseString(this.gson.toJson(read, Text.class))).isEqualTo(JsonParser.parseString(json));
+        }
+
+        assertThatThrownBy(() -> this.gson.fromJson("{\"component\": \"broken {\"}", Text.class)).isInstanceOf(JsonParseException.class);
+    }
+
+    /**
+     * Checks that the next save keeps the object of a newer game, whose component can hold more than this game reads.
+     */
+    @Test
+    void aComponentOfANewerGameIsKept() {
+        var newer = SharedConstants.getCurrentVersion().getDataVersion().getVersion() + 1;
+        var json = "{\"value\":\"Sword\",\"component\":\"{\\\"text\\\":\\\"Sword\\\",\\\"later_key\\\":1}\",\"data_version\":" + newer + "}";
+        var read = this.gson.fromJson(json, Text.class);
+
+        assertThat(read.compile()).isEqualTo(Component.literal("Sword"));
+        assertThat(JsonParser.parseString(this.gson.toJson(read, Text.class))).isEqualTo(JsonParser.parseString(json));
+    }
+
+    /**
+     * A data object with texts.
+     */
+    private static final class Saved {
+
+        private Text text;
+        private Text.Immutable immutable;
+        private Text.Compiled compiled;
+        private List<Text> texts;
     }
 }

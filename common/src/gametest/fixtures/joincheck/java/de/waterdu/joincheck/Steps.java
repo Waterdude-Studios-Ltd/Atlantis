@@ -117,6 +117,14 @@ public final class Steps {
     public static final String SYNCED_VALUE = "synced_value";
 
     /**
+     * Server: while the addon is off, a message to the client is refused, the client selects another hotbar slot when it saw
+     * the off state, and after the addon is on again, a message goes out. Client: while the addon is off, {@code
+     * Network.serverHasAddon} is {@code false} and the synced value is the default 0. Then the message comes, and 7 comes
+     * from the server again.
+     */
+    public static final String ADDON_OFF = "addon_off";
+
+    /**
      * Client in single player: with an incomplete addon and {@code atlantis.trident.requireAllAddons} on, a saved world
      * does not open, its folder does not change, and the button of the screen goes back.
      */

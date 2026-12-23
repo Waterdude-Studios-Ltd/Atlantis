@@ -24,6 +24,7 @@ import java.util.regex.Pattern;
 public final class AonCommenter {
 
     private static final String NEWLINE = "\n";
+    private static final String LINE_BREAK = "\r\n|\r|\n";
 
     private static final Pattern JAVA_TO_JSON_FIELD = Pattern.compile("([a-z])([A-Z])");
     private static final Pattern JSON_TO_JAVA_FIELD = Pattern.compile("(_)([a-z])");
@@ -82,7 +83,8 @@ public final class AonCommenter {
 
     /**
      * Converts Atlantis Object Notation back to JSON.
-     * Returns the input unchanged if the config is not AON or the input starts with <code>{</code>.
+     * Returns the input unchanged if the config is not AON or the input starts with <code>{</code>. Only CR and LF end a
+     * line. A string can hold other line separators, such as U+0085, because Gson does not escape them.
      */
     public static String uncomment(Config<?> config, String json, Class<? extends Configuration> type) {
         if (!config.isAON()) {
@@ -101,7 +103,7 @@ public final class AonCommenter {
 
         var builder = new StringBuilder();
         builder.append("{").append(AonCommenter.NEWLINE);
-        var lines = Lists.newArrayList(json.trim().split("\\R"));
+        var lines = Lists.newArrayList(json.trim().split(AonCommenter.LINE_BREAK));
         var index = 0;
         for (var line : lines) {
             if (!line.trim().isEmpty() && !line.startsWith("#")) {

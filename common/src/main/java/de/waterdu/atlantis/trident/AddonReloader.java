@@ -15,6 +15,7 @@ import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.lang.LangFile;
 import de.waterdu.atlantis.lang.LangRegistry;
 import de.waterdu.atlantis.network.internal.AddonSchemas;
+import de.waterdu.atlantis.network.internal.Handshake;
 import de.waterdu.atlantis.permission.PermissionRegistry;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
@@ -1507,9 +1508,9 @@ public final class AddonReloader {
     }
 
     /**
-     * Runs the steps of {@link #init} that can fail: loads the permission manifest and the lang file, calls
-     * {@link Addon.Setup} and the entrypoints, registers the configs, reads the player data of the online players,
-     * replays the lifecycle events and restores the state.
+     * Runs the steps of {@link #init} that can fail: turns the messages of the addon on again, loads the permission
+     * manifest and the lang file, calls {@link Addon.Setup} and the entrypoints, registers the configs, reads the
+     * player data of the online players, replays the lifecycle events and restores the state.
      *
      * @param container the addon
      * @param main the main class, or {@code null} if the addon has none
@@ -1520,6 +1521,7 @@ public final class AddonReloader {
      */
     private static void runSetup(AddonContainer container, @Nullable Class<?> main, @Nullable Object state, boolean replay, boolean[] setupRan, List<Throwable> failures) {
         var id = container.id();
+        Handshake.turnOn(id);
         AddonOwnership.runAs(id, () -> {
             AddonReloader.loadResources(container);
 

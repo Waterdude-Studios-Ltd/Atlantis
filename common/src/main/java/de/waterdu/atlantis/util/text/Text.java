@@ -5,20 +5,25 @@ import com.google.gson.JsonDeserializer;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 import com.google.gson.JsonSerializationContext;
 import com.google.gson.JsonSerializer;
+import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.util.server.Command;
 import de.waterdu.atlantis.util.text.adventure.Adventure;
 import net.kyori.adventure.text.ComponentLike;
+import net.minecraft.SharedConstants;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.ComponentSerialization;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.level.ServerPlayer;
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
 import java.io.Serializable;
 import java.lang.reflect.Type;
@@ -572,18 +577,19 @@ public class Text implements Serializable, Comparable<Text>, CharSequence, Compo
 
     /**
      * Stores the value as a plain string. Thus, the raw and translatable flags are lost. If the MiniMessage flag is
-     * set, stores the value as an object with {@code value} and {@code miniMessage}.
+     * set, stores the value as an object with {@code value} and {@code miniMessage}. Stores a {@link Compiled} as an
+     * object with {@code value} and {@code component}.
      */
     public static class TypeAdapter implements JsonSerializer<Text>, JsonDeserializer<Text> {
 
         /**
          * Reads a mutable {@link Text} from a JSON string, or from an object with {@code value} and the optional
-         * {@code miniMessage} flag.
+         * {@code miniMessage} flag. An object with {@code component} gives a {@link Compiled}.
          *
          * @param json the JSON string or object
          * @param typeOfT the type to read
          * @param context the deserialization context
-         * @return a new mutable {@link Text}
+         * @return a new mutable {@link Text}, or a new {@link Compiled}
          */
         @Override
         public Text deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) throws JsonParseException {
@@ -592,6 +598,10 @@ public class Text implements Serializable, Comparable<Text>, CharSequence, Compo
             }
 
             var object = json.getAsJsonObject();
+            if (object.has(Compiled.COMPONENT)) {
+                return Compiled.fromJson(object);
+            }
+
             var text = Text.of(object.get("value").getAsString());
             text.miniMessage = object.has("miniMessage") && object.get("miniMessage").getAsBoolean();
             return text;
@@ -599,7 +609,7 @@ public class Text implements Serializable, Comparable<Text>, CharSequence, Compo
 
         /**
          * Writes the uncompiled value as a JSON string. If the MiniMessage flag is set, writes an object with the value
-         * and the flag instead.
+         * and the flag instead. For a {@link Compiled}, writes an object with the value and the component.
          *
          * @param src the text to write
          * @param typeOfSrc the type to write
@@ -608,6 +618,10 @@ public class Text implements Serializable, Comparable<Text>, CharSequence, Compo
          */
         @Override
         public JsonElement serialize(Text src, Type typeOfSrc, JsonSerializationContext context) {
+            if (src instanceof Compiled compiled) {
+                return compiled.toJson();
+            }
+
             if (!src.miniMessage) {
                 return new JsonPrimitive(src.toString());
             }
@@ -766,13 +780,15 @@ public class Text implements Serializable, Comparable<Text>, CharSequence, Compo
 
         /**
          * Stores the value as a plain string. If a flag is set, stores the value as an object with {@code value},
-         * {@code raw}, {@code translate} and {@code miniMessage}.
+         * {@code raw}, {@code translate} and {@code miniMessage}. Stores a {@link Compiled} as an object with
+         * {@code value} and {@code component}.
          */
         public static class TypeAdapter implements JsonSerializer<Immutable>, JsonDeserializer<Immutable> {
 
             /**
              * Reads an {@link Immutable} from a JSON string, or from an object with {@code value} and the optional
-             * {@code raw}, {@code translate} and {@code miniMessage} flags.
+             * {@code raw}, {@code translate} and {@code miniMessage} flags. An object with {@code component} gives a
+             * {@link Compiled}.
              *
              * @param json the JSON string or object
              * @param typeOfT the type to read
@@ -785,6 +801,10 @@ public class Text implements Serializable, Comparable<Text>, CharSequence, Compo
                     return Immutable.of(json.getAsString());
                 } else {
                     var object = json.getAsJsonObject();
+                    if (object.has(Compiled.COMPONENT)) {
+                        return Compiled.fromJson(object);
+                    }
+
                     var text = Immutable.of(object.get("value").getAsString());
                     text.raw = object.has("raw") && object.get("raw").getAsBoolean();
                     text.translate = object.has("translate") && object.get("translate").getAsBoolean();
@@ -795,7 +815,8 @@ public class Text implements Serializable, Comparable<Text>, CharSequence, Compo
 
             /**
              * Writes the uncompiled value as a JSON string. If a flag is set, writes an object with the value and the
-             * flags instead. The MiniMessage flag is written only when it is set.
+             * flags instead. The MiniMessage flag is written only when it is set. For a {@link Compiled}, writes an
+             * object with the value and the component.
              *
              * @param src the text to write
              * @param typeOfSrc the type to write
@@ -804,6 +825,10 @@ public class Text implements Serializable, Comparable<Text>, CharSequence, Compo
              */
             @Override
             public JsonElement serialize(Immutable src, Type typeOfSrc, JsonSerializationContext context) {
+                if (src instanceof Compiled compiled) {
+                    return compiled.toJson();
+                }
+
                 if (!src.raw && !src.translate && !src.miniMessage) {
                     return new JsonPrimitive(src.toString());
                 } else {
@@ -824,23 +849,42 @@ public class Text implements Serializable, Comparable<Text>, CharSequence, Compo
     /**
      * Holds a component that is already compiled, for example a text that came from the network. {@link #compile()}
      * gives a copy of the component, so its styling stays. The value is the plain text of the component. Thus,
-     * methods that make another text keep only the plain text. Gson, and so a configuration or data file, saves only
-     * the plain text too, without colors and translatable parts. To keep them, save
-     * {@code Adventure.toAdventure(component())} in a field of the type {@code net.kyori.adventure.text.Component}.
+     * methods that make another text keep only the plain text. Gson, and so a configuration or data file, keeps the
+     * component: the file holds {@code component}, the JSON form of Minecraft as one string, {@code value}, the plain
+     * text, and {@code data_version}, the data version of the game that wrote it. The component counts when the file is
+     * read, so an edit of the value does nothing, and the next save replaces it. The value is used, as literal text, only
+     * if the component cannot be read, such as after a mod with an item in it was removed. The next save then writes the
+     * same component again, so that it is not lost.
+     * <p>
+     * A client without a server of its own has no registries for this. There, a component whose hover item needs them, such
+     * as an enchanted one, is saved as plain text. A text of a client on a server has no events, so this is no matter.
+     * <p>
+     * As for each {@link Text}, {@link #equals(Object)} and {@link #hashCode()} compare only the value: two texts that
+     * differ only in color are equal. Compare {@link #component()} if the look counts.
      */
     @NullMarked
     public static final class Compiled extends Immutable {
 
+        private static final String COMPONENT = "component";
+
+        private static final String VALUE = "value";
+
+        private static final String DATA_VERSION = "data_version";
+
         private final Component component;
+        private final @Nullable JsonObject saved;
 
         /**
          * Creates a compiled text.
          *
          * @param component the compiled component
+         * @param saved the object that the next save writes back unchanged, because its component could not be read or a
+         *     newer game wrote it, or {@code null}
          */
-        private Compiled(Component component) {
+        private Compiled(Component component, @Nullable JsonObject saved) {
             super(component.getString());
             this.component = component;
+            this.saved = saved;
         }
 
         /**
@@ -848,7 +892,7 @@ public class Text implements Serializable, Comparable<Text>, CharSequence, Compo
          * @return a new {@link Compiled} that holds the component
          */
         public static Compiled of(Component component) {
-            return new Compiled(component);
+            return new Compiled(component, null);
         }
 
         /**
@@ -878,6 +922,91 @@ public class Text implements Serializable, Comparable<Text>, CharSequence, Compo
                 return Component.literal(" ");
             }
             return this.component.copy();
+        }
+
+        /**
+         * Writes this text for a file. If the component cannot be written, only its plain text is, with one warning. A
+         * text whose component could not be read, or was written by a newer game, gives the object that it was read from.
+         *
+         * @return an object with the plain text, the component as one string of JSON, and the data version of the game
+         */
+        private JsonElement toJson() {
+            if (this.saved != null) {
+                return this.saved.deepCopy();
+            }
+
+            JsonElement json;
+            try {
+                json = ComponentSerialization.CODEC.encodeStart(Adventure.ops(), this.component).getOrThrow();
+            } catch (RuntimeException | StackOverflowError e) {
+                AtlantisLogger.warn("Could not save the style of a text, so only its plain text is saved: {}", e.toString());
+                json = new JsonPrimitive(this.get());
+            }
+
+            var object = new JsonObject();
+            object.addProperty(VALUE, this.get());
+            object.addProperty(COMPONENT, json.toString());
+            object.addProperty(DATA_VERSION, SharedConstants.getCurrentVersion().getDataVersion().getVersion());
+            return object;
+        }
+
+        /**
+         * Reads a text that {@link #toJson()} wrote. If the component cannot be read, the text is the plain text, with
+         * one warning, so that the rest of the file stays readable. It keeps the object for the next save. It
+         * also keeps the object of a newer game, whose component can hold more than this game reads.
+         *
+         * @param object the object with the plain text and the component
+         * @return a new {@link Compiled}
+         * @throws JsonParseException if the component cannot be read and there is no plain text
+         */
+        private static Compiled fromJson(JsonObject object) throws JsonParseException {
+            try {
+                var json = JsonParser.parseString(object.get(COMPONENT).getAsString());
+                var component = ComponentSerialization.CODEC.parse(Adventure.ops(), json).getOrThrow();
+                var newer = object.has(DATA_VERSION) && object.get(DATA_VERSION).getAsInt() > SharedConstants.getCurrentVersion().getDataVersion().getVersion();
+                return new Compiled(component, newer ? object.deepCopy() : null);
+            } catch (RuntimeException | StackOverflowError e) {
+                if (!object.has(VALUE)) {
+                    throw new JsonParseException("A text has a component that cannot be read, and no plain text", e);
+                }
+
+                AtlantisLogger.warn("Could not read the style of a saved text, so only its plain text is used: {}", e.toString());
+                return new Compiled(Component.literal(object.get(VALUE).getAsString()), object.deepCopy());
+            }
+        }
+
+        /**
+         * Stores the text as {@link Text.TypeAdapter} does, for a field of the type {@link Compiled}.
+         */
+        public static class TypeAdapter implements JsonSerializer<Compiled>, JsonDeserializer<Compiled> {
+
+            /**
+             * Reads a text from an object with {@code component}, or from the JSON of any other {@link Text}, which it
+             * compiles.
+             *
+             * @param json the JSON string or object
+             * @param typeOfT the type to read
+             * @param context the deserialization context
+             * @return a new {@link Compiled}
+             */
+            @Override
+            public Compiled deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) throws JsonParseException {
+                var text = new Text.TypeAdapter().deserialize(json, typeOfT, context);
+                return text instanceof Compiled compiled ? compiled : Compiled.of(text.compile(false));
+            }
+
+            /**
+             * Writes an object with the value and the component.
+             *
+             * @param src the text to write
+             * @param typeOfSrc the type to write
+             * @param context the serialization context
+             * @return a JSON object
+             */
+            @Override
+            public JsonElement serialize(Compiled src, Type typeOfSrc, JsonSerializationContext context) {
+                return src.toJson();
+            }
         }
     }
 }

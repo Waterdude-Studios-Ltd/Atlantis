@@ -26,6 +26,6 @@ public final class EarlyAddon {
      */
     @Addon.Setup
     static void setup() {
-        points = Synced.perPlayer("trident_early", "points", Integer.class, 0);
+        points = Synced.perPlayer("points", Integer.class, 0);
     }
 }

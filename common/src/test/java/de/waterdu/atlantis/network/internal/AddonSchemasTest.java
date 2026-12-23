@@ -16,6 +16,9 @@ import org.apache.logging.log4j.Level;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
 
 import java.util.Arrays;
 import java.util.HashSet;
@@ -26,6 +29,8 @@ import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * Tests {@link AddonSchemas}.
@@ -220,6 +225,36 @@ class AddonSchemasTest {
     }
 
     /**
+     * Checks that a call in the old form, with the ID of the addon first, gives a warning that tells to compile the addon
+     * again. The class is made without the compiler, because the old form no longer exists.
+     */
+    @Test
+    void aCallWithTheOldArgumentsIsNamed() {
+        var writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+        writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, "old/Main", null, "java/lang/Object", null);
+        var method = writer.visitMethod(Opcodes.ACC_STATIC, "setup", "()V", null, null);
+        method.visitCode();
+        method.visitLdcInsn("old");
+        method.visitLdcInsn("points");
+        method.visitLdcInsn(Type.getType(String.class));
+        method.visitLdcInsn("");
+        method.visitMethodInsn(Opcodes.INVOKESTATIC, Type.getInternalName(Synced.class), "global",
+            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/Object;)" + Type.getDescriptor(Synced.Global.class), false);
+        method.visitInsn(Opcodes.POP);
+        method.visitInsn(Opcodes.RETURN);
+        method.visitMaxs(0, 0);
+        method.visitEnd();
+        writer.visitEnd();
+        var source = mock(AddonSource.class);
+        when(source.classBytes("old.Main")).thenReturn(writer.toByteArray());
+
+        var result = SyncedScan.scan(source, Set.of("old.Main"));
+
+        assertThat(result.declarations()).isEmpty();
+        assertThat(result.skipped()).singleElement().asString().contains("old.Main.setup", "compile the addon again");
+    }
+
+    /**
      * Checks that a name and a type that come through local variables that are each set once are read, as a constant
      * and a class literal given directly.
      */
@@ -310,8 +345,8 @@ class AddonSchemasTest {
          * Declares the values.
          */
         static void declare() {
-            Synced.perPlayer("synced", "points", Integer.class, 0);
-            Synced.global("synced", "motd", String.class, "");
+            Synced.perPlayer("points", Integer.class, 0);
+            Synced.global("motd", String.class, "");
         }
     }
 
@@ -329,8 +364,8 @@ class AddonSchemasTest {
          * Declares the values.
          */
         static void declare() {
-            Synced.global("synced", "motd", String.class, "");
-            Synced.perPlayer("synced", "points", Integer.class, 0);
+            Synced.global("motd", String.class, "");
+            Synced.perPlayer("points", Integer.class, 0);
         }
     }
 
@@ -348,8 +383,8 @@ class AddonSchemasTest {
          * Declares the values.
          */
         static void declare() {
-            Synced.perPlayer("synced", "points", int.class, 0);
-            Synced.global("synced", "motd", String.class, "");
+            Synced.perPlayer("points", int.class, 0);
+            Synced.global("motd", String.class, "");
         }
     }
 
@@ -367,8 +402,8 @@ class AddonSchemasTest {
          * Declares the values.
          */
         static void declare() {
-            Synced.perPlayer("synced", "points", Long.class, 0L);
-            Synced.global("synced", "motd", String.class, "");
+            Synced.perPlayer("points", Long.class, 0L);
+            Synced.global("motd", String.class, "");
         }
     }
 
@@ -386,7 +421,7 @@ class AddonSchemasTest {
          * Declares the value.
          */
         static void declare() {
-            Synced.global("mixed", "level", Integer.class, 1);
+            Synced.global("level", Integer.class, 1);
         }
     }
 
@@ -407,9 +442,9 @@ class AddonSchemasTest {
             var name = "points";
             var copy = name;
             Class<Integer> type = Integer.class;
-            Synced.perPlayer("synced", copy, type, 0);
+            Synced.perPlayer(copy, type, 0);
             var motd = "motd";
-            Synced.global("synced", motd, String.class, "");
+            Synced.global(motd, String.class, "");
         }
     }
 
@@ -441,7 +476,7 @@ class AddonSchemasTest {
          * Declares the value.
          */
         static void declare() {
-            Synced.global("mixed", "bytes", byte[].class, new byte[0]);
+            Synced.global("bytes", byte[].class, new byte[0]);
         }
     }
 
@@ -461,7 +496,7 @@ class AddonSchemasTest {
          * @param name the name of the value
          */
         static void declare(String name) {
-            Synced.perPlayer("dynamic", name, Integer.class, 0);
+            Synced.perPlayer(name, Integer.class, 0);
         }
     }
 
@@ -479,7 +514,7 @@ class AddonSchemasTest {
          * Declares the value.
          */
         static void declare() {
-            Synced.perPlayer("unsupported", "thread", Thread.class, Thread.currentThread());
+            Synced.perPlayer("thread", Thread.class, Thread.currentThread());
         }
     }
 
@@ -497,7 +532,7 @@ class AddonSchemasTest {
          * Declares the value.
          */
         static void declare() {
-            Synced.global("synced", "camera", Integer.class, 0);
+            Synced.global("camera", Integer.class, 0);
         }
     }
 

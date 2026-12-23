@@ -48,6 +48,14 @@ servers run with `online-mode=false`.
 | client | `synced_value` | the new value arrives |
 | both | `held` | after `JoinDone`, the player stays connected for the hold time (10 seconds) |
 
+The four pairs add a step before `held`: the server turns the messages of the addon off, as an unload does. The client
+selects another hotbar slot when it sees that, and then the server turns them on again.
+
+| Side | Step | Passes when |
+|---|---|---|
+| server | `addon_off` | no message goes out while the addon is off, the client selects another slot, and a message goes out after that |
+| client | `addon_off` | while the addon is off, `Network.serverHasAddon` is `false` and the synced value is its default, and then the message and the value arrive |
+
 The `*-single` cells turn on the static level `atlantis:example` (`create_default_atlantis_level: true`) and create the world through the screen of a new world, so the experimental settings warning fails them; their server records `static_level` first, when the integrated server has that level.
 
 The client of the `*-single` cells first checks `trident_require_all_addons`. Its game folder has a broken addon jar and

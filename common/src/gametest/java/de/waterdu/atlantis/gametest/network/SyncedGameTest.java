@@ -4,6 +4,7 @@ import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.GameTestConnections;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
+import de.waterdu.atlantis.gametest.GameTestWaits;
 import de.waterdu.atlantis.gametest.trident.EarlyMixinGameTest;
 import de.waterdu.atlantis.network.ClientInfo;
 import de.waterdu.atlantis.network.Network;
@@ -15,6 +16,7 @@ import de.waterdu.atlantis.network.internal.FrameReader;
 import de.waterdu.atlantis.network.internal.FrameWriter;
 import de.waterdu.atlantis.network.internal.Frames;
 import de.waterdu.atlantis.network.internal.Handshake;
+import de.waterdu.atlantis.network.internal.Hello;
 import de.waterdu.atlantis.network.internal.RecordCodec;
 import de.waterdu.atlantis.network.internal.SyncedValues;
 import de.waterdu.atlantis.network.internal.AddonSchemas;
@@ -42,6 +44,8 @@ public final class SyncedGameTest {
      * The main class of the early fixture addon, whose static field {@code points} holds the synced value.
      */
     public static final String EARLY_ADDON = "de.waterdu.tridentearly.EarlyAddon";
+
+    private static final String CHANGED_ADDON = "trident_changed";
 
     /**
      * Prevents instantiation.
@@ -123,6 +127,78 @@ public final class SyncedGameTest {
                     helper.assertValueEqual(SyncedGameTest.points(helper, synced.getFirst()), 9, "the value after the rejoin");
                 })
                 .thenSucceed();
+    }
+
+    /**
+     * Checks that a client gets one {@code ADDONS_OFF} frame after an addon of its hello request went off on the server, one
+     * without the addon after it is on again, and none for an addon that went off and on between two ticks, as in a reload.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void aClientLearnsThatAnAddonIsOff(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        GameTestConnections.registerChannel(player.connection, AtlantisFrame.ID);
+        var frames = Frames.frames(player.connection);
+        if (frames == null) {
+            throw new GameTestAssertException("The mock player has no frame state");
+        }
+
+        Handshake.recordForTesting(frames, player.getUUID(), SyncedGameTest.info(), Set.of(EarlyMixinGameTest.EARLY_ID, CHANGED_ADDON));
+        GameTestWaits.atTheEnd(helper, () -> Handshake.turnOn(CHANGED_ADDON));
+
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(Frames.canSend(player.connection), "the mock player does not have the channel"))
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    helper.assertValueEqual(SyncedGameTest.addonsOff(helper, player), List.of(), "frames before a change");
+                    Handshake.turnOff(CHANGED_ADDON);
+                    Handshake.turnOn(CHANGED_ADDON);
+                })
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    helper.assertValueEqual(SyncedGameTest.addonsOff(helper, player), List.of(), "frames after a reload");
+                    Handshake.turnOff(CHANGED_ADDON);
+                })
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    helper.assertValueEqual(SyncedGameTest.addonsOff(helper, player), List.of(Set.of(CHANGED_ADDON)), "frames after the addon went off");
+                    Handshake.turnOn(CHANGED_ADDON);
+                })
+                .thenIdle(2)
+                .thenExecute(() -> helper.assertValueEqual(SyncedGameTest.addonsOff(helper, player), List.of(Set.of()), "frames after the addon is on again"))
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that {@code local()} throws on a dedicated server, which has no client.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void aDedicatedServerHasNoLocalValue(GameTestHelper helper) {
+        try {
+            SyncedGameTest.points().local();
+        } catch (IllegalStateException e) {
+            helper.succeed();
+            return;
+        }
+
+        helper.fail("local() gave a value on a dedicated server");
+    }
+
+    /**
+     * Drains the packets that went to a mock player, and reads its {@code ADDONS_OFF} frames.
+     *
+     * @param helper the helper of the running test
+     * @param player the mock player
+     * @return the addons of each frame
+     */
+    private static List<Set<String>> addonsOff(GameTestHelper helper, ServerPlayer player) {
+        return SyncedGameTest.frames(player, FrameKind.ADDONS_OFF).stream()
+                .map(data -> FrameReader.read(data, helper.getLevel().registryAccess(), new ConnectionFrames(PacketFlow.CLIENTBOUND).parts()))
+                .map(Hello::readIds)
+                .toList();
     }
 
     /**
@@ -240,10 +316,21 @@ public final class SyncedGameTest {
      * @return the data of the frames
      */
     private static List<byte[]> syncFrames(ServerPlayer player) {
+        return SyncedGameTest.frames(player, FrameKind.SYNC);
+    }
+
+    /**
+     * Drains the packets that went to a mock player, and gives the data of its frames of a kind.
+     *
+     * @param player the mock player
+     * @param kind the kind
+     * @return the data of the frames
+     */
+    private static List<byte[]> frames(ServerPlayer player, FrameKind kind) {
         return GameTestConnections.sent(player).stream()
                 .filter(packet -> packet instanceof ClientboundCustomPayloadPacket custom && custom.payload() instanceof AtlantisFrame)
                 .map(packet -> ((AtlantisFrame) ((ClientboundCustomPayloadPacket) packet).payload()).data())
-                .filter(data -> data.length > 0 && data[0] == FrameKind.SYNC.id())
+                .filter(data -> data.length > 0 && data[0] == kind.id())
                 .toList();
     }
 }

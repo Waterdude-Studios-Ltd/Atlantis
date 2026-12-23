@@ -62,9 +62,9 @@ public final class ClientNetwork {
 
     /**
      * Installs the channel of the loader, the receiver of the frames that come to the client into {@link Frames}, the
-     * client handlers of {@link FrameKind#HELLO_REQUEST}, {@link FrameKind#MESSAGE}, {@link FrameKind#REPLY} and
-     * {@link FrameKind#SYNC}, and the link of this client to its server into {@link MessageRegistry} and
-     * {@link SyncedValues}. The client entry point of each loader calls it once.
+     * client handlers of {@link FrameKind#HELLO_REQUEST}, {@link FrameKind#MESSAGE}, {@link FrameKind#REPLY},
+     * {@link FrameKind#SYNC} and {@link FrameKind#ADDONS_OFF}, and the link of this client to its server into
+     * {@link MessageRegistry} and {@link SyncedValues}. The client entry point of each loader calls it once.
      *
      * @param channel the channel of the loader
      */
@@ -76,21 +76,77 @@ public final class ClientNetwork {
         Frames.handleOnClient(FrameKind.MESSAGE, ClientNetwork::onMessage);
         Frames.handleOnClient(FrameKind.REPLY, ClientNetwork::onMessage);
         Frames.handleOnClient(FrameKind.SYNC, ClientNetwork::onSync);
+        Frames.handleOnClient(FrameKind.ADDONS_OFF, ClientNetwork::onAddonsOff);
         MessageRegistry.installClient(ClientNetwork::server);
         SyncedValues.installClient(ClientNetwork::gameFrames, ClientNetwork::isEnabledInGame);
     }
 
     /**
      * Gives the addons whose messages are on for a connection: the server has the protocol version of this client, and
-     * has each addon with the schema hash that the addon has on this client. The hello request of the server sets them.
+     * has each addon with the schema hash that the addon has on this client, and did not turn it off since. The hello
+     * request of the server sets them, and {@link FrameKind#ADDONS_OFF} changes them.
      *
      * @param listener the client listener of the connection
      * @return the IDs of the addons, or none before the hello request or after the connection closed
      */
     public static Set<String> enabledAddons(PacketListener listener) {
-        var state = ClientNetwork.frames(listener);
+        return ClientNetwork.enabledAddons(ClientNetwork.frames(listener));
+    }
+
+    /**
+     * Gives the addons whose messages are on for a connection, as {@link #enabledAddons(PacketListener)} does.
+     *
+     * @param state the frame state of the connection, or {@code null} if it has none
+     * @return the IDs of the addons
+     */
+    static Set<String> enabledAddons(@Nullable ConnectionFrames state) {
         var addons = state == null ? null : state.attached(ServerAddons.class);
         return addons == null ? Set.of() : addons.enabled;
+    }
+
+    /**
+     * Gives the addons that the last hello request of the server turned on for a connection, also those that the server
+     * turned off since.
+     *
+     * @param state the frame state of the connection, or {@code null} if it has none
+     * @return the IDs of the addons
+     */
+    static Set<String> advertisedAddons(@Nullable ConnectionFrames state) {
+        var addons = state == null ? null : state.attached(ServerAddons.class);
+        return addons == null ? Set.of() : addons.advertised;
+    }
+
+    /**
+     * Records the addons that a hello request of the server turned on for a connection.
+     *
+     * @param state the frame state of the connection
+     * @param addons the IDs of the addons that both sides have with the same schema hash
+     */
+    static void turnOn(ConnectionFrames state, Set<String> addons) {
+        var known = state.attachment(ServerAddons.class, ServerAddons::new);
+        known.advertised = Set.copyOf(addons);
+        known.enabled = known.advertised;
+    }
+
+    /**
+     * Records the addons that the server turned off, and turns the other addons of its last hello request on again. This
+     * client forgets the synced values of each addon that goes off, without a call of their listeners.
+     *
+     * @param state the frame state of the connection
+     * @param off the IDs of the addons that are off
+     */
+    static void turnOff(ConnectionFrames state, Set<String> off) {
+        var known = state.attachment(ServerAddons.class, ServerAddons::new);
+        var enabled = new HashSet<>(known.advertised);
+        enabled.removeAll(off);
+
+        var before = known.enabled;
+        known.enabled = Set.copyOf(enabled);
+        for (var addonId : before) {
+            if (!enabled.contains(addonId)) {
+                SyncedValues.forgetOnClient(state, addonId);
+            }
+        }
     }
 
     /**
@@ -151,6 +207,7 @@ public final class ClientNetwork {
 
         var addons = state.attached(ServerAddons.class);
         if (addons != null) {
+            addons.advertised = Set.of();
             addons.enabled = Set.of();
             addons.helloSent = false;
         }
@@ -288,6 +345,22 @@ public final class ClientNetwork {
     }
 
     /**
+     * Handles the addons that the server turned off or on, on the client main thread, with
+     * {@link #turnOff(ConnectionFrames, Set)}.
+     *
+     * @param listener the client listener of the connection
+     * @param connection the frame state of the connection
+     * @param frame the {@code ADDONS_OFF} frame
+     * @throws BadFrameException if the frame came in the configuration phase, or cannot be read
+     */
+    private static void onAddonsOff(PacketListener listener, ConnectionFrames connection, FrameReader.Frame frame) {
+        if (!(listener instanceof ClientPacketListener)) {
+            throw new BadFrameException("The server sent an ADDONS_OFF frame in the configuration phase");
+        }
+        ClientNetwork.turnOff(connection, Hello.readIds(frame));
+    }
+
+    /**
      * Gives the frame state of the connection that this client is in the game on, for the synced values that it got.
      *
      * @return the state, or {@code null} if this client is not in the game
@@ -332,8 +405,8 @@ public final class ClientNetwork {
             });
         }
 
+        ClientNetwork.turnOn(connection, enabled);
         var state = connection.attachment(ServerAddons.class, ServerAddons::new);
-        state.enabled = Set.copyOf(enabled);
 
         var addons = new HashMap<String, ClientInfo.AddonInfo>();
         local.forEach((id, hash) -> {
@@ -417,8 +490,8 @@ public final class ClientNetwork {
 
         /**
          * @param addonId the ID of the addon
-         * @return {@code true} if the hello request of the server turned the messages of the addon on, and the addon is
-         *     still loaded on this client
+         * @return {@code true} if the messages of the addon are on for the connection, and the addon is still loaded on
+         *     this client
          */
         @Override
         public boolean isEnabled(String addonId) {
@@ -431,7 +504,7 @@ public final class ClientNetwork {
          */
         @Override
         public boolean wasAdvertised(String addonId) {
-            return ClientNetwork.enabledAddons(this.listener).contains(addonId);
+            return ClientNetwork.advertisedAddons(ClientNetwork.frames(this.listener)).contains(addonId);
         }
 
         /**
@@ -486,11 +559,12 @@ public final class ClientNetwork {
     }
 
     /**
-     * The addons whose messages are on for a connection, and whether the free hello of its configuration went, an
-     * attachment of the frame state of the connection.
+     * The addons that the last hello request turned on for a connection, those of them that are on now, and whether the
+     * free hello of its configuration went, an attachment of the frame state of the connection.
      */
     private static final class ServerAddons {
 
+        private volatile Set<String> advertised = Set.of();
         private volatile Set<String> enabled = Set.of();
         private volatile boolean helloSent;
     }

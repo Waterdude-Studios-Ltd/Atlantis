@@ -3,19 +3,27 @@ package de.waterdu.atlantis.client.network;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.mixin.network.MixinClientCommonPacketListenerImpl;
 import de.waterdu.atlantis.network.Network;
+import de.waterdu.atlantis.network.Synced;
 import de.waterdu.atlantis.network.TestConnections;
 import de.waterdu.atlantis.network.TestMainThread;
 import de.waterdu.atlantis.network.internal.ConnectionFrames;
 import de.waterdu.atlantis.network.internal.FrameKind;
 import de.waterdu.atlantis.network.internal.FrameRate;
+import de.waterdu.atlantis.network.internal.FrameReader;
 import de.waterdu.atlantis.network.internal.FrameWriter;
 import de.waterdu.atlantis.network.internal.Frames;
 import de.waterdu.atlantis.network.internal.Hello;
+import de.waterdu.atlantis.network.internal.SyncedValues;
+import de.waterdu.atlantis.test.AddonClasses;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
+import de.waterdu.atlantis.trident.AddonOwnership;
+import de.waterdu.atlantis.trident.Trident;
 import net.minecraft.client.multiplayer.ClientConfigurationPacketListenerImpl;
+import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.PacketListener;
+import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.protocol.PacketFlow;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -26,6 +34,9 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -58,9 +69,11 @@ class ClientNetworkTest {
      */
     @AfterEach
     void uninstall() {
-        for (var kind : List.of(FrameKind.HELLO_REQUEST, FrameKind.MESSAGE, FrameKind.REPLY, FrameKind.SYNC)) {
+        for (var kind : List.of(FrameKind.HELLO_REQUEST, FrameKind.MESSAGE, FrameKind.REPLY, FrameKind.SYNC, FrameKind.ADDONS_OFF)) {
             Frames.handleOnClient(kind, null);
         }
+
+        Trident.resetForTesting();
     }
 
     /**
@@ -116,6 +129,118 @@ class ClientNetworkTest {
     }
 
     /**
+     * Checks that a frame of the server turns an addon off, that this client then forgets its synced values without a
+     * call of a listener and keeps those of another addon, that the messages of the addon are still no fault of the
+     * server, and that the next frame turns the addon on again, with the default until the value comes again.
+     */
+    @Test
+    void theServerTurnsAnAddonOffAndOnAgain() {
+        SyncedValues.installClient(() -> this.frames, addonId -> ClientNetwork.enabledAddons(this.frames).contains(addonId));
+        var calls = new ArrayList<Integer>();
+        var points = ClientNetworkTest.declare("points", PointsAddon.class, PointsAddon::declare);
+        var skills = ClientNetworkTest.declare("skills", SkillsAddon.class, SkillsAddon::declare);
+        points.onChange(calls::add);
+        ClientNetwork.turnOn(this.frames, Set.of("points", "skills"));
+        this.sync("points:points", 5);
+        this.sync("skills:level", 6);
+
+        assertThat(points.local()).isEqualTo(5);
+        assertThat(skills.local()).isEqualTo(6);
+
+        this.receiveInGame(FrameKind.ADDONS_OFF, buffer -> buffer.writeVarInt(1).writeUtf("points"));
+
+        assertThat(ClientNetwork.enabledAddons(this.frames)).containsExactly("skills");
+        assertThat(ClientNetwork.advertisedAddons(this.frames)).containsExactlyInAnyOrder("points", "skills");
+        assertThat(points.local()).isZero();
+        assertThat(skills.local()).isEqualTo(6);
+
+        this.receiveInGame(FrameKind.ADDONS_OFF, buffer -> buffer.writeVarInt(0));
+
+        assertThat(ClientNetwork.enabledAddons(this.frames)).containsExactlyInAnyOrder("points", "skills");
+        assertThat(points.local()).isZero();
+        assertThat(calls).containsExactly(5);
+
+        this.sync("points:points", 5);
+
+        assertThat(points.local()).isEqualTo(5);
+        assertThat(calls).containsExactly(5, 5);
+        assertThat(this.frames.badFrames().count()).isZero();
+    }
+
+    /**
+     * Checks that a frame of the server cannot turn on an addon that the hello request did not turn on, that the frame is
+     * bad in the configuration phase, and that the start of a configuration turns every addon off.
+     */
+    @Test
+    void theServerTurnsOnOnlyAddonsOfItsHelloRequest() {
+        ClientNetwork.turnOn(this.frames, Set.of("points"));
+        this.receiveInGame(FrameKind.ADDONS_OFF, buffer -> buffer.writeVarInt(2).writeUtf("points").writeUtf("skills"));
+        assertThat(ClientNetwork.enabledAddons(this.frames)).isEmpty();
+
+        this.receiveInGame(FrameKind.ADDONS_OFF, buffer -> buffer.writeVarInt(0));
+        assertThat(ClientNetwork.enabledAddons(this.frames)).containsExactly("points");
+
+        this.receive(this.listener, FrameKind.ADDONS_OFF, buffer -> buffer.writeVarInt(1).writeUtf("points"));
+        assertThat(ClientNetwork.enabledAddons(this.frames)).containsExactly("points");
+        assertThat(this.frames.badFrames().count()).isEqualTo(1);
+
+        ClientNetwork.onConfigurationStart(TestConnections.of(this.frames));
+        assertThat(ClientNetwork.enabledAddons(this.frames)).isEmpty();
+        assertThat(ClientNetwork.advertisedAddons(this.frames)).isEmpty();
+    }
+
+    /**
+     * Loads an addon with the class that declares its synced value, and declares the value.
+     *
+     * @param id the ID of the addon
+     * @param type the class
+     * @param declaration declares the value
+     * @return the value
+     */
+    private static Synced.Global<Integer> declare(String id, Class<?> type, Supplier<Synced.Global<Integer>> declaration) {
+        var container = AddonClasses.container(id, Set.of(), type);
+        Trident.add(container);
+        AddonOwnership.register(id, container.classNames());
+        return AddonOwnership.runAs(id, declaration);
+    }
+
+    /**
+     * Applies a synced value of the server, for the addons that are on for the connection.
+     *
+     * @param id the ID of the value
+     * @param value the value, which takes one byte
+     */
+    private void sync(String id, int value) {
+        var data = FrameWriter.write(FrameKind.SYNC, buffer -> buffer.writeVarInt(1).writeUtf(id).writeVarInt(1).writeVarInt(value), RegistryAccess.EMPTY, PacketFlow.CLIENTBOUND);
+        var frame = FrameReader.read(data.getFirst(), RegistryAccess.EMPTY, this.frames.parts());
+        assertThat(frame).isNotNull();
+        SyncedValues.receiveOnClient(this.frames, frame, ClientNetwork.enabledAddons(this.frames)::contains);
+    }
+
+    /**
+     * Passes a frame of the server to a client in the game.
+     *
+     * @param kind the kind of the frame
+     * @param body writes the body
+     */
+    private void receiveInGame(FrameKind kind, Consumer<RegistryFriendlyByteBuf> body) {
+        this.receive(mock(ClientPacketListener.class), kind, body);
+    }
+
+    /**
+     * Passes a frame of the server to the client.
+     *
+     * @param listener the client listener of the connection
+     * @param kind the kind of the frame
+     * @param body writes the body
+     */
+    private void receive(PacketListener listener, FrameKind kind, Consumer<RegistryFriendlyByteBuf> body) {
+        for (var data : FrameWriter.write(kind, body, RegistryAccess.EMPTY, PacketFlow.CLIENTBOUND)) {
+            Frames.acceptOnClient(listener, this.frames, RegistryAccess.EMPTY, data, new TestMainThread());
+        }
+    }
+
+    /**
      * Passes a hello request of a server without addons to the client.
      */
     private void requestHello() {
@@ -143,6 +268,42 @@ class ClientNetworkTest {
         var listener = mock(ClientConfigurationPacketListenerImpl.class, withSettings().extraInterfaces(MixinClientCommonPacketListenerImpl.class));
         when(((MixinClientCommonPacketListenerImpl) listener).atlantis$getConnection()).thenReturn(connection);
         return listener;
+    }
+
+    /**
+     * The class of the addon {@code points} that declares its synced value.
+     */
+    static final class PointsAddon {
+
+        /**
+         * Prevents instantiation.
+         */
+        private PointsAddon() {}
+
+        /**
+         * @return a new declaration of the global value {@code points}
+         */
+        static Synced.Global<Integer> declare() {
+            return Synced.global("points", Integer.class, 0);
+        }
+    }
+
+    /**
+     * The class of the addon {@code skills} that declares its synced value.
+     */
+    static final class SkillsAddon {
+
+        /**
+         * Prevents instantiation.
+         */
+        private SkillsAddon() {}
+
+        /**
+         * @return a new declaration of the global value {@code level}
+         */
+        static Synced.Global<Integer> declare() {
+            return Synced.global("level", Integer.class, 0);
+        }
     }
 
     /**

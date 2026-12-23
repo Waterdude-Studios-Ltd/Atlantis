@@ -21,7 +21,9 @@ import net.minecraft.client.gui.screens.worldselection.WorldCreationUiState;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
 import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
 import org.jspecify.annotations.Nullable;
 
@@ -69,6 +71,8 @@ final class ClientScript {
     private volatile @Nullable ScheduledFuture<?> poll;
     private @Nullable Long nonce;
     private @Nullable Integer readAfterReconfiguration;
+    private @Nullable Integer readWhileOff;
+    private boolean pingedAfterOff;
     private @Nullable ClientPacketListener heldListener;
     private long holdStartedAt;
     private boolean worldOpened;
@@ -134,8 +138,8 @@ final class ClientScript {
     }
 
     /**
-     * Checks the screen of the client once: fails on a disconnected screen, follows the hold, opens the world in single
-     * player, and records the join on a vanilla server.
+     * Checks the client once: fails on a disconnected screen, reads the synced value while the addon is off on the server,
+     * follows the hold, opens the world in single player, and records the join on a vanilla server.
      */
     private void tick() {
         if (!this.verdict.isRunning()) {
@@ -150,6 +154,11 @@ final class ClientScript {
             return;
         }
 
+        if (this.kind == CellKind.PAIR && this.readWhileOff == null && this.verdict.recorded(Steps.SYNCED_VALUE) && minecraft.player != null && !Network.serverHasAddon(JoinCheck.ID)) {
+            this.readWhileOff = this.value.local();
+            ClientScript.selectNextSlot(minecraft);
+        }
+
         var held = this.heldListener;
         if (held != null) {
             this.followHold(minecraft, held);
@@ -162,6 +171,22 @@ final class ClientScript {
             default -> {
             }
         }
+    }
+
+    /**
+     * Selects the next hotbar slot, which tells the server that this client saw that the addon is off.
+     *
+     * @param minecraft the client
+     */
+    private static void selectNextSlot(Minecraft minecraft) {
+        var player = minecraft.player;
+        if (player == null) {
+            return;
+        }
+
+        var inventory = player.getInventory();
+        inventory.selected = (inventory.selected + 1) % Inventory.getSelectionSize();
+        player.connection.send(new ServerboundSetCarriedItemPacket(inventory.selected));
     }
 
     /**
@@ -330,12 +355,17 @@ final class ClientScript {
 
     /**
      * Records the ping, answers with the pong, and sends the echo request. Fails {@code synced_default} if no value
-     * came from the server before the ping. Only the first ping counts.
+     * came from the server before the ping. Of a later ping, notes only that it came after the addon was off.
      *
      * @param ping the ping
      */
     private void onPing(JoinPing ping) {
-        if (!this.verdict.isRunning() || this.nonce != null) {
+        if (!this.verdict.isRunning()) {
+            return;
+        }
+
+        if (this.nonce != null) {
+            this.pingedAfterOff = this.readWhileOff != null;
             return;
         }
 
@@ -343,7 +373,7 @@ final class ClientScript {
         this.nonce = nonce;
 
         if (!this.verdict.recorded(Steps.SYNCED_DEFAULT)) {
-            this.verdict.record(Steps.SYNCED_DEFAULT, false, "The ping came before the first value from the server; the client reads " + this.value.get());
+            this.verdict.record(Steps.SYNCED_DEFAULT, false, "The ping came before the first value from the server; the client reads " + this.value.local());
             return;
         }
 
@@ -378,7 +408,8 @@ final class ClientScript {
 
     /**
      * Records the values that come from the server: the first must be the default 0, which the server sends at the
-     * join. Then it records 7, and after the reconfiguration that 7 came again, and 9.
+     * join. Then it records 7, that 7 came again after the server turned the addon off and on, and after the
+     * reconfiguration that 7 came again, and 9.
      *
      * @param newValue the new value
      */
@@ -394,6 +425,12 @@ final class ClientScript {
 
         if (newValue == JoinCheck.SET_VALUE && !this.verdict.recorded(Steps.SYNCED_VALUE)) {
             this.verdict.record(Steps.SYNCED_VALUE, true, "The value " + newValue + " came from the server");
+        } else if (newValue == JoinCheck.SET_VALUE && this.kind == CellKind.PAIR) {
+            var read = this.readWhileOff;
+            var on = Network.serverHasAddon(JoinCheck.ID);
+            this.verdict.record(Steps.ADDON_OFF, read != null && read == JoinCheck.DEFAULT_VALUE && on && this.pingedAfterOff, read == null
+                    ? "The value " + newValue + " came again, but the client never saw that the addon is off"
+                    : "The client read " + read + " while the addon was off. The value " + newValue + " came again, and the addon is " + (on ? "on" : "off") + ". The message before it " + (this.pingedAfterOff ? "came" : "did not come"));
         } else if (newValue == JoinCheck.SET_VALUE) {
             this.sentAgain = true;
         } else if (newValue == JoinCheck.RECONFIGURED_VALUE && this.kind.reconfigures() && !this.verdict.recorded(Steps.SYNCED_AFTER_RECONFIGURE)) {
@@ -419,7 +456,7 @@ final class ClientScript {
             return;
         }
 
-        var read = this.value.get();
+        var read = this.value.local();
         this.readAfterReconfiguration = read;
         if (read != JoinCheck.SET_VALUE || !this.sentAgain) {
             var detail = "After the reconfiguration the client reads " + read + ", and " + JoinCheck.SET_VALUE + (this.sentAgain ? " came" : " did not come") + " from the server again";

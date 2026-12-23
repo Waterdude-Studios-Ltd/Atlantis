@@ -42,7 +42,14 @@ public enum FrameKind {
      * One part of a message that is too large for one frame. {@link FrameWriter} writes it and {@link PartAssembler}
      * joins the parts again.
      */
-    PART(6);
+    PART(6),
+
+    /**
+     * The server tells a client in the game which addons of its last {@link #HELLO_REQUEST} are off now, such as after an
+     * unload. Each frame replaces the one before it, so a frame without addons turns all of them on again. The body is
+     * the number of addons (VarInt, at most {@link Hello#MAX_ADDONS}), then the ID of each (string).
+     */
+    ADDONS_OFF(7);
 
     private static final FrameKind[] BY_ID = values();
 

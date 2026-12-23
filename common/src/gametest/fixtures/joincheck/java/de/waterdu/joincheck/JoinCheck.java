@@ -59,7 +59,7 @@ public final class JoinCheck {
      */
     @Addon.Setup
     static void setup() {
-        var synced = Synced.perPlayer(JoinCheck.ID, "value", Integer.class, JoinCheck.DEFAULT_VALUE);
+        var synced = Synced.perPlayer("value", Integer.class, JoinCheck.DEFAULT_VALUE);
         JoinCheck.value = synced;
 
         var properties = JoinCheckProperties.read();
