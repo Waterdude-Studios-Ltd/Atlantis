@@ -298,7 +298,7 @@ class AddonPlugin : Plugin<Project> {
                 filter { line -> tokens.get().entries.fold(line) { expanded, (key, value) -> expanded.replace("\${$key}", value) } }
             }
             doLast {
-                checkAddonJson(destinationDir.resolve(ADDON_JSON), updatesUrl.orNull, logger)
+                checkAddonJson(destinationDir.resolve(ADDON_JSON), baseTokens.getValue("atlantisVersion"), updatesUrl.orNull, logger)
             }
         }
 
@@ -502,13 +502,14 @@ class AddonPlugin : Plugin<Project> {
      * Checks the processed `addon.json`.
      *
      * @param file the processed `addon.json`
+     * @param atlantis the version of Atlantis that the addon builds against
      * @param updatesUrl the URL set in `addon { updates { url } }`, or `null` if it is not set
      * @param logger the logger to warn with
      * @throws GradleException if the file is missing or invalid
      */
-    internal fun checkAddonJson(file: File, updatesUrl: String?, logger: Logger) {
+    internal fun checkAddonJson(file: File, atlantis: String, updatesUrl: String?, logger: Logger) {
         if (!file.isFile) {
-            throw GradleException("Addons need a $ADDON_JSON in src/main/resources, see https://waterdu.de/atlantis/schemas/addon.schema.json")
+            throw GradleException("Addons need a $ADDON_JSON in src/main/resources, see $SCHEMAS/addon.schema.json")
         }
 
         val metadata = JsonSlurper().parse(file) as? Map<*, *> ?: throw GradleException("$ADDON_JSON must be a JSON object")
@@ -521,6 +522,7 @@ class AddonPlugin : Plugin<Project> {
             throw GradleException("$ADDON_JSON is missing a version")
         }
 
+        schemaWarning(metadata["\$schema"], atlantis)?.let(logger::warn)
         checkUpdatesUrl(metadata[UPDATES_URL], updatesUrl, logger)
         checkClient(metadata[CLIENT])
         checkClientVersions(metadata[CLIENT_VERSIONS])
@@ -533,6 +535,21 @@ class AddonPlugin : Plugin<Project> {
         mixins.filterIsInstance<String>().filterNot { file.resolveSibling(it).isFile }.takeIf { it.isNotEmpty() }?.let { missing ->
             throw GradleException("$ADDON_JSON lists mixin configs that aren't in src/main/resources: ${missing.joinToString()}")
         }
+    }
+
+    /**
+     * Finds a `$schema` of `addon.json` that is the schema of another Atlantis version.
+     *
+     * @param value the value of `$schema`, or `null` if it is missing
+     * @param atlantis the version of Atlantis that the addon builds against
+     * @return the warning, or `null` if the schema fits
+     */
+    internal fun schemaWarning(value: Any?, atlantis: String): String? {
+        val expected = "$SCHEMAS/addon-${atlantis.substringBefore('+')}.schema.json"
+        if (value !is String || !value.startsWith("$SCHEMAS/addon-") || value == expected) {
+            return null
+        }
+        return "$ADDON_JSON has the \$schema '$value', but the addon builds against Atlantis $atlantis. Use $expected"
     }
 
     /**
@@ -634,6 +651,7 @@ class AddonPlugin : Plugin<Project> {
 
     private companion object {
         const val ADDON_JSON = "addon.json"
+        const val SCHEMAS = "https://waterdu.de/atlantis/schemas"
         const val UPDATES_URL = "updates_url"
         const val CLIENT = "client"
         const val CLIENT_VERSIONS = "client_versions"

@@ -2,15 +2,18 @@ package de.waterdu.atlantis.addon.gradle
 
 import org.gradle.api.GradleException
 import org.gradle.api.Project
+import org.gradle.api.logging.Logger
 import org.gradle.api.logging.Logging
 import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Assertions.assertDoesNotThrow
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.lang.reflect.Proxy
 
 /**
  * Tests the dependencies that [AddonPlugin] gives an addon, and its checks of `addon.json`.
@@ -45,7 +48,7 @@ class AddonPluginTest {
     fun checkAddonJsonRefusesAnUnknownClientValue(@TempDir dir: File) {
         val file = dir.addonJson("""{"id": "example", "version": "1.0.0", "client": "sometimes"}""")
 
-        val error = assertThrows(GradleException::class.java) { AddonPlugin().checkAddonJson(file, null, LOGGER) }
+        val error = assertThrows(GradleException::class.java) { AddonPlugin().checkAddonJson(file, "10.0.0", null, LOGGER) }
 
         assertTrue("sometimes" in error.message.orEmpty(), error.message)
         assertTrue("none, optional, required" in error.message.orEmpty(), error.message)
@@ -61,7 +64,7 @@ class AddonPluginTest {
         for (client in listOf("none", "optional", "required")) {
             val file = dir.addonJson("""{"id": "example", "version": "1.0.0", "client": "$client", "client_versions": ">=1.0 <2 || ^3.1.0"}""")
 
-            assertDoesNotThrow { AddonPlugin().checkAddonJson(file, null, LOGGER) }
+            assertDoesNotThrow { AddonPlugin().checkAddonJson(file, "10.0.0", null, LOGGER) }
         }
     }
 
@@ -76,7 +79,7 @@ class AddonPluginTest {
         for (range in listOf(">=banana", "[1.2,2)")) {
             val file = dir.addonJson("""{"id": "example", "version": "1.0.0", "client_versions": "$range"}""")
 
-            val error = assertThrows(GradleException::class.java) { AddonPlugin().checkAddonJson(file, null, LOGGER) }
+            val error = assertThrows(GradleException::class.java) { AddonPlugin().checkAddonJson(file, "10.0.0", null, LOGGER) }
 
             assertTrue("client_versions" in error.message.orEmpty(), error.message)
             assertTrue(range in error.message.orEmpty(), error.message)
@@ -95,14 +98,51 @@ class AddonPluginTest {
         for (range in listOf("", "*", "X", "||", "1.0 ||", "2147483647", "v1.2.3.4-beta.1+build", "\\u0001>=1.0\\u0001", ">=\\u00011.0", "1.0\\t<2")) {
             val file = dir.addonJson("""{"id": "example", "version": "1.0.0", "client_versions": "$range"}""")
 
-            assertDoesNotThrow({ AddonPlugin().checkAddonJson(file, null, LOGGER) }, "'$range' is a range")
+            assertDoesNotThrow({ AddonPlugin().checkAddonJson(file, "10.0.0", null, LOGGER) }, "'$range' is a range")
         }
 
         for (range in listOf(">=99999999999", "2147483648", "1.99999999999", "1.2.99999999999", "1.2.3.99999999999", "\\u00a0>=1.0", ">=1.0\\u2003", ">=", "1.0 \\u0001 2.0")) {
             val file = dir.addonJson("""{"id": "example", "version": "1.0.0", "client_versions": "$range"}""")
 
-            assertThrows(GradleException::class.java, { AddonPlugin().checkAddonJson(file, null, LOGGER) }, "'$range' is not a range")
+            assertThrows(GradleException::class.java, { AddonPlugin().checkAddonJson(file, "10.0.0", null, LOGGER) }, "'$range' is not a range")
         }
+    }
+
+    /**
+     * Checks that a `$schema` of another Atlantis version gives a warning that names the schema to use, and that the schema of
+     * the highest release, the schema of the version and a schema elsewhere give none.
+     */
+    @Test
+    fun aSchemaOfAnotherVersionGivesAWarning() {
+        val schemas = "https://waterdu.de/atlantis/schemas"
+        val warning = AddonPlugin().schemaWarning("$schemas/addon-10.1.0-beta1.schema.json", "10.1.0")
+        assertTrue("$schemas/addon-10.1.0.schema.json" in warning.orEmpty(), warning)
+
+        for (schema in listOf(null, 1, "$schemas/addon.schema.json", "$schemas/addon-10.1.0.schema.json", "../addon-10.0.0.schema.json")) {
+            assertNull(AddonPlugin().schemaWarning(schema, "10.1.0"), "$schema")
+        }
+        assertNull(AddonPlugin().schemaWarning("$schemas/addon-10.1.0.schema.json", "10.1.0+local"))
+    }
+
+    /**
+     * Checks that the check of `addon.json` logs the warning about the schema of another Atlantis version.
+     *
+     * @param dir a temporary folder for the `addon.json`
+     */
+    @Test
+    fun checkAddonJsonWarnsAboutTheSchemaOfAnotherVersion(@TempDir dir: File) {
+        val file = dir.addonJson("""{"${'$'}schema": "https://waterdu.de/atlantis/schemas/addon-9.0.0.schema.json", "id": "example", "version": "1.0.0"}""")
+        val warnings = mutableListOf<String>()
+        val logger = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(Logger::class.java)) { _, method, arguments ->
+            if (method.name == "warn") {
+                warnings += arguments.first().toString()
+            }
+            null
+        } as Logger
+
+        AddonPlugin().checkAddonJson(file, "10.0.0", null, logger)
+
+        assertTrue("addon-10.0.0.schema.json" in warnings.single(), "$warnings")
     }
 
     /**

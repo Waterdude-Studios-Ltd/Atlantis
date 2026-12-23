@@ -46,6 +46,7 @@ class UploadMavenTest {
                     publish(sftp, "1.1.0")
                     assertEquals(listOf("1.0.0", "1.1.0"), versions(sftp), "after a loss at step $step")
                     assertEquals("schema of 1.1.0", sftp.text(SCHEMA), "after a loss at step $step")
+                    assertEquals("schema of 1.1.0", sftp.text(schemaOf("1.1.0")), "after a loss at step $step")
                     assertFalse(sftp.paths().any { ".old-" in it }, "after a loss at step $step: ${sftp.paths()}")
                     assertEquals(listOf("1.1.0", "1.0.0"), indexed(sftp), "after a loss at step $step")
                     step++
@@ -164,6 +165,7 @@ class UploadMavenTest {
         assertTrue("at the same time" in error.message.orEmpty(), error.message)
         assertEquals("other jar", sftp.text(jar))
         assertNull(sftp.text("$ARTIFACT/1.1.0/example-1.1.0.pom"), "a file of this publish is on the server")
+        assertNull(sftp.text(schemaOf("1.1.0")), "the schema of this publish is on the server")
     }
 
     /**
@@ -231,6 +233,124 @@ class UploadMavenTest {
     }
 
     /**
+     * Checks that each publish uploads the schema of its version, also of a beta, a snapshot and an older release, that the
+     * name leaves out build metadata, and that the schemas of the other versions stay.
+     */
+    @Test
+    fun eachPublishUploadsTheSchemaOfItsVersion() {
+        val sftp = FakeSftp()
+        val versions = listOf("1.0.0-beta1", "1.0.0", "1.1.0", "1.0.1", "1.2.0-SNAPSHOT")
+        versions.forEach { publish(sftp, it) }
+        publish(sftp, "1.2.0-beta1+1.21.1")
+
+        versions.forEach { assertEquals("schema of $it", sftp.text(schemaOf(it))) }
+        assertEquals("schema of 1.2.0-beta1+1.21.1", sftp.text(schemaOf("1.2.0-beta1")))
+        assertEquals("schema of 1.1.0", sftp.text(SCHEMA))
+    }
+
+    /**
+     * Checks that the `$id` of the schema of a version is its own URL, that nothing else in it changes, and that the public
+     * schema keeps its `$id`.
+     */
+    @Test
+    fun theSchemaOfAVersionNamesItsOwnUrl() {
+        val sftp = FakeSftp()
+        val text = """{"${'$'}id": "https://example.com/addon.schema.json", "description": "See https://example.com/addon.schema.json"}"""
+
+        publish(sftp, "1.0.0", schema = text)
+
+        assertEquals(text, sftp.text(SCHEMA))
+        assertEquals(text.replaceFirst("addon.schema.json", "addon-1.0.0.schema.json"), sftp.text(schemaOf("1.0.0")))
+    }
+
+    /**
+     * Checks that another schema for a published version is refused without `-Pforce` before anything is written, that an
+     * identical one is not uploaded again, and that the schema of a snapshot is replaced.
+     */
+    @Test
+    fun thePublishedSchemaOfAVersionIsNotReplaced() {
+        for (version in listOf("1.0.0", "1.0.0-beta1")) {
+            val sftp = FakeSftp()
+            publish(sftp, version)
+            sftp.connect(-1, false)
+
+            publish(sftp, version)
+            assertTrue(sftp.operations.none { it.startsWith("put ${schemaOf(version)}") }, "${sftp.operations}")
+
+            sftp.connect(-1, false)
+            val error = assertThrows(GradleException::class.java) { publish(sftp, version, schema = "other") }
+            assertTrue("addon-$version.schema.json" in error.message.orEmpty(), error.message)
+            assertTrue(sftp.states.isEmpty(), "a refused publish writes nothing")
+
+            publish(sftp, version, schema = "other", force = true)
+            assertEquals("other", sftp.text(schemaOf(version)))
+        }
+
+        val sftp = FakeSftp()
+        publish(sftp, "1.0.0-SNAPSHOT")
+        publish(sftp, "1.0.0-SNAPSHOT", schema = "other")
+        assertEquals("other", sftp.text(schemaOf("1.0.0-SNAPSHOT")))
+    }
+
+    /**
+     * Checks that versions that differ only in their build metadata share one published schema: another one is refused
+     * without `-Pforce`, and an identical one passes.
+     */
+    @Test
+    fun buildMetadataDoesNotReplaceAPublishedSchema() {
+        for ((first, second) in listOf("1.0.0" to "1.0.0+build", "1.0.0+1.21.1" to "1.0.0+build+1.21.1")) {
+            val sftp = FakeSftp()
+            publish(sftp, first, schema = "published")
+
+            val error = assertThrows(GradleException::class.java) { publish(sftp, second, schema = "other") }
+            assertTrue("addon-1.0.0.schema.json" in error.message.orEmpty(), error.message)
+            assertEquals("published", sftp.text(schemaOf("1.0.0")))
+
+            publish(sftp, second, schema = "published")
+            assertEquals(listOf(first, second), versions(sftp))
+        }
+    }
+
+    /**
+     * Checks that the schema of a version that no metadata lists, because its publish broke, is replaced without
+     * `-Pforce`, also if the versions of the artifacts have the Minecraft version as build metadata.
+     */
+    @Test
+    fun theSchemaOfABrokenPublishIsReplaced() {
+        for (metadata in listOf("", "+1.21.1")) {
+            val sftp = FakeSftp()
+            publish(sftp, "1.0.0$metadata")
+            sftp.write(schemaOf("1.1.0"), "schema of a broken publish")
+
+            publish(sftp, "1.1.0$metadata")
+
+            assertEquals("schema of 1.1.0$metadata", sftp.text(schemaOf("1.1.0")))
+        }
+    }
+
+    /**
+     * Checks that the schema of a version is on the server before the metadata lists the version, and that a dry run writes
+     * no schema.
+     */
+    @Test
+    fun theSchemaIsThereBeforeTheMetadata() {
+        val sftp = FakeSftp()
+        publish(sftp, "1.0.0-beta1", dryRun = true)
+        assertTrue(sftp.paths().isEmpty(), "${sftp.paths()}")
+
+        var metadata = 0
+        sftp.beforeOperation = { operation ->
+            if (operation.startsWith("put $ARTIFACT/maven-metadata.xml")) {
+                metadata++
+                assertEquals("schema of 1.0.0-beta1", sftp.text(schemaOf("1.0.0-beta1")))
+            }
+        }
+        publish(sftp, "1.0.0-beta1")
+
+        assertTrue(metadata > 0, "the publish writes metadata")
+    }
+
+    /**
      * Stages a version of the artifact and uploads it.
      *
      * @param sftp the server
@@ -238,8 +358,16 @@ class UploadMavenTest {
      * @param content the start of the text of the jar
      * @param force whether to replace published versions
      * @param dryRun whether to write nothing
+     * @param schema the text of the addon schema
      */
-    private fun publish(sftp: FakeSftp, version: String, content: String = "jar", force: Boolean = false, dryRun: Boolean = false) {
+    private fun publish(
+        sftp: FakeSftp,
+        version: String,
+        content: String = "jar",
+        force: Boolean = false,
+        dryRun: Boolean = false,
+        schema: String = "schema of $version"
+    ) {
         val staging = dir.resolve("staging").apply { deleteRecursively() }
         val artifact = staging.resolve("de/example/example")
         val folder = artifact.resolve(version).apply { mkdirs() }
@@ -248,11 +376,12 @@ class UploadMavenTest {
         artifact.resolve("maven-metadata.xml").writeText(
             "<metadata><groupId>de.example</groupId><artifactId>example</artifactId><versioning><versions><version>$version</version></versions></versioning></metadata>"
         )
-        val schemaFile = dir.resolve("addon.schema.json").apply { writeText("schema of $version") }
+        val schemaFile = dir.resolve("addon.schema.json").apply { writeText(schema) }
 
         val task = project().tasks.create("uploadMaven", UploadMaven::class.java)
         task.staging.set(staging)
         task.schema.set(schemaFile)
+        task.version.set(version)
         task.mavenPath.set(MAVEN)
         task.schemaPath.set(SCHEMA.substringBeforeLast('/'))
         task.repositoryUrl.set("https://example.com/maven")
@@ -262,6 +391,14 @@ class UploadMavenTest {
         task.host.set("example.com")
         task.upload(sftp)
     }
+
+    /**
+     * Gives the remote path of the schema of a version.
+     *
+     * @param version the version, without build metadata
+     * @return the path
+     */
+    private fun schemaOf(version: String): String = SCHEMA.replace("addon.", "addon-$version.")
 
     /**
      * Runs `updateMavenIndex`.
