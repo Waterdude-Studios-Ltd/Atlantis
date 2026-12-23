@@ -25,18 +25,27 @@ import de.waterdu.atlantis.network.internal.Frames;
 import de.waterdu.atlantis.network.internal.Handshake;
 import de.waterdu.atlantis.network.internal.MessageRegistry;
 import de.waterdu.atlantis.playerdata.AtlantisPlayer;
+import net.minecraft.Util;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
 import net.minecraft.network.protocol.common.ClientboundDisconnectPacket;
+import net.minecraft.network.protocol.common.ClientboundPingPacket;
+import net.minecraft.network.protocol.common.custom.BrandPayload;
+import net.minecraft.network.protocol.game.ClientboundSetExperiencePacket;
+import net.minecraft.network.protocol.game.ClientboundSetHealthPacket;
+import net.minecraft.network.protocol.game.ClientboundStartConfigurationPacket;
 import net.minecraft.network.protocol.game.ServerboundConfigurationAcknowledgedPacket;
 import net.minecraft.network.protocol.login.LoginProtocols;
 import net.minecraft.network.protocol.login.ServerboundHelloPacket;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.ServerCommonPacketListenerImpl;
+import net.minecraft.server.network.ServerConfigurationPacketListenerImpl;
 import net.minecraft.server.network.ServerLoginPacketListenerImpl;
 import net.minecraft.server.players.PlayerList;
 import net.minecraft.world.InteractionResult;
@@ -44,7 +53,9 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
 import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Modifier;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -66,6 +77,14 @@ public final class HandshakeGameTest {
     private static final int SECOND_LOGIN_TIMEOUT = 100000;
 
     private static final int EVICTION_TICKS = 20;
+
+    private static final int GAP_TICKS = 5;
+
+    private static final long KEEP_ALIVE_MILLIS = 15000;
+
+    private static final int EXPERIENCE = 50;
+
+    private static final float HEALTH = 7.0F;
 
     /**
      * Prevents instantiation.
@@ -342,6 +361,187 @@ public final class HandshakeGameTest {
         }
 
         helper.succeed();
+    }
+
+    /**
+     * Checks that the server sends only a ping after the client acknowledged a reconfiguration, and starts the
+     * configuration at the pong of that ping and at no other pong. The pong does not count as the answer to the ping
+     * of the loader, which follows it: the brand, the first packet after that answer, does not go out yet.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void aReconfigurationWaitsForThePongOfTheClient(GameTestHelper helper) {
+        try (var script = ConfigurationScript.start(helper)) {
+            script.joinWithTheChannel();
+            var player = HandshakeGameTest.helloAndJoin(helper, script, "10.0.0-gametest");
+            HandshakeGameTest.reconfigure(player);
+            script.takeSent();
+
+            player.connection.handleConfigurationAcknowledged(ServerboundConfigurationAcknowledgedPacket.INSTANCE);
+            script.followAcknowledgement();
+            var pings = script.barrierPings();
+
+            helper.assertValueEqual(script.takeSent().size(), 1, "packets after the acknowledgement");
+            helper.assertValueEqual(pings.size(), 1, "pings after the acknowledgement");
+
+            var id = pings.getFirst();
+            script.pong(id == 1 ? 2 : 1);
+            helper.assertTrue(script.takeSent().isEmpty(), "a pong with another ID started the configuration");
+
+            script.pong(id);
+            var started = script.takeSent();
+            var loaderPing = ConfigurationScript.loader() == AtlantisGameTest.Loader.NEOFORGE ? ConfigurationScript.NEOFORGE_PING : ConfigurationScript.FABRIC_PING;
+
+            helper.assertTrue(started.stream().anyMatch(packet -> packet instanceof ClientboundPingPacket ping && ping.getId() == loaderPing), "the pong did not start the configuration");
+            helper.assertFalse(started.stream().anyMatch(packet -> packet instanceof ClientboundCustomPayloadPacket custom && custom.payload() instanceof BrandPayload), "the pong also answered the ping of the loader");
+
+            script.joinWithTheChannel();
+            HandshakeGameTest.assertOneRequest(helper, script);
+            HandshakeGameTest.helloAndJoin(helper, script, "10.0.0-again");
+        }
+
+        helper.succeed();
+    }
+
+    /**
+     * Checks that no packet goes out between the start of a reconfiguration and the acknowledgement of a client that
+     * takes some ticks for it, not for experience and health that changed right before and not for a send of other
+     * code, that the player is not ticked, and that it has the experience and the health after the new login.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void nothingGoesOutBeforeTheAcknowledgement(GameTestHelper helper) {
+        try (var script = ConfigurationScript.start(helper)) {
+            script.joinWithTheChannel();
+            var first = HandshakeGameTest.helloAndJoin(helper, script, "10.0.0-first");
+            script.tick();
+            first.giveExperiencePoints(EXPERIENCE);
+            first.setHealth(HEALTH);
+            script.takeSent();
+
+            HandshakeGameTest.reconfigure(first);
+            first.takeXpDelay = GAP_TICKS;
+            for (var i = 0; i < GAP_TICKS; i++) {
+                script.tick();
+            }
+
+            first.connection.send(new ClientboundSetHealthPacket(HEALTH, 1, 0.0F));
+
+            helper.assertValueEqual(first.takeXpDelay, GAP_TICKS, "delay that each tick of the player lowers");
+            helper.assertTrue(script.connected(), "the player was disconnected before the acknowledgement");
+            helper.assertTrue(script.takeSent().getLast() instanceof ClientboundStartConfigurationPacket, "a packet went out after the start of the reconfiguration");
+
+            first.connection.handleConfigurationAcknowledged(ServerboundConfigurationAcknowledgedPacket.INSTANCE);
+            script.followReconfiguration();
+            script.joinWithTheChannel();
+            var second = HandshakeGameTest.helloAndJoin(helper, script, "10.0.0-second");
+            script.tick();
+
+            helper.assertValueEqual(second.totalExperience, EXPERIENCE, "experience after the login");
+            helper.assertValueEqual(second.getHealth(), HEALTH, "health after the login");
+            helper.assertTrue(script.takeSent().stream().anyMatch(packet -> packet instanceof ClientboundSetExperiencePacket experience && experience.getTotalExperience() == EXPERIENCE), "the client did not get its experience");
+        }
+
+        helper.succeed();
+    }
+
+    /**
+     * Checks that the ping goes out after the start packet if the acknowledgement is handled before
+     * {@code switchToConfig()} returns. An event listener handles it right before the start packet goes out.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void anEarlyAcknowledgementWaitsForTheSwitch(GameTestHelper helper) {
+        try (var script = ConfigurationScript.start(helper)) {
+            script.joinWithTheChannel();
+            var player = HandshakeGameTest.helloAndJoin(helper, script, "10.0.0-gametest");
+            Mods.modLoader().event(UEvent.INTERCEPT_PACKET).listen(payload -> {
+                if (payload.player() == player && payload.packet() instanceof ClientboundStartConfigurationPacket) {
+                    player.connection.handleConfigurationAcknowledged(ServerboundConfigurationAcknowledgedPacket.INSTANCE);
+                }
+                return InteractionResult.PASS;
+            });
+            script.takeSent();
+
+            HandshakeGameTest.reconfigure(player);
+            var sent = script.takeSent();
+
+            helper.assertTrue(sent.getLast() instanceof ClientboundPingPacket, "no ping after the switch");
+            helper.assertTrue(sent.get(sent.size() - 2) instanceof ClientboundStartConfigurationPacket, "the ping did not follow the start packet");
+        }
+
+        helper.succeed();
+    }
+
+    /**
+     * Checks that the ping of a reconfiguration is forgotten if the connection closes before the pong.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void aCloseBeforeThePongForgetsThePing(GameTestHelper helper) {
+        try (var script = ConfigurationScript.start(helper)) {
+            script.joinWithTheChannel();
+            var player = HandshakeGameTest.helloAndJoin(helper, script, "10.0.0-gametest");
+            HandshakeGameTest.reconfigure(player);
+            player.connection.handleConfigurationAcknowledged(ServerboundConfigurationAcknowledgedPacket.INSTANCE);
+            script.followAcknowledgement();
+            var id = script.barrierPings().getLast();
+            var connection = ((MixinServerCommonPacketListenerImpl) (Object) player.connection).atlantis$getConnection();
+            var configuration = (ServerConfigurationPacketListenerImpl) connection.getPacketListener();
+
+            script.close();
+
+            helper.assertFalse(RuntimeDimensionTypes.onPong(configuration, id), "the ping of the closed connection stayed");
+        }
+
+        helper.succeed();
+    }
+
+    /**
+     * Checks that the server disconnects a client that never acknowledges a reconfiguration, although it does not tick
+     * the player. The test sets the times of the keep-alive back in place of a wait of 15 seconds.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void aClientThatNeverAcknowledgesTimesOut(GameTestHelper helper) {
+        try (var script = ConfigurationScript.start(helper)) {
+            script.joinWithTheChannel();
+            var player = HandshakeGameTest.helloAndJoin(helper, script, "10.0.0-gametest");
+            HandshakeGameTest.reconfigure(player);
+
+            script.tick();
+            helper.assertTrue(script.connected(), "the player was disconnected at once");
+
+            HandshakeGameTest.resetTimes(player);
+            script.tick();
+            helper.assertFalse(script.connected(), "the client did not time out");
+        }
+
+        helper.succeed();
+    }
+
+    /**
+     * Sets every time of the keep-alive of a player to more than 15 seconds ago.
+     *
+     * @param player the player
+     */
+    private static void resetTimes(ServerPlayer player) {
+        var times = Arrays.stream(ServerCommonPacketListenerImpl.class.getDeclaredFields())
+                .filter(field -> field.getType() == long.class && !Modifier.isStatic(field.getModifiers()))
+                .toList();
+        try {
+            for (var time : times) {
+                time.setAccessible(true);
+                time.setLong(player.connection, Util.getMillis() - KEEP_ALIVE_MILLIS - 1);
+            }
+        } catch (IllegalAccessException e) {
+            throw new GameTestAssertException("Cannot set the times of the keep-alive: " + e);
+        }
     }
 
     /**
@@ -881,7 +1081,7 @@ public final class HandshakeGameTest {
      *
      * @param player the player
      */
-    private static void reconfigure(ServerPlayer player) {
+    static void reconfigure(ServerPlayer player) {
         try {
             var pending = Class.forName(RUNTIME_DIMENSION_TYPES + "$Pending");
             var constructor = pending.getDeclaredConstructor(ResourceKey.class, Vec3.class, float.class, float.class, long.class, Connection.class);

@@ -5,9 +5,11 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerCommonPacketListenerImpl;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
+import org.spongepowered.asm.mixin.gen.Invoker;
 
 /**
- * Gives access to the connection, the server and the closed flag of a {@link ServerCommonPacketListenerImpl}.
+ * Gives access to the connection, the server, the closed flag and the keep-alive of a
+ * {@link ServerCommonPacketListenerImpl}.
  */
 @Mixin(ServerCommonPacketListenerImpl.class)
 public interface MixinServerCommonPacketListenerImpl {
@@ -30,4 +32,11 @@ public interface MixinServerCommonPacketListenerImpl {
      */
     @Accessor("closed")
     boolean atlantis$isClosed();
+
+    /**
+     * Sends a keep-alive if it is time for one, and disconnects a client that did not answer in time. After a terminal
+     * packet it sends none, but disconnects a client that does not end the protocol phase within 15 seconds.
+     */
+    @Invoker("keepConnectionAlive")
+    void atlantis$keepConnectionAlive();
 }

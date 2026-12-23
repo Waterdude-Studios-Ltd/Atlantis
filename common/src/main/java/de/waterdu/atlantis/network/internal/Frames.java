@@ -131,9 +131,9 @@ public final class Frames {
     }
 
     /**
-     * Checks if the server sent the packet that starts the configuration phase through a listener. The client then
-     * drops the frames of the game, until the player logs in again with a new game listener. {@code LOG_OUT} fires
-     * before that packet, so its listeners can still send messages.
+     * Checks if the server sent the packet that starts the configuration phase through a listener. The server then
+     * drops each packet of that listener but a disconnect, and the player logs in again with a new one. {@code LOG_OUT}
+     * fires before that packet, so its listeners can still send messages.
      *
      * @param listener the server listener of the connection
      * @return {@code true} if a message of the game that goes out through the listener is lost

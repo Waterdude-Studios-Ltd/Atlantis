@@ -10,6 +10,7 @@ import de.waterdu.atlantis.mixin.registry.MixinMappedRegistry;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.level.DimensionTypeReconfigureEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
+import de.waterdu.atlantis.network.internal.Handshake;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import de.waterdu.atlantis.util.text.TextUtils;
@@ -18,11 +19,13 @@ import net.minecraft.core.MappedRegistry;
 import net.minecraft.core.RegistrationInfo;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.Connection;
+import net.minecraft.network.protocol.common.ClientboundPingPacket;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerCommonPacketListenerImpl;
+import net.minecraft.server.network.ServerConfigurationPacketListenerImpl;
 import net.minecraft.server.players.PlayerList;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.dimension.DimensionType;
@@ -53,6 +56,7 @@ public final class RuntimeDimensionTypes {
     private static final Map<UUID, Sent> SENT = new ConcurrentHashMap<>();
     private static final Map<UUID, Pending> PENDING = new ConcurrentHashMap<>();
     private static final Map<UUID, Connection> SWITCHED = new ConcurrentHashMap<>();
+    private static final Map<Connection, Integer> BARRIERS = new ConcurrentHashMap<>();
     private static final Map<Connection, Long> CLOSED = new ConcurrentHashMap<>();
     private static final Map<UUID, Long> LAST_RECONFIGURATION = new ConcurrentHashMap<>();
     private static final Map<UUID, ResourceKey<Level>> PLACED = new ConcurrentHashMap<>();
@@ -383,6 +387,42 @@ public final class RuntimeDimensionTypes {
     }
 
     /**
+     * Starts the configuration of a client that acknowledged its reconfiguration, as soon as the client can answer.
+     * The client acknowledges on its main thread and sets up its outbound configuration protocol only after that. In
+     * between, it reads packets already, and NeoForge and Fabric answer the first packets of a configuration on the
+     * network thread, which fails and disconnects the client. So the server sends only a ping, which each client
+     * answers on its main thread, thus after the protocol is set up, and {@link #onPong} starts the configuration. The
+     * keep-alive of the listener disconnects a client that stopped answering.
+     *
+     * @param configuration the new configuration listener of the connection
+     */
+    @ApiStatus.Internal
+    public static void startWhenClientIsReady(ServerConfigurationPacketListenerImpl configuration) {
+        var id = Handshake.barrierId();
+        BARRIERS.put(((MixinServerCommonPacketListenerImpl) (Object) configuration).atlantis$getConnection(), id);
+        configuration.send(new ClientboundPingPacket(id));
+    }
+
+    /**
+     * Starts the configuration of a connection if a pong answers the ping of {@link #startWhenClientIsReady}. The pong
+     * mixin calls it on the network thread for each pong in the configuration phase.
+     *
+     * @param configuration the configuration listener of the connection
+     * @param id the ID of the pong
+     * @return {@code true} if the pong started the configuration. No other code may see such a pong: Fabric takes any
+     *     pong after the start for the answer to its own ping, and would then see a client without channels.
+     */
+    @ApiStatus.Internal
+    public static boolean onPong(ServerConfigurationPacketListenerImpl configuration, int id) {
+        if (!BARRIERS.remove(((MixinServerCommonPacketListenerImpl) (Object) configuration).atlantis$getConnection(), id)) {
+            return false;
+        }
+
+        configuration.startConfiguration();
+        return true;
+    }
+
+    /**
      * Gets the network connection of a player.
      *
      * @param player the player
@@ -398,17 +438,18 @@ public final class RuntimeDimensionTypes {
 
     /**
      * Forgets what a server connection that closed owns: the dimension types that it got in a configuration, the
-     * reconfiguration of its player together with the player, and its place in the duplicate check of the login.
-     * {@code LOG_OUT} does not fire again for a player who leaves during a reconfiguration, before or after the client
-     * acknowledged it, so the close is the only point that sees it. A connection of the same player that closes does
-     * not change what another connection owns. The connection mixin calls this when a connection handled its
-     * disconnection, in each phase.
+     * reconfiguration of its player together with the player, the ping of {@link #startWhenClientIsReady}, and its place
+     * in the duplicate check of the login. {@code LOG_OUT} does not fire again for a player who leaves during a
+     * reconfiguration, before or after the client acknowledged it, so the close is the only point that sees it. A
+     * connection of the same player that closes does not change what another connection owns. The connection mixin calls
+     * this when a connection handled its disconnection, in each phase.
      *
      * @param connection the connection that closed
      */
     public static void onConnectionClosed(Connection connection) {
         SENT.values().removeIf(sent -> sent.connection() == connection);
         SWITCHED.values().removeIf(switched -> switched == connection);
+        BARRIERS.remove(connection);
         PENDING.forEach((uuid, pending) -> {
             if (pending.connection() == connection) {
                 RuntimeDimensionTypes.forget(uuid, pending);
@@ -571,6 +612,7 @@ public final class RuntimeDimensionTypes {
         SENT.clear();
         PENDING.clear();
         SWITCHED.clear();
+        BARRIERS.clear();
         CLOSED.clear();
         LAST_RECONFIGURATION.clear();
         PLACED.clear();

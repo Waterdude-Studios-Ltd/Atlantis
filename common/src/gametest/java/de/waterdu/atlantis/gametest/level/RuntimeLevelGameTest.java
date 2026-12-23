@@ -31,6 +31,7 @@ import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.network.protocol.common.ClientboundPingPacket;
 import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.network.protocol.game.ServerboundConfigurationAcknowledgedPacket;
 import net.minecraft.resources.ResourceKey;
@@ -1256,7 +1257,7 @@ public final class RuntimeLevelGameTest {
                     early.connection.handleConfigurationAcknowledged(ServerboundConfigurationAcknowledgedPacket.INSTANCE);
                     var listener = ((MixinServerCommonPacketListenerImpl) (Object) early.connection).atlantis$getConnection().getPacketListener();
                     helper.assertTrue(listener instanceof ServerConfigurationPacketListenerImpl, "no configuration listener after the acknowledgement");
-                    helper.assertFalse(GameTestConnections.sent(early).isEmpty(), "configuration did not start after the acknowledgement");
+                    helper.assertTrue(GameTestConnections.sent(early).stream().anyMatch(ClientboundPingPacket.class::isInstance), "no ping after the acknowledgement");
                 })
                 .thenWaitUntil(() -> helper.assertTrue(different.get().isDone(), "different type not done"))
                 .thenExecute(() -> {

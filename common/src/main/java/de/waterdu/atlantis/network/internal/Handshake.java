@@ -652,7 +652,7 @@ public final class Handshake {
     /**
      * @return a random ID for a barrier ping, never {@code 0} or {@code 0xFAB71C}
      */
-    private static int barrierId() {
+    public static int barrierId() {
         int id;
         do {
             id = ThreadLocalRandom.current().nextInt();

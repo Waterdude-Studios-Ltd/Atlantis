@@ -117,19 +117,36 @@ final class ConfigurationScript implements AutoCloseable {
 
     /**
      * Follows a reconfiguration of the placed player: the script goes on with the new configuration listener of the
-     * connection, and forgets the packets that the server sent before.
+     * connection, answers the ping that the server waits for before it starts the configuration, and forgets the
+     * packets that the server sent before.
+     *
+     * @throws GameTestAssertException if the connection is not in the configuration phase, or the server sent no ping
+     */
+    void followReconfiguration() {
+        this.followAcknowledgement();
+        var pings = this.barrierPings();
+        if (pings.isEmpty()) {
+            throw new GameTestAssertException("The server sent no ping after the acknowledgement");
+        }
+
+        this.pong(pings.getLast());
+        this.sent();
+        this.sent.clear();
+    }
+
+    /**
+     * Follows a reconfiguration of the placed player up to the acknowledgement: the script goes on with the new
+     * configuration listener of the connection, but does not answer the ping of the server.
      *
      * @throws GameTestAssertException if the connection is not in the configuration phase
      */
-    void followReconfiguration() {
+    void followAcknowledgement() {
         if (!(this.connection.getPacketListener() instanceof ServerConfigurationPacketListenerImpl configuration)) {
             throw new GameTestAssertException("The connection is not in the configuration phase");
         }
 
         this.listener = configuration;
         this.placed = null;
-        this.sent();
-        this.sent.clear();
     }
 
     /**
@@ -172,6 +189,13 @@ final class ConfigurationScript implements AutoCloseable {
      */
     boolean helloTaskFinished() {
         return loader() == AtlantisGameTest.Loader.NEOFORGE ? this.finished() : this.sent().stream().anyMatch(ClientboundSelectKnownPacks.class::isInstance);
+    }
+
+    /**
+     * Ticks the connection, as the server does once per tick for each real connection.
+     */
+    void tick() {
+        this.connection.tick();
     }
 
     /**
@@ -261,6 +285,17 @@ final class ConfigurationScript implements AutoCloseable {
                 .map(packet -> ((ClientboundPingPacket) packet).getId())
                 .filter(id -> id != NEOFORGE_PING && id != FABRIC_PING)
                 .toList();
+    }
+
+    /**
+     * Gives the packets that the server sent since the last call of this method, and forgets them.
+     *
+     * @return the packets
+     */
+    List<Packet<?>> takeSent() {
+        var packets = this.sent();
+        this.sent.clear();
+        return packets;
     }
 
     /**
