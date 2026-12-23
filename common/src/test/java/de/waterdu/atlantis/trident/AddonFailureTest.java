@@ -581,6 +581,41 @@ public class AddonFailureTest {
     }
 
     /**
+     * Checks that the start deletes the folder and the lock file of each ended session without a warning. The file system
+     * decides if a lock file comes before or after its folder in the list, so the test makes many sessions in both orders.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void endedSessionsAreDeletedWithoutAWarning(TestModLoader loader) throws Exception {
+        var live = Files.createDirectories(loader.configDir().resolve(Trident.LIVE));
+        var ended = new ArrayList<Path>();
+        for (var i = 0; i < 40; i++) {
+            var folder = live.resolve(i + "-ended");
+            var lock = live.resolve(i + "-ended.lock");
+            if (i % 2 == 0) {
+                Files.createDirectories(folder.resolve("example"));
+                Files.createFile(lock);
+            } else {
+                Files.createFile(lock);
+                Files.createDirectories(folder.resolve("example"));
+            }
+
+            Files.setLastModifiedTime(lock, FileTime.fromMillis(System.currentTimeMillis() - TimeUnit.HOURS.toMillis(1)));
+            ended.add(folder);
+            ended.add(lock);
+        }
+
+        try (var log = LogCapture.atlantis()) {
+            TridentTest.bootstrap(loader);
+
+            assertThat(log.events(Level.WARN).stream().map(event -> event.getMessage().getFormattedMessage())).isEmpty();
+        }
+
+        assertThat(ended).allSatisfy(path -> assertThat(path).doesNotExist());
+    }
+
+    /**
      * Writes an addon with a main class and an entrypoint class into the Trident folder.
      *
      * @param loader the test loader

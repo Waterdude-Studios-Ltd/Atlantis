@@ -77,7 +77,6 @@ public class AtlantisCommand {
 
     private static final AtomicBoolean READY = new AtomicBoolean(false);
     private static final AtomicBoolean SCHEDULED = new AtomicBoolean(false);
-    private static final List<MutableComponent> MODS = new CopyOnWriteArrayList<>();
     private static final List<MutableComponent> OUTDATED_MODS = new CopyOnWriteArrayList<>();
     private static final long VERSION_CHECK_DELAY_SECONDS = 30;
     private static final int MAX_CHANGES = 5;
@@ -129,7 +128,7 @@ public class AtlantisCommand {
         root.then(Commands.literal("mods")
                 .requires(CommandUtils.requires(PERMISSION + ".mods", PermissionDefault.GAMEMASTER))
                 .executes(context -> {
-                    MessageUtils.send(AtlantisCommand.listMods(Tags.GRAY + "Mods: ", Tags.GRAY, AtlantisCommand.MODS), context);
+                    MessageUtils.send(AtlantisCommand.modList(Mods.modLoader().mods()), context);
                     return 0;
                 })
         );
@@ -448,8 +447,8 @@ public class AtlantisCommand {
 
     /**
      * Queues the version check of the mods, which runs 30 seconds later on {@link Atlantis#THREAD_POOL}. It waits up
-     * to 30 more seconds for the checks of {@link UpdateChecker}, then fills the mod list and the list of outdated mods
-     * and marks the command as ready. Calls after the first do nothing.
+     * to 30 more seconds for the checks of {@link UpdateChecker}, then fills the list of outdated mods and marks the
+     * command as ready. Calls after the first do nothing.
      */
     public static void scheduleVersionCheck() {
         if (!AtlantisCommand.SCHEDULED.compareAndSet(false, true)) {
@@ -457,27 +456,42 @@ public class AtlantisCommand {
         }
         Atlantis.THREAD_POOL.schedule(() -> UpdateChecker.all()
                 .completeOnTimeout(null, AtlantisCommand.VERSION_CHECK_DELAY_SECONDS, TimeUnit.SECONDS)
-                .thenRunAsync(AtlantisCommand::buildModList, Atlantis.THREAD_POOL.getPool()), AtlantisCommand.VERSION_CHECK_DELAY_SECONDS, TimeUnit.SECONDS);
+                .thenRunAsync(AtlantisCommand::findOutdatedMods, Atlantis.THREAD_POOL.getPool()), AtlantisCommand.VERSION_CHECK_DELAY_SECONDS, TimeUnit.SECONDS);
     }
 
     /**
-     * Adds each mod to the mod list, and each outdated mod to the list of outdated mods, then marks the command as
-     * ready.
+     * Adds each outdated mod to the list of outdated mods, then marks the command as ready.
      */
-    private static void buildModList() {
+    private static void findOutdatedMods() {
         for (var mod : Mods.modLoader().mods()) {
             var check = mod.versionCheck().get();
-            var component = AtlantisCommand.describe(mod, check);
-
             if (AtlantisCommand.isOutdated(check.status())) {
-                AtlantisCommand.OUTDATED_MODS.add(component);
+                AtlantisCommand.OUTDATED_MODS.add(AtlantisCommand.describe(mod, check));
             }
-
-            AtlantisCommand.MODS.add(component);
         }
 
         AtlantisLogger.info("Atlantis is ready.");
         AtlantisCommand.READY.set(true);
+    }
+
+    /**
+     * Builds the reply of {@code /atlantis mods}. It has each mod from the start, with what its version check found so far,
+     * and says so while a check still runs.
+     *
+     * @param mods the mods
+     * @return the message
+     */
+    @VisibleForTesting
+    static MutableComponent modList(List<ModInfo> mods) {
+        var names = new ArrayList<MutableComponent>();
+        var pending = false;
+        for (var mod : mods) {
+            var check = mod.versionCheck().get();
+            pending |= check.status() == VersionStatus.PENDING;
+            names.add(AtlantisCommand.describe(mod, check));
+        }
+
+        return AtlantisCommand.listMods(Tags.GRAY + (pending ? "Mods (checking for updates): " : "Mods: "), Tags.GRAY, names);
     }
 
     /**

@@ -16,7 +16,8 @@ permission mod sets a node, the default of the node decides.
 | `MODERATOR`, `GAMEMASTER`, `ADMIN`, `OWNER` | operators of level 1, 2, 3 or 4 and higher |
 | `NONE` | nobody |
 
-- The server console has every node. Command blocks and command block minecarts have level 2, functions have
+- The server console has every node. RCON is not the console: it has level 4, so it has each node except those with the
+  default `NONE`. Command blocks and command block minecarts have level 2, functions have
   `function-permission-level`, and other entities have their own permission level. This is the same on Arclight, where a
   command block can run each vanilla command.
 - Older versions of Atlantis used permission groups in `config/atlantis/permissions/`. Atlantis does not read them

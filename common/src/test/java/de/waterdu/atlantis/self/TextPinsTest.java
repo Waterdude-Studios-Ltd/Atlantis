@@ -38,6 +38,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -148,6 +149,23 @@ class TextPinsTest {
         assertThat(ShownText.of(AtlantisCommand.listMods(Tags.GRAY + "Mods: ", Tags.GRAY, List.of(name, betaName)))).isEqualTo(BRACKETS + " gray\" Mods: \" red\"Example Mod\" gray\", \" green\"Example Mod\"");
         assertThat(ShownText.of(AtlantisCommand.listMods(Tags.DARK_RED + "Out of date mods: ", Tags.DARK_RED, List.of(name)))).isEqualTo(PREFIX + " dark_red\"Out of date mods: \" red\"Example Mod\"");
         assertThat(ShownText.of(TextPinsTest.hover(betaName))).isEqualTo("gray\"Name: \" white\"Example Mod\n\" gray\"ID: \" white\"example\n\n\" gray\"Version: \" green\"1.0.0\n\" gray\"Latest: \" white\"1.0.0\n\n\" light_purple+bold\"β\" light_purple\" Up to date (beta)\n\n\" aqua\"Click to open issue tracker\"");
+    }
+
+    /**
+     * Checks that the mod list has each mod while the version checks run, and says so until the last one is done.
+     */
+    @Test
+    void theModListIsThereWhileTheChecksRun() {
+        var check = new AtomicReference<>(VersionCheck.PENDING);
+        var mods = List.of(
+                new ModInfo("first", "First", "1.0.0", List.of(), null, () -> VersionCheck.NO_URL),
+                new ModInfo("second", "Second", "1.0.0", List.of(), null, check::get)
+        );
+
+        assertThat(ShownText.of(AtlantisCommand.modList(mods))).isEqualTo(BRACKETS + " gray\" Mods (checking for updates): \" yellow\"First\" gray\", \" yellow\"Second\"");
+
+        check.set(new VersionCheck(VersionStatus.UP_TO_DATE, null));
+        assertThat(ShownText.of(AtlantisCommand.modList(mods))).isEqualTo(BRACKETS + " gray\" Mods: \" yellow\"First\" gray\", \" green\"Second\"");
     }
 
     /**

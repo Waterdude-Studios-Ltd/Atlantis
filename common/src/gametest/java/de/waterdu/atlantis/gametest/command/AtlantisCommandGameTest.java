@@ -3,6 +3,7 @@ package de.waterdu.atlantis.gametest.command;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
+import de.waterdu.atlantis.gametest.GameTestConnections;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
 import de.waterdu.atlantis.mod.impl.common.battle.BattleEnds;
 import de.waterdu.atlantis.trident.AddonContext;
@@ -13,6 +14,7 @@ import de.waterdu.atlantis.util.server.CommandRegistry;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 
@@ -100,8 +102,8 @@ public final class AtlantisCommandGameTest {
     }
 
     /**
-     * Checks that an operator can run the admin subcommands. If a page is registered, it also runs
-     * {@code /atlantis decorate} for the first registered page.
+     * Checks that an operator can run the admin subcommands, and that the mod list holds Atlantis. If a page is
+     * registered, it also runs {@code /atlantis decorate} for the first registered page.
      *
      * @param helper the helper of the running test
      * @throws CommandSyntaxException if a subcommand fails to run
@@ -111,7 +113,10 @@ public final class AtlantisCommandGameTest {
         var player = operator(helper);
         try {
             var source = player.createCommandSourceStack();
+            GameTestConnections.sent(player);
             execute(helper, "atlantis mods", source);
+            helper.assertTrue(GameTestConnections.sent(player).stream()
+                    .anyMatch(packet -> packet instanceof ClientboundSystemChatPacket chat && chat.content().getString().matches("\\[Atlantis] Mods.*: .*Atlantis.*")), "the mod list does not hold Atlantis");
             execute(helper, "atlantis reload", source);
             execute(helper, "atlantis schematics reload", source);
             execute(helper, "atlantis schematics undo", source);

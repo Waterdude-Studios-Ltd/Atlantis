@@ -1,0 +1,15 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "de.waterdu.atlantis.mixin.bukkit",
+  "plugin": "de.waterdu.atlantis.mod.impl.common.mixin.BukkitMixinPlugin",
+  "compatibilityLevel": "JAVA_${javaVersion}",
+  "mixins": [
+    "MixinCraftServer"
+  ],
+  "client": [],
+  "server": [],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

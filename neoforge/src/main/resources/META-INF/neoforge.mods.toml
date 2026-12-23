@@ -21,6 +21,9 @@ config = "${modId}.mixins.json"
 config = "${modId}.neoforge.mixins.json"
 
 [[mixins]]
+config = "${modId}.bukkit.mixins.json"
+
+[[mixins]]
 config = "${modId}.pixelmon.mixins.json"
 
 [[mixins]]

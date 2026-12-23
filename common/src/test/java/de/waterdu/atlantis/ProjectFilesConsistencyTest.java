@@ -2,6 +2,7 @@ package de.waterdu.atlantis;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import de.waterdu.atlantis.mod.impl.common.mixin.BukkitMixinPlugin;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -23,6 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ProjectFilesConsistencyTest {
 
     private static final Path ROOT = findRoot();
+    private static final String BUKKIT_MIXINS = "bukkit.";
     private static final String COBBLEMON_MIXINS = "cobblemon.";
     private static final Path COMMON_RESOURCES = ROOT.resolve("common/src/main/resources");
     private static final Pattern LOOM_TYPE_VARIABLE = Pattern.compile("T([A-Za-z0-9_$]+);");
@@ -112,7 +114,8 @@ class ProjectFilesConsistencyTest {
      * Checks that each mixin class is listed once in {@code atlantis.mixins.json}, under {@code client} if it imports
      * client classes and under {@code mixins} if not. Also checks that every injector is required. The mixins into
      * Cobblemon have a config of their own, {@code atlantis.cobblemon.mixins.json}, which must list each of them. It must
-     * not stop the game for another Cobblemon, and both loaders must declare it.
+     * not stop the game for another Cobblemon, and both loaders must declare it. The mixins into CraftBukkit also have their
+     * own config, {@code atlantis.bukkit.mixins.json}, whose injectors are required.
      *
      * @throws IOException if a file cannot be read
      */
@@ -133,12 +136,15 @@ class ProjectFilesConsistencyTest {
         var mixinRoot = ROOT.resolve("common/src/main/java/" + packageName.replace('.', '/'));
         var expectedCommon = new TreeSet<String>();
         var expectedClient = new TreeSet<String>();
+        var expectedBukkit = new TreeSet<String>();
         var expectedCobblemon = new TreeSet<String>();
         try (var files = Files.walk(mixinRoot)) {
             for (var file : files.filter(path -> path.toString().endsWith(".java")).toList()) {
                 var relative = mixinRoot.relativize(file).toString();
                 var name = relative.substring(0, relative.length() - ".java".length()).replace('/', '.');
-                if (name.startsWith(COBBLEMON_MIXINS)) {
+                if (name.startsWith(BUKKIT_MIXINS)) {
+                    expectedBukkit.add(name.substring(BUKKIT_MIXINS.length()));
+                } else if (name.startsWith(COBBLEMON_MIXINS)) {
                     expectedCobblemon.add(name.substring(COBBLEMON_MIXINS.length()));
                 } else if (Files.readString(file).contains("import net.minecraft.client.")) {
                     expectedClient.add(name);
@@ -160,6 +166,15 @@ class ProjectFilesConsistencyTest {
         assertThat(cobblemon.getAsJsonObject("injectors").get("defaultRequire").getAsInt()).isZero();
         assertThat(names(JsonParser.parseString(Files.readString(ROOT.resolve("fabric/src/main/resources/fabric.mod.json"))).getAsJsonObject(), "mixins")).contains("${modId}.cobblemon.mixins.json");
         assertThat(Files.readString(ROOT.resolve("neoforge/src/main/resources/META-INF/neoforge.mods.toml"))).contains("config = \"${modId}.cobblemon.mixins.json\"");
+
+        var bukkit = JsonParser.parseString(Files.readString(COMMON_RESOURCES.resolve("atlantis.bukkit.mixins.json"))).getAsJsonObject();
+        assertThat(bukkit.get("package").getAsString() + ".").isEqualTo(packageName + "." + BUKKIT_MIXINS);
+        assertThat(bukkit.get("plugin").getAsString()).isEqualTo(BukkitMixinPlugin.class.getName());
+        assertThat(names(bukkit, "mixins")).as("Bukkit mixins").containsExactlyInAnyOrderElementsOf(expectedBukkit);
+        assertThat(bukkit.get("required").getAsBoolean()).isTrue();
+        assertThat(bukkit.getAsJsonObject("injectors").get("defaultRequire").getAsInt()).isEqualTo(1);
+        assertThat(names(JsonParser.parseString(Files.readString(ROOT.resolve("fabric/src/main/resources/fabric.mod.json"))).getAsJsonObject(), "mixins")).contains("${modId}.bukkit.mixins.json");
+        assertThat(Files.readString(ROOT.resolve("neoforge/src/main/resources/META-INF/neoforge.mods.toml"))).contains("config = \"${modId}.bukkit.mixins.json\"");
     }
 
     /**

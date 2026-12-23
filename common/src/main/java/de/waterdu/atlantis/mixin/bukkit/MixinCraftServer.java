@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.mixin.level;
+package de.waterdu.atlantis.mixin.bukkit;
 
 import de.waterdu.atlantis.level.runtime.HybridLevels;
 import org.bukkit.World;
@@ -11,7 +11,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 /**
  * Keeps plugins on a hybrid server from unloading runtime levels with {@code Bukkit.unloadWorld}, which would close
  * the storage of the level (for a persistent runtime level, the storage of the whole server) and bypass Atlantis. The
- * target only exists on CraftBukkit-based hybrids, so the mixin is skipped everywhere else.
+ * target only exists on CraftBukkit-based hybrids, so {@code BukkitMixinPlugin} leaves the mixin out everywhere else.
  */
 @Pseudo
 @Mixin(targets = "org.bukkit.craftbukkit.v1_21_R1.CraftServer", remap = false)

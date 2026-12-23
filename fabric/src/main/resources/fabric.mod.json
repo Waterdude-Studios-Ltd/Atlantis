@@ -29,6 +29,7 @@
   "mixins": [
     "${modId}.mixins.json",
     "${modId}.fabric.mixins.json",
+    "${modId}.bukkit.mixins.json",
     "${modId}.cobblemon.mixins.json"
   ],
   "depends": {

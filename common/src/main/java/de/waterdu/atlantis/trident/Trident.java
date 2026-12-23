@@ -31,6 +31,7 @@ import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
@@ -247,10 +248,11 @@ public final class Trident {
 
     /**
      * Checks if a lock file is left over from a process that made no session folder, as a process without an addon jar.
-     * A process makes its lock file before it locks it, so a new file counts as in use.
+     * A process makes its lock file before it locks it, so a new file counts as in use. A lock file that is gone, because
+     * it was deleted with its session folder or by another process that starts, is not left over.
      *
      * @param lockFile the lock file
-     * @return {@code true} if the session has no folder, the file is not new and no process holds the lock
+     * @return {@code true} if the session has no folder, the file exists and is not new, and no process holds the lock
      * @throws IOException if the time of the file cannot be read
      */
     private static boolean isLeftoverLock(Path lockFile) throws IOException {
@@ -260,8 +262,12 @@ public final class Trident {
             return false;
         }
 
-        var age = System.currentTimeMillis() - Files.getLastModifiedTime(lockFile).toMillis();
-        return age > NEW_LOCK_MILLIS && !Trident.isSessionInUse(lockFile);
+        try {
+            var age = System.currentTimeMillis() - Files.getLastModifiedTime(lockFile).toMillis();
+            return age > NEW_LOCK_MILLIS && !Trident.isSessionInUse(lockFile);
+        } catch (NoSuchFileException e) {
+            return false;
+        }
     }
 
     /**
@@ -1743,7 +1749,8 @@ public final class Trident {
     }
 
     /**
-     * Deletes a directory and everything in it. It logs a warning if a file cannot be deleted.
+     * Deletes a directory and everything in it. It logs a warning if a file cannot be deleted. If a file is gone
+     * already, another process that starts deletes the same directory, so this method leaves the rest to it.
      *
      * @param directory the directory to delete
      */
@@ -1756,8 +1763,10 @@ public final class Trident {
             for (var path : files.sorted(Comparator.reverseOrder()).toList()) {
                 Files.deleteIfExists(path);
             }
-        } catch (IOException e) {
-            TridentLogger.warn("Failed to delete {}: {}", directory, e.toString());
+        } catch (IOException | UncheckedIOException e) {
+            if (!(e instanceof NoSuchFileException) && !(e.getCause() instanceof NoSuchFileException)) {
+                TridentLogger.warn("Failed to delete {}: {}", directory, e.toString());
+            }
         }
     }
 
