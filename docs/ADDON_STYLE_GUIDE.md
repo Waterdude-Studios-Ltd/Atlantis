@@ -82,6 +82,12 @@ Describe the addon in `src/main/resources/addon.json`. List `mixins` only if the
 }
 ```
 
+`$schema` lets the editor check the file. `addon.schema.json` is the schema of the highest release of Atlantis. If the
+addon builds against a beta or a snapshot, use the schema of that version, for example
+`https://waterdu.de/atlantis/schemas/addon-10.1.0-beta1.schema.json`, so that the editor knows its new keys. The build
+warns if `$schema` names another version than the one that the addon builds against. Write the version as text, because
+the editor does not fill in tokens.
+
 The build fills in `${version}` and `${atlantisVersion}`. It fills in nothing else in the jar, so constants in Java
 are literals. `reloadable` lets an admin tear the addon down and set it up again while the server runs (see
 [Teardown](#teardown) and [Trident hotswapping](TRIDENT_HOTSWAPPING.md)).

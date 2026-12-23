@@ -154,6 +154,7 @@ registerPublishTasks(
         connection()
         staging = layout.buildDirectory.dir(MAVEN_STAGING)
         schema = layout.projectDirectory.file("common/src/main/resources/schemas/addon.schema.json")
+        version = modVersion
         mavenPath = providers.gradleProperty("waterdude.sftp.mavenPath")
         schemaPath = providers.gradleProperty("waterdude.sftp.schemaPath")
         repositoryUrl = providers.gradleProperty("waterdude.maven.url")

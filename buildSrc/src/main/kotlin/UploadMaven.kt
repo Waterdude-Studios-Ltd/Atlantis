@@ -33,7 +33,9 @@ import java.time.format.DateTimeFormatter
  * [RemoteFiles]. Metadata that is missing next to version folders is made again from these folders.
  *
  * The addon schema has one public copy for all versions, so only a publish of the highest release replaces it, or any
- * publish with [force] or while there is no release.
+ * publish with [force] or while there is no release. Each publish also uploads the schema of its own version, see
+ * [versionSchema], before the first metadata that lists the version. It follows the rules of the version's artifacts: an
+ * identical one is skipped, and another one for a published version that is not a snapshot needs [force].
  */
 @DisableCachingByDefault(because = "Uploads to a remote server")
 abstract class UploadMaven : SftpTask() {
@@ -43,6 +45,12 @@ abstract class UploadMaven : SftpTask() {
 
     @get:InputFile
     abstract val schema: RegularFileProperty
+
+    /**
+     * The version of Atlantis, for the name of the schema of this version.
+     */
+    @get:Input
+    abstract val version: Property<String>
 
     @get:Input
     abstract val mavenPath: Property<String>
@@ -111,12 +119,25 @@ abstract class UploadMaven : SftpTask() {
             uploads += ArtifactUpload(local, remote, group, artifact, new, existing, all, metadata, files)
         }
 
+        val schemaFolder = schemaPath.get().trimEnd('/')
+        val versionSchema = versionSchema()
+        val versionSchemaTarget = "$schemaFolder/${versionSchema.name}"
+        val publishedSchema = server.read(versionSchemaTarget)
+        if (publishedSchema != versionSchema.readText()) {
+            val published = uploads.any { upload -> upload.existing.any { it.substringBefore('+') == version.get().substringBefore('+') } }
+            if (publishedSchema != null && published && !VersionOrder.isSnapshot(version.get())) {
+                conflicts += versionSchema.name
+            }
+
+            uploads.first().files += versionSchema to versionSchemaTarget
+        }
+
         if (conflicts.isNotEmpty() && !force.get()) {
             throw GradleException("Already published, bump the version or pass -Pforce:\n  ${conflicts.joinToString("\n  ")}")
         }
 
         val schemaFile = schema.get().asFile
-        val schemaTarget = "${schemaPath.get().trimEnd('/')}/${schemaFile.name}"
+        val schemaTarget = "$schemaFolder/${schemaFile.name}"
         val schemaUpload = if (highestRelease || force.get()) listOf(schemaFile to schemaTarget) else emptyList()
         if (schemaUpload.isEmpty()) {
             logger.lifecycle("$schemaTarget stays as it is, because this is not the highest release. Pass -Pforce to replace it.")
@@ -141,6 +162,19 @@ abstract class UploadMaven : SftpTask() {
         val remote = RepositoryView.Sftp(server, mavenPath.get())
         val view = if (dryRun.get()) RepositoryView.Overlay(RepositoryView.Local(root), remote) else remote
         MavenIndex.update(server, mavenPath.get(), view, repositoryUrl.get(), indexOutput.get().asFile, dryRun.get(), logger)
+    }
+
+    /**
+     * Writes the schema of this version, `addon-<version>.schema.json` without build metadata in the version, to the
+     * temporary folder of the task. If the schema has an `$id`, it names the URL of this file.
+     *
+     * @return the file
+     */
+    private fun versionSchema(): File {
+        val source = schema.get().asFile
+        val name = "${source.name.substringBefore('.')}-${version.get().substringBefore('+')}.${source.name.substringAfter('.')}"
+        val id = Regex("(\"\\\$id\"\\s*:\\s*\"[^\"]*/)${Regex.escape(source.name)}\"")
+        return temporaryDir.resolve(name).apply { writeText(id.replaceFirst(source.readText(), "$1$name\"")) }
     }
 
     /**
@@ -304,7 +338,7 @@ abstract class UploadMaven : SftpTask() {
      * @property existing the versions on the server
      * @property all the versions of both
      * @property metadata the metadata on the server when the task started, or `null` if there was none
-     * @property files the changed files of the versions, with their remote paths
+     * @property files the changed files to upload before the metadata, with their remote paths
      */
     private class ArtifactUpload(
         val local: File,
@@ -315,7 +349,7 @@ abstract class UploadMaven : SftpTask() {
         val existing: List<String>,
         val all: List<String>,
         val metadata: String?,
-        val files: List<Pair<File, String>>
+        val files: MutableList<Pair<File, String>>
     ) {
 
         /**
