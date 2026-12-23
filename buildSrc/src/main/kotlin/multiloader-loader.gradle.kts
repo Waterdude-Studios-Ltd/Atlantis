@@ -220,19 +220,3 @@ sourceSets.matching { it.name == "cobblemonGametest" }.configureEach {
         source(commonCobblemonGametestJava)
     }
 }
-
-/**
- * The KSP tasks of the source sets that use the output of `gametest`. They run after `gametestClasses`, so
- * `processGametestResources` must not wait for them.
- */
-val integrationKspTasks = setOf("kspPixelmonGametestKotlin", "kspCobblemonGametestKotlin")
-
-tasks.withType<ProcessResources>().matching { it.name != "processResources" }.configureEach {
-    val sourceSetName = name.removePrefix("process").removeSuffix("Resources").replaceFirstChar { it.lowercase() }
-    val mainResources = layout.buildDirectory.dir("resources/main").get().asFile
-    val generatedKsp = layout.buildDirectory.dir("generated/ksp").get().asFile
-    val ownKsp = generatedKsp.resolve(sourceSetName)
-    exclude { it.file.startsWith(mainResources) || (it.file.startsWith(generatedKsp) && !it.file.startsWith(ownKsp)) }
-    val laterTasks = if (sourceSetName == "gametest") integrationKspTasks else emptySet()
-    mustRunAfter(tasks.matching { it.name.startsWith("ksp") && it.name !in laterTasks })
-}

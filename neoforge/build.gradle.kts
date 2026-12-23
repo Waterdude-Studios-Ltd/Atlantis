@@ -113,7 +113,7 @@ configurations.named(locatorTest.implementationConfigurationName) { extendsFrom(
 configurations.named(locatorTest.runtimeOnlyConfigurationName) { extendsFrom(configurations.testRuntimeOnly.get()) }
 
 val locatorTestTask = tasks.register<Test>("locatorTest") {
-    description = "Runs the tests of the FML locators. They compile the locator sources again, because a dependency on locatorClasses makes a cycle with the rule in multiloader-loader that runs each ProcessResources task after every KSP task."
+    description = "Runs the tests of the FML locators. They compile the locator sources again, because a dependency on locatorClasses makes a cycle with the rule in multiloader-common that runs each ProcessResources task after every KSP task."
     group = "verification"
     testClassesDirs = locatorTest.output.classesDirs
     classpath = locatorTest.runtimeClasspath

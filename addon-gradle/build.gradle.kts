@@ -34,6 +34,7 @@ dependencies {
     implementation("org.apache.maven:maven-artifact:3.8.5") {
         isTransitive = false
     }
+    compileOnly("org.jspecify:jspecify:1.0.0")
 
     testImplementation(platform("org.junit:junit-bom:5.11.4"))
     testImplementation("org.junit.jupiter:junit-jupiter")
@@ -95,10 +96,24 @@ val generateVersions = tasks.register<WriteProperties>("generateVersions") {
 }
 
 sourceSets.test {
+    java.srcDir("src/syncedExamples/java")
     kotlin.srcDir("src/sharedTest/kotlin")
+    kotlin.srcDir("src/syncedExamples/kotlin")
+}
+
+/**
+ * Copies the scan of `Synced` declarations from `common`, so that the build of an addon reads them with the same code
+ * as Atlantis at runtime.
+ */
+val copySyncedScan = tasks.register<Sync>("copySyncedScan") {
+    from("../common/src/main/java") {
+        include("de/waterdu/atlantis/network/internal/SyncedScan.java")
+    }
+    into(layout.buildDirectory.dir("generated/syncedScan"))
 }
 
 sourceSets.main {
+    java.srcDir(copySyncedScan)
     kotlin.srcDir("src/shared/kotlin")
     resources.srcDir(generateVersions.map { layout.buildDirectory.dir("generated/addon").get() })
 }

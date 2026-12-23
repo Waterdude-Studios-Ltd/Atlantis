@@ -29,8 +29,6 @@ import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 /**
  * Tests {@link AddonSchemas}.
@@ -218,7 +216,7 @@ class AddonSchemasTest {
 
             var warnings = log.events(Level.WARN).stream().map(event -> event.getMessage().getFormattedMessage()).toList();
             assertThat(warnings).hasSize(2);
-            assertThat(warnings).anyMatch(line -> line.contains("DynamicName.declare declares a synced value whose name is not a string constant"));
+            assertThat(warnings).anyMatch(line -> line.matches(".*DynamicName\\.declare \\(AddonSchemasTest\\.java:\\d+\\) declares a synced value whose name is not a string constant.*"));
             assertThat(warnings).anyMatch(line -> line.contains("an array type, which is not supported. Use a List in a record"));
             assertThat(warnings).allMatch(line -> line.contains(SyncedScan.RULE));
         }
@@ -245,10 +243,8 @@ class AddonSchemasTest {
         method.visitMaxs(0, 0);
         method.visitEnd();
         writer.visitEnd();
-        var source = mock(AddonSource.class);
-        when(source.classBytes("old.Main")).thenReturn(writer.toByteArray());
 
-        var result = SyncedScan.scan(source, Set.of("old.Main"));
+        var result = SyncedScan.scan(name -> writer.toByteArray(), Set.of("old.Main"));
 
         assertThat(result.declarations()).isEmpty();
         assertThat(result.skipped()).singleElement().asString().contains("old.Main.setup", "compile the addon again");

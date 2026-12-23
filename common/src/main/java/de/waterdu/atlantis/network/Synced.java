@@ -27,8 +27,9 @@ import java.util.function.Consumer;
  *     and a handle of the old code then does nothing. A value that is declared later, such as in a holder class that
  *     loads when it is first used, can miss the values that the server sends when the player joins.</li>
  *     <li>The name is a string constant and the type is a class literal, each given directly or through a local
- *     variable that is set once. The schema hash of the addon reads them from the code of the addon before it runs, and
- *     a declaration that the hash does not have is refused with an {@link IllegalArgumentException}.</li>
+ *     variable of the same method that is set once. The schema hash of the addon reads them from the code of the addon
+ *     before it runs, and a declaration that the hash does not have is refused with an
+ *     {@link IllegalArgumentException}.</li>
  *     <li>The types are those of {@link AddonMessage} record components. A generic type, such as {@code List<String>},
  *     {@code Optional<Text>} or {@code Map<UUID, Integer>}, goes in a record: declare the record class. Arrays are not
  *     supported: use a {@code List} in a record.</li>

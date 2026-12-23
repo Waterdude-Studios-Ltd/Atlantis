@@ -61,9 +61,10 @@ import java.net.URI
  * both. `generateClientClasses` writes the list of the client classes, `META-INF/atlantis/client-classes.txt`, into the
  * jar, so that a dedicated server leaves them out. It writes no list for an addon without client classes, fails if
  * `addon.json` has `"client": "none"` (the default) and the source set has classes, and fails if a client class
- * declares a synced value. It also fails if a mixin config that `addon.json` lists has a client class in its `mixins`
- * or `server` list, because a dedicated server does not have the class. In the `client` source set, Atlantis'
- * processors refuse `@Addon` classes and their methods and message records, which must be in `main`.
+ * declares a synced value or calls `get` or `set` of one, which use the server. It fails for a synced value in `main` that
+ * Atlantis cannot read from the bytecode. It also fails if a mixin config that `addon.json` lists has a client class in
+ * its `mixins` or `server` list, because a dedicated server does not have the class. In the `client` source set,
+ * Atlantis' processors refuse `@Addon` classes and their methods and message records, which must be in `main`.
  *
  * Loom marks the client classes of Minecraft with Fabric Loader's `@Environment(EnvType.CLIENT)`. Fabric Loader is not
  * on the compile class path of an addon, so `javac` would warn about an unknown enum constant at each client
@@ -316,10 +317,11 @@ class AddonPlugin : Plugin<Project> {
      * Sets up the `client` source set that Loom's split source sets add: passes the processor option
      * `atlantis.sourceSet=client` to its Java compilation, so that Atlantis' processors refuse code that must be in
      * `main`, puts Fabric Loader's `EnvType` and `Environment` on its compile class path, and adds
-     * `generateClientClasses`, which refuses `main` classes that name the client package of Atlantis and whose list of
-     * the client classes goes into the jar. `clientClasses` depends on it, so that a mistake in the client classes fails
-     * a build of them, not only the jar. It also adds the configuration `addonClientElements`, which gives the
-     * hidden NeoForge run project the output folders of `client` and the folder of the list.
+     * `generateClientClasses`, which refuses `main` classes that name the client package of Atlantis or declare a
+     * synced value that Atlantis cannot read, and whose list of the client classes goes into the jar. `clientClasses`
+     * depends on it, so that a mistake in the client classes fails a build of them, not only the jar. It also adds the
+     * configuration `addonClientElements`, which gives the hidden NeoForge run project the output folders of `client` and
+     * the folder of the list.
      *
      * @param versions the versions that the addon builds against
      */
@@ -335,7 +337,7 @@ class AddonPlugin : Plugin<Project> {
         val processResources = tasks.named<ProcessResources>("processResources")
         val generate = tasks.register<GenerateClientClasses>(GENERATE_CLIENT_CLASSES) {
             group = "addon"
-            description = "Checks that main does not name the client package of Atlantis, and writes the list of the classes of the client source set, which a dedicated server leaves out."
+            description = "Checks main for the client package of Atlantis and for synced values that Atlantis cannot read, checks the client classes, and writes the list of the classes of the client source set, which a dedicated server leaves out."
             dependsOn(processResources)
             classes.from(client.output.classesDirs)
             mainClasses.from(main.output.classesDirs)
