@@ -668,7 +668,12 @@ class DatabaseReloadTest {
         copy.setUUID(uuid);
         copy.level = 6;
 
-        config.put(copy);
+        try (var log = LogCapture.atlantis()) {
+            config.put(copy);
+            assertThat(log.events(Level.WARN)).singleElement()
+                    .satisfies(event -> assertThat(event.getMessage().getFormattedMessage()).contains(uuid.toString(), "until code puts it again"));
+        }
+
         assertThat(await(config.write(copy, true))).isFalse();
         finish.run();
         assertThat(this.storage.level(uuid)).isEqualTo(5);
@@ -678,6 +683,39 @@ class DatabaseReloadTest {
         assertThat(await(config.write(copy, true))).isTrue();
         assertThat(await(config.logout(player(uuid)))).isTrue();
         assertThat(this.storage.level(uuid)).isEqualTo(6);
+    }
+
+    /**
+     * Checks that callbacks on a save and on a delete can wait for another thread that reads the same row.
+     */
+    @Test
+    void aCallbackCanWaitForAReadOfTheRow() {
+        var config = this.players();
+        var created = new PlayerRecord("New");
+        config.put(created);
+
+        var inserted = this.storage.holdInsert();
+        var saved = config.write(created, true).thenApply(written -> readElsewhere(config, created.uuid()));
+        inserted.countDown();
+        assertThat(await(saved)).isSameAs(created);
+
+        var row = this.storage.holdRow();
+        config.readPlayerData(created.uuid());
+        StorageTestConfigs.awaitUntil("a read holds the row", () -> this.storage.rowEnd == null);
+        var deleted = config.remove(created.uuid()).thenApply(removed -> readElsewhere(config, created.uuid()));
+        row.countDown();
+        assertThat(await(deleted)).isNull();
+    }
+
+    /**
+     * Reads the row of a player on another thread and waits for it.
+     *
+     * @param config the config of the data
+     * @param uuid the UUID of the player
+     * @return the instance in memory, or {@code null} if there is no row
+     */
+    private static PlayerRecord readElsewhere(Config<PlayerRecord> config, UUID uuid) {
+        return await(CompletableFuture.supplyAsync(() -> await(config.readPlayerData(uuid))));
     }
 
     /**

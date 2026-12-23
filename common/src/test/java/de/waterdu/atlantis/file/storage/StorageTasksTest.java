@@ -7,9 +7,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import static de.waterdu.atlantis.file.StorageTestConfigs.await;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Checks that storage futures complete when a task throws an error that the task does not catch.
@@ -98,6 +100,44 @@ class StorageTasksTest {
         sequencer.record("key", older);
 
         assertThat(sequencer.isStale("key", older)).isTrue();
+    }
+
+    /**
+     * Checks that the lock of a key is free while a callback runs, and that the result of a second change that ends in that
+     * time comes after the callback of the first one.
+     */
+    @Test
+    void theResultsOfAKeyComeInTheOrderOfTheChanges() {
+        var sequencer = new StorageTasks.Sequencer();
+        var results = new CopyOnWriteArrayList<String>();
+        var first = new CompletableFuture<String>();
+        var second = new CompletableFuture<String>();
+        second.thenAccept(results::add);
+        first.thenAccept(result -> {
+            await(CompletableFuture.runAsync(() -> sequencer.change("key", second, outcome -> outcome.complete("second"))));
+            results.add(result);
+        });
+
+        sequencer.change("key", first, outcome -> outcome.complete("first"));
+
+        assertThat(results).containsExactly("first", "second");
+    }
+
+    /**
+     * Checks that a change that throws frees the lock of its key, and that a result that it already gave stays.
+     */
+    @Test
+    void aChangeThatThrowsFreesTheKey() {
+        var sequencer = new StorageTasks.Sequencer();
+        var result = new CompletableFuture<Boolean>();
+
+        assertThatThrownBy(() -> sequencer.change("key", result, outcome -> {
+            outcome.complete(true);
+            throw new IllegalStateException("broken after the result");
+        })).isInstanceOf(IllegalStateException.class);
+
+        assertThat(result).isCompletedWithValue(true);
+        assertThat(sequencer.lockOf("key").isLocked()).isFalse();
     }
 
     /**

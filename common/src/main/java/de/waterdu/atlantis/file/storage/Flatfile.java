@@ -398,20 +398,13 @@ public class Flatfile implements Storage {
 
         var result = new CompletableFuture<Boolean>();
         var key = data.uuid().toString();
-        Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "save an instance of " + config.name(), () -> {
+        Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "save an instance of " + config.name(), () -> this.instances.change(key, result, outcome -> {
             var moved = new File[1];
-            var instance = this.instances.lockOf(key);
-            instance.lock();
-            try {
-                this.writeInstance(config, data, snapshot, result, moved);
-            } finally {
-                instance.unlock();
-            }
-
+            this.writeInstance(config, data, snapshot, outcome, moved);
             if (moved[0] != null) {
                 this.removeOldFile(config, moved[0]);
             }
-        }));
+        })));
 
         return result;
     }
@@ -1378,10 +1371,7 @@ public class Flatfile implements Storage {
         }
 
         var tracked = this.trackChange(data.uuid(), result);
-        Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "delete an instance of " + config.name(), () -> {
-            var key = data.uuid().toString();
-            var instance = this.instances.lockOf(key);
-            instance.lock();
+        Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "delete an instance of " + config.name(), () -> this.instances.change(data.uuid().toString(), result, outcome -> {
             try {
                 var output = this.resolveFile(config, data);
                 var removed = this.deleteInstance(config, data, output);
@@ -1390,14 +1380,12 @@ public class Flatfile implements Storage {
                     this.removeOldFile(config, old);
                 }
 
-                result.complete(removed);
+                outcome.complete(removed);
             } catch (Exception e) {
                 AtlantisLogger.error("Failed to delete {} for file {}: {}", config.name(), data.identifier(), e.getMessage());
-                result.complete(null);
-            } finally {
-                instance.unlock();
+                outcome.complete(null);
             }
-        }));
+        })));
 
         return tracked;
     }

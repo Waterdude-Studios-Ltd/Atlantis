@@ -10,13 +10,17 @@ import de.waterdu.atlantis.util.server.ServerUtils;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Map;
+import java.util.Queue;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -182,6 +186,7 @@ final class StorageTasks {
 
         private final Map<String, Long> latest = new ConcurrentHashMap<>();
         private final Map<String, ReentrantLock> locks = new ConcurrentHashMap<>();
+        private final Map<String, Results> results = new ConcurrentHashMap<>();
 
         /**
          * Takes the next ticket. Tickets taken later are higher.
@@ -222,6 +227,56 @@ final class StorageTasks {
          */
         void record(String key, long ticket) {
             this.latest.merge(key, ticket, Math::max);
+        }
+
+        /**
+         * Runs a write or a delete of the key under the lock of the key, and completes its future after the unlock, so that
+         * callbacks can wait for other threads that need the lock. The futures of one key complete one at a time, in the
+         * order of the changes, so a callback must not wait for a later change of the same key. While another thread
+         * completes futures of the key, it also completes this one.
+         *
+         * @param key the key
+         * @param result the future of the change
+         * @param change makes the change and, before it returns, completes the future that it receives with the result. If
+         *     it does not, the future of the change stays open.
+         * @param <R> the result type
+         */
+        <R> void change(String key, CompletableFuture<R> result, Consumer<CompletableFuture<R>> change) {
+            var outcome = new CompletableFuture<R>();
+            var ended = this.results.computeIfAbsent(key, unused -> new Results(new ConcurrentLinkedQueue<>(), new AtomicBoolean()));
+            var lock = this.lockOf(key);
+            lock.lock();
+            try {
+                change.accept(outcome);
+            } finally {
+                outcome.thenAccept(value -> ended.waiting().add(() -> result.complete(value)));
+                lock.unlock();
+                ended.complete();
+            }
+        }
+    }
+
+    /**
+     * The futures of one key that wait for their completion.
+     *
+     * @param waiting completes the futures, in the order of the changes
+     * @param completing {@code true} while a thread completes them
+     */
+    private record Results(Queue<Runnable> waiting, AtomicBoolean completing) {
+
+        /**
+         * Completes the futures that wait, unless another thread does it now.
+         */
+        void complete() {
+            while (!this.waiting.isEmpty() && this.completing.compareAndSet(false, true)) {
+                try {
+                    for (var next = this.waiting.poll(); next != null; next = this.waiting.poll()) {
+                        next.run();
+                    }
+                } finally {
+                    this.completing.set(false);
+                }
+            }
         }
     }
 

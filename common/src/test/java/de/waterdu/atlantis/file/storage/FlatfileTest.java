@@ -861,6 +861,30 @@ class FlatfileTest {
         }
 
         /**
+         * Checks that a callback on the write of a moved instance runs after its old file is gone, so that a read there
+         * cannot find the old file.
+         *
+         * @throws InterruptedException if a write is interrupted
+         */
+        @Test
+        void aMoveEndsBeforeTheCallbacks() throws InterruptedException {
+            var config = StorageTestConfigs.register(ConfigFixtures.MovableData.class, "moved_callback", new Flatfile());
+            var data = new ConfigFixtures.MovableData();
+            config.put(data);
+            assertThat(await(config.storage().writeSpecific(config, data))).isTrue();
+            var first = modDir().resolve("moved_callback/first/" + data.uuid() + ".json");
+            assertThat(first).exists();
+
+            data.folder = "second";
+            var lock = Flatfile.lockOf(modDir().resolve("moved_callback/second/" + data.uuid() + ".json").toFile());
+            lock.lock();
+            var oldFile = config.storage().writeSpecific(config, data).thenApply(written -> Files.exists(first));
+            lock.unlock();
+
+            assertThat(await(oldFile)).isFalse();
+        }
+
+        /**
          * Checks that a write of an instance whose directory leaves the data directory fails and writes no file.
          *
          * @throws InterruptedException if the wait for the write is interrupted
