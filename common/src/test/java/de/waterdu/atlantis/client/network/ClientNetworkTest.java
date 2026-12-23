@@ -4,6 +4,7 @@ import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.mixin.network.MixinClientCommonPacketListenerImpl;
 import de.waterdu.atlantis.network.Network;
 import de.waterdu.atlantis.network.TestConnections;
+import de.waterdu.atlantis.network.TestMainThread;
 import de.waterdu.atlantis.network.internal.ConnectionFrames;
 import de.waterdu.atlantis.network.internal.FrameKind;
 import de.waterdu.atlantis.network.internal.FrameRate;
@@ -120,7 +121,7 @@ class ClientNetworkTest {
     private void requestHello() {
         var request = new Hello.Request(Network.PROTOCOL, Atlantis.VERSION, Map.of());
         for (var data : FrameWriter.write(FrameKind.HELLO_REQUEST, request::write, RegistryAccess.EMPTY, PacketFlow.CLIENTBOUND)) {
-            Frames.acceptOnClient(this.listener, this.frames, RegistryAccess.EMPTY, data, Runnable::run);
+            Frames.acceptOnClient(this.listener, this.frames, RegistryAccess.EMPTY, data, new TestMainThread());
         }
     }
 

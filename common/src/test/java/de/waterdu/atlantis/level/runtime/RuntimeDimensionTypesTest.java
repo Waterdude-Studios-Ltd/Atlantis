@@ -81,7 +81,7 @@ class RuntimeDimensionTypesTest {
         var staying = UUID.randomUUID();
         var closed = new Connection(PacketFlow.SERVERBOUND);
         var open = new Connection(PacketFlow.SERVERBOUND);
-        new EmbeddedChannel(open);
+        var channel = new EmbeddedChannel(open);
         for (var player : List.of(left, staying)) {
             RuntimeDimensionTypes.login(player);
         }
@@ -96,6 +96,46 @@ class RuntimeDimensionTypesTest {
         assertThat(RuntimeDimensionTypes.isSwitched(staying, closed)).isFalse();
         assertThat(RuntimeDimensionTypes.knowsPlayer(left)).isFalse();
         assertThat(RuntimeDimensionTypes.knowsPlayer(staying)).isTrue();
+        channel.close();
+    }
+
+    /**
+     * Checks that a connection that is closed for longer than the time limit, but never handled its disconnection, no
+     * longer blocks a login of its account, and that an open connection still does.
+     */
+    @Test
+    void aClosedConnectionBlocksTheLoginOnlyForTheTimeLimit() {
+        var left = UUID.randomUUID();
+        var staying = UUID.randomUUID();
+        var open = new Connection(PacketFlow.SERVERBOUND);
+        var channel = new EmbeddedChannel(open);
+        RuntimeDimensionTypes.markReconfiguring(left, pending(new Connection(PacketFlow.SERVERBOUND), System.currentTimeMillis()));
+        RuntimeDimensionTypes.markReconfiguring(staying, pending(open, System.currentTimeMillis()));
+
+        RuntimeDimensionTypes.expire(System.currentTimeMillis() - 1_000);
+        assertThat(RuntimeDimensionTypes.hasSwitchedConnection(left)).isTrue();
+
+        RuntimeDimensionTypes.expire(System.currentTimeMillis() + 1_000);
+        assertThat(RuntimeDimensionTypes.hasSwitchedConnection(left)).isFalse();
+        assertThat(RuntimeDimensionTypes.hasSwitchedConnection(staying)).isTrue();
+        channel.close();
+    }
+
+    /**
+     * Checks that the close of a connection in configuration forgets the registries that it got, and that the close of
+     * another connection of the player does not.
+     */
+    @Test
+    void theCloseOfTheConnectionForgetsItsRegistries() {
+        var player = UUID.randomUUID();
+        var connection = new Connection(PacketFlow.SERVERBOUND);
+        RuntimeDimensionTypes.onRegistriesSent(player, connection);
+
+        RuntimeDimensionTypes.onConnectionClosed(new Connection(PacketFlow.SERVERBOUND));
+        assertThat(RuntimeDimensionTypes.hasSentRegistries(player)).isTrue();
+
+        RuntimeDimensionTypes.onConnectionClosed(connection);
+        assertThat(RuntimeDimensionTypes.hasSentRegistries(player)).isFalse();
     }
 
     /**

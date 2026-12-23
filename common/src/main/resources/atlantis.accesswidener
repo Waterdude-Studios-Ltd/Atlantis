@@ -18,3 +18,5 @@ accessible field net/minecraft/world/level/entity/PersistentEntitySectionManager
 accessible field net/minecraft/world/level/chunk/storage/EntityStorage simpleRegionStorage Lnet/minecraft/world/level/chunk/storage/SimpleRegionStorage;
 accessible field net/minecraft/world/level/chunk/storage/SectionStorage simpleRegionStorage Lnet/minecraft/world/level/chunk/storage/SimpleRegionStorage;
 accessible method net/minecraft/server/level/DistanceManager getTicketDebugString (J)Ljava/lang/String;
+accessible method net/minecraft/resources/RegistryOps <init> (Lcom/mojang/serialization/DynamicOps;Lnet/minecraft/resources/RegistryOps$RegistryInfoLookup;)V
+accessible class net/minecraft/resources/RegistryOps$HolderLookupAdapter

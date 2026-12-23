@@ -12,7 +12,6 @@ import net.minecraft.locale.Language;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtAccounter;
-import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -81,6 +80,9 @@ import java.util.stream.Stream;
  * name, the lore, the pages of a written book, and the descriptions of an inline trim material or trim pattern. It
  * applies to the stacks inside a container, a bundle, charged projectiles and the food conversion too. Only the
  * components that the client sent change. The components of the item prototype stay.
+ * <p>
+ * Vanilla's codecs read the texts and the stacks with {@link UntrustedOps}, and this class tells its own steps too, so
+ * that a value that takes too long ends the decode ({@link DecodeWork}).
  */
 @NullMarked
 final class UntrustedContent {
@@ -108,11 +110,15 @@ final class UntrustedContent {
 
     private static final StreamCodec<ByteBuf, Tag> TAGS = ByteBufCodecs.tagCodec(() -> NbtAccounter.create(2_097_152L));
 
+    private static final StreamCodec<RegistryFriendlyByteBuf, ItemStack> VALIDATED_STACKS = ItemStack.validatedStreamCodec(ItemStack.OPTIONAL_STREAM_CODEC);
+
     private static final String SELECTOR = "selector";
 
-    private static final List<String> EVENT_KEYS = List.of("clickEvent", "hoverEvent", "insertion");
+    private static final List<String> REMOVED_KEYS = List.of("clickEvent", "hoverEvent", "insertion", "separator");
 
     private final Translations translations;
+
+    private final DecodeWork work;
 
     private long budget;
 
@@ -120,33 +126,36 @@ final class UntrustedContent {
      * Creates the state of one decode with the translation hooks of the active loader.
      *
      * @param budget the largest total size that the texts of the decode can have
+     * @param work the time of the decode
      */
-    UntrustedContent(long budget) {
-        this(budget, Translations.ofLoader());
+    UntrustedContent(long budget, DecodeWork work) {
+        this(budget, work, Translations.ofLoader());
     }
 
     /**
      * Creates the state of one decode.
      *
      * @param budget the largest total size that the texts of the decode can have
+     * @param work the time of the decode
      * @param translations the translation hooks of the loader
      */
-    UntrustedContent(long budget, Translations translations) {
+    UntrustedContent(long budget, DecodeWork work, Translations translations) {
         this.budget = budget;
+        this.work = work;
         this.translations = translations;
     }
 
     /**
      * Reads a text as {@link ComponentSerialization#STREAM_CODEC} does, and applies the text rule. Before the decode,
-     * the click events, hover events and insertions are removed from the tag, so that the decode does not read the
-     * item stacks and entity data of a hover event, and the pattern of each selector is replaced, so that the decode
-     * does not parse and log a pattern of the client.
+     * the click events, hover events, insertions and separators are removed from the tag, so that the decode does not
+     * read the item stacks and entity data of a hover event and the separators, and the pattern of each selector is
+     * replaced, so that the decode does not parse and log a pattern of the client.
      *
      * @param buffer the buffer to read from
      * @return the safe text
-     * @throws DecoderException if the bytes do not hold a valid text, the text is larger than the budget left, nests
-     *     translatable texts deeper than {@link #MAX_TRANSLATION_DEPTH} levels or nests deeper than the stack allows.
-     *     Then the debug log shows the top frames of the {@link StackOverflowError}.
+     * @throws DecoderException if the bytes do not hold a valid text, the decode takes too long, the text is larger than
+     *     the budget left, nests translatable texts deeper than {@link #MAX_TRANSLATION_DEPTH} levels or nests deeper
+     *     than the stack allows. Then the debug log shows the top frames of the {@link StackOverflowError}.
      */
     Component readText(RegistryFriendlyByteBuf buffer) {
         try {
@@ -154,14 +163,27 @@ final class UntrustedContent {
             var patterns = new ArrayList<String>();
             prepare(tag, patterns);
 
-            var ops = buffer.registryAccess().createSerializationContext(NbtOps.INSTANCE);
-            var component = ComponentSerialization.CODEC.parse(ops, tag)
-                .getOrThrow(message -> new DecoderException("Failed to decode a text: " + message));
+            var ops = UntrustedOps.tags(buffer.registryAccess(), this.work);
+            var component = ComponentSerialization.CODEC.parse(ops, tag).result()
+                .orElseThrow(() -> new DecoderException("A text is not valid."));
             return this.spend(sanitize(component, patterns));
         } catch (StackOverflowError e) {
             RecordCodec.logOverflow("a text", e);
             throw new DecoderException("A text nests deeper than the stack of the decode allows.");
         }
+    }
+
+    /**
+     * Reads a stack as {@link ItemStack#OPTIONAL_STREAM_CODEC} does, and checks that it encodes with
+     * {@link ItemStack#CODEC}, as {@link ItemStack#validatedStreamCodec} does. The texts of the stack are not safe before
+     * {@link #stack(ItemStack)}.
+     *
+     * @param buffer the buffer to read from
+     * @return the stack
+     * @throws DecoderException if the bytes do not hold a valid stack, or the decode takes too long
+     */
+    ItemStack readStack(RegistryFriendlyByteBuf buffer) {
+        return VALIDATED_STACKS.decode(UntrustedOps.limit(buffer, this.work));
     }
 
     /**
@@ -232,6 +254,16 @@ final class UntrustedContent {
     }
 
     /**
+     * @param depth the nesting depth of a stack
+     * @throws DecoderException if the depth is more than {@link RecordCodec#MAX_DEPTH}
+     */
+    private static void requireDepth(int depth) {
+        if (depth >= RecordCodec.MAX_DEPTH) {
+            throw new DecoderException("The item stack holds stacks deeper than " + RecordCodec.MAX_DEPTH + " levels.");
+        }
+    }
+
+    /**
      * Applies the text rule to a stack and the stacks it holds.
      *
      * @param stack the stack, which this method changes
@@ -243,12 +275,15 @@ final class UntrustedContent {
             return stack;
         }
 
-        if (depth >= RecordCodec.MAX_DEPTH) {
-            throw new DecoderException("The item stack holds stacks deeper than " + RecordCodec.MAX_DEPTH + " levels.");
-        }
-
+        requireDepth(depth);
+        this.work.step(1L);
         var next = depth + 1;
         var patch = stack.getComponentsPatch();
+        var profile = patch.get(DataComponents.PROFILE);
+        if (profile != null && profile.isPresent() && !profile.get().isResolved()) {
+            this.work.charge(DecodeWork.PROFILE_NANOS);
+        }
+
         this.replace(stack, patch, DataComponents.CUSTOM_NAME, this::text);
         this.replace(stack, patch, DataComponents.ITEM_NAME, this::text);
         this.replace(stack, patch, DataComponents.LORE, lore -> new ItemLore(lore.lines().stream().map(this::text).toList()));
@@ -373,17 +408,18 @@ final class UntrustedContent {
     }
 
     /**
-     * Prepares the tag of a text for the decode. It removes the click events, hover events and insertions, which the
-     * text rule removes anyway. Then each compound that is left is a text component, and the pattern of each selector
-     * in it is replaced with its index in the list, which is a valid selector that the decode parses without a log
-     * line.
+     * Prepares the tag of a text for the decode. It removes the click events, hover events, insertions and
+     * separators, which the text rule removes anyway. Vanilla reads a separator of NBT contents twice, so nested
+     * separators would take exponential time. Then each compound that is left is a text component or a part of one,
+     * and the pattern of each selector in it is replaced with its index in the list, which is a valid selector that
+     * the decode parses without a log line.
      *
      * @param tag the tag to change
      * @param patterns the list to add the patterns to
      */
     private static void prepare(Tag tag, List<String> patterns) {
         if (tag instanceof CompoundTag compound) {
-            for (var key : EVENT_KEYS) {
+            for (var key : REMOVED_KEYS) {
                 compound.remove(key);
             }
 
@@ -432,6 +468,7 @@ final class UntrustedContent {
      * @return the size
      */
     private long size(Component component, Deque<Frame> stack) {
+        this.work.step(1L);
         var size = add(1L, this.sizeOf(component.getContents(), stack));
         for (var sibling : component.getSiblings()) {
             size = add(size, this.size(sibling, stack));
@@ -520,6 +557,7 @@ final class UntrustedContent {
             var language = Language.getInstance();
             var fallback = translatable.getFallback();
             var format = fallback == null ? language.getOrDefault(translatable.getKey()) : language.getOrDefault(translatable.getKey(), fallback);
+            this.work.stepText(format.length());
             return formatSize(format, sizes);
         } finally {
             stack.pop();

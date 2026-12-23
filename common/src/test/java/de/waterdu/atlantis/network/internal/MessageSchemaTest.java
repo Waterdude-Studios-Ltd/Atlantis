@@ -77,7 +77,7 @@ class MessageSchemaTest {
                 + "reason: Reason{LOW, HIGH}, inner: PointsChanged(points: int), "
                 + "maybe: Optional<String>, names: List<String>, counts: Map<String, List<int>>)"
         );
-        assertThat(describe(Node.class)).isEqualTo("Node(value: int, children: List<Node>)");
+        assertThat(describe(Node.class)).isEqualTo("Node(value: int, children: List<^1>)");
     }
 
     /**
@@ -160,6 +160,18 @@ class MessageSchemaTest {
         assertThat(MessageSchema.hash(List.of(describe(TypeChanged.Change.class)))).isNotEqualTo(original);
         assertThat(MessageSchema.hash(List.of(describe(ConstantAdded.Change.class)))).isNotEqualTo(original);
         assertThat(MessageSchema.hash(List.of(describe(Original.Change.class)))).isEqualTo(original);
+    }
+
+    /**
+     * Checks that a record that holds itself is named by its position on the path, so that two records with one simple
+     * name do not give one description for two schemas.
+     */
+    @Test
+    void backReferenceIsAPosition() {
+        var addon = Set.of(MessageSchemaTest.class.getName());
+
+        assertThat(MessageSchema.describe(addon, Looped.Node.class)).isEqualTo("Node(next: Node(back: List<^1>))");
+        assertThat(MessageSchema.describe(addon, Crossed.Node.class)).isEqualTo("Node(next: Node(back: List<^2>))");
     }
 
     /**
@@ -263,6 +275,58 @@ class MessageSchemaTest {
      * @param children the child nodes
      */
     record Node(int value, List<Node> children) implements AddonMessage {}
+
+    /**
+     * Holds a record whose inner record has the same simple name and holds itself.
+     */
+    static final class Looped {
+
+        /**
+         * The outer record.
+         *
+         * @param next the inner record
+         */
+        record Node(Inner.Node next) {}
+
+        /**
+         * Holds the inner record.
+         */
+        static final class Inner {
+
+            /**
+             * The inner record.
+             *
+             * @param back records of this class
+             */
+            record Node(List<Node> back) {}
+        }
+    }
+
+    /**
+     * Holds a record whose inner record has the same simple name and holds the outer one.
+     */
+    static final class Crossed {
+
+        /**
+         * The outer record.
+         *
+         * @param next the inner record
+         */
+        record Node(Inner.Node next) {}
+
+        /**
+         * Holds the inner record.
+         */
+        static final class Inner {
+
+            /**
+             * The inner record.
+             *
+             * @param back records of the outer class
+             */
+            record Node(List<Crossed.Node> back) {}
+        }
+    }
 
     /**
      * Holds the first version of a message.

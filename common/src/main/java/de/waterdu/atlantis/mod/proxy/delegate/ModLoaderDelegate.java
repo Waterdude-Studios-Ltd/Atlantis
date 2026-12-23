@@ -27,6 +27,7 @@ import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEventBus;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.BattleEndReason;
+import de.waterdu.atlantis.network.internal.DecodeWarmUp;
 import de.waterdu.atlantis.network.internal.Frames;
 import de.waterdu.atlantis.network.internal.Handshake;
 import de.waterdu.atlantis.network.internal.MessageRegistry;
@@ -145,7 +146,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     }
 
     /**
-     * Creates the persistent runtime levels again with {@link RuntimeLevels}, sets up the chunk loader, starts packet
+     * Creates the persistent runtime levels again with {@link RuntimeLevels}, starts {@link DecodeWarmUp}, sets up the chunk loader, starts packet
      * logging, queues the version check of {@link AtlantisCommand}, fires {@link UEvent#SERVER_STARTED} with
      * {@link #fireServerStarted()}, then starts the runtime addon changes of {@link AddonReloader}.
      */
@@ -153,6 +154,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         var server = this.server();
         if (server != null) {
             RuntimeLevels.recreatePersistent(server);
+            DecodeWarmUp.start(server.registryAccess());
         }
 
         AtlantisChunkLoader.setup(Runnable::run);

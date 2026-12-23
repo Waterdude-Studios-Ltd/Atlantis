@@ -22,6 +22,14 @@ package de.waterdu.atlantis.network;
  * book pages and inline trim descriptions of the stack, and of the stacks that it holds.
  * A message from the server reaches the client as it was sent.
  * <p>
+ * The server limits the time that it takes to decode the messages of one client, and the time of one message. It drops a
+ * message above a limit, and a request above it fails with {@link AddonRequestException.Reason#NOT_HANDLED}. Only messages
+ * with many item stacks or long texts can reach the limits.
+ * <p>
+ * A {@link de.waterdu.atlantis.util.text.Text} that comes from a message is a
+ * {@link de.waterdu.atlantis.util.text.Text.Compiled}. Gson saves only its plain text, so an addon that stores it in a
+ * file loses its colors and translatable parts.
+ * <p>
  * The ID of the message is {@code <addon id>:<record name in snake case>}, or the value of {@link MessageId}.
  */
 public interface AddonMessage {}

@@ -33,7 +33,8 @@ public abstract class MixinRegistryDataLoader {
      */
     @ModifyVariable(
             method = "load(Lnet/minecraft/resources/RegistryDataLoader$LoadingFunction;Lnet/minecraft/core/RegistryAccess;Ljava/util/List;)Lnet/minecraft/core/RegistryAccess$Frozen;",
-            at = @At(value = "STORE")
+            at = @At(value = "STORE"),
+            ordinal = 0
     )
     private static RegistryOps.RegistryInfoLookup retrieveRegistryInfoLookup(RegistryOps.RegistryInfoLookup value) {
         atlantis$REGISTRY_INFO_LOOKUP.set(value);

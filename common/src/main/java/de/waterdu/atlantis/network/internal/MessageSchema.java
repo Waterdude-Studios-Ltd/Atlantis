@@ -83,9 +83,9 @@ public final class MessageSchema {
      * name and type, with nested records expanded, and an enum of the addon gives its simple name and its constants.
      * A type that is not a class of the addon, such as a type of Minecraft, gives its structure only, because its names
      * can depend on the mappings of the game: an enum gives its constants, which keep their names, and a record gives
-     * the types of its components. A record that is already being expanded gives only its simple name, or {@code ^n}
-     * if it is not a class of the addon, where {@code n} counts the records up to it on the path. Boxes give the name
-     * of their primitive, because they encode the same way.
+     * the types of its components. A record that is already being expanded gives {@code ^n}, where {@code n} counts the
+     * records up to it on the path, because two records of an addon can have one simple name. Boxes give the name of
+     * their primitive, because they encode the same way.
      *
      * @param addonClasses the binary names of the classes of the addon whose schema holds the type. A nested class is a
      *     class of the addon if a class that encloses it is.
@@ -164,7 +164,7 @@ public final class MessageSchema {
 
         var level = levelOf(path, clazz);
         if (level > 0) {
-            builder.append(named ? clazz.getSimpleName() : "^" + level);
+            builder.append('^').append(level);
             return;
         }
 

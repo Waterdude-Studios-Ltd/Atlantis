@@ -52,7 +52,9 @@ import java.util.function.Consumer;
  * run for each value, also for one that did not change.
  *
  * <h2>Teardown</h2>
- * The teardown of an addon removes its values and their listeners. A value of the old code then does nothing.
+ * The teardown of an addon removes its values and their listeners. A value of the old code then does nothing. When a
+ * server unloads an addon, it does not tell the clients: each client that is online keeps the last values, and its
+ * {@link #get()} gives them, until the next configuration of its connection, at a rejoin or a reconfiguration.
  *
  * @param <T> the type of the value
  */

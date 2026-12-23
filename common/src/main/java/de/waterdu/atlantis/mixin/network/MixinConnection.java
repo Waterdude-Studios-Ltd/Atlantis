@@ -78,9 +78,8 @@ public abstract class MixinConnection implements FrameConnection {
         }
 
         this.atlantis$frameSlot.drop();
-        var connection = (Connection) (Object) this;
-        if (connection.getReceiving() == PacketFlow.SERVERBOUND) {
-            RuntimeDimensionTypes.onConnectionClosed(connection);
+        if (this.receiving == PacketFlow.SERVERBOUND) {
+            RuntimeDimensionTypes.onConnectionClosed((Connection) (Object) this);
         }
     }
 

@@ -7,7 +7,9 @@ import de.waterdu.atlantis.file.AtlantisConfig;
 import de.waterdu.atlantis.file.AtlantisData;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.GameTestConnections;
+import de.waterdu.atlantis.gametest.GameTestLog;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
+import de.waterdu.atlantis.gametest.GameTestWaits;
 import de.waterdu.atlantis.gametest.trident.EarlyMixinGameTest;
 import de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes;
 import de.waterdu.atlantis.mixin.network.MixinServerCommonPacketListenerImpl;
@@ -173,16 +175,20 @@ public final class HandshakeGameTest {
     /**
      * Checks that a client with the channel that never sends its hello joins after the timeout without Atlantis. The
      * test shortens the timeout of its own handshake to one millisecond, which passes within the ticks of the test,
-     * however fast the GameTest server ticks. The tick checks the timeout, so the task waits at least one tick.
+     * however fast the GameTest server ticks. The tick checks the timeout, so the task waits at least one tick. The
+     * timeout logs one warning.
      *
      * @param helper the helper of the running test
      */
     @AtlantisGameTest
     public static void silentClientTimesOut(GameTestHelper helper) {
         var script = new AtomicReference<ConfigurationScript>();
+        var log = new GameTestLog();
+        GameTestWaits.atTheEnd(helper, log::close);
         HandshakeGameTest.timeout(SHORT_TIMEOUT);
         try {
-            script.set(ConfigurationScript.start(helper));
+            script.set(ConfigurationScript.start(helper, new GameProfile(UUID.randomUUID(), "test-silent")));
+            GameTestWaits.atTheEnd(helper, script.get()::close);
             script.get().joinWithTheChannel();
         } finally {
             HandshakeGameTest.timeout(Handshake.DEFAULT_TIMEOUT);
@@ -198,6 +204,38 @@ public final class HandshakeGameTest {
                         helper.assertTrue(running.finished(), "the configuration did not finish");
                         helper.assertValueEqual(running.finishConfiguration().client(), ClientInfo.NONE, "client info");
                     }
+                })
+                .thenIdle(2)
+                .thenExecute(() -> helper.assertValueEqual(log.count("test-silent did not answer the Atlantis hello"), 1L, "warnings"))
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that a client that disconnects while the server waits for its hello is forgotten: the timeout logs no
+     * warning for it, and the server keeps no client info.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void aDisconnectDuringTheHandshakeLogsNothing(GameTestHelper helper) {
+        var log = new GameTestLog();
+        GameTestWaits.atTheEnd(helper, log::close);
+        var uuid = UUID.randomUUID();
+        HandshakeGameTest.timeout(SHORT_TIMEOUT);
+        try (var script = ConfigurationScript.start(helper, new GameProfile(uuid, "test-leaving"))) {
+            script.joinWithTheChannel();
+            HandshakeGameTest.assertOneRequest(helper, script);
+            helper.assertFalse(script.helloTaskFinished(), "the hello task finished without a hello");
+        } finally {
+            HandshakeGameTest.timeout(Handshake.DEFAULT_TIMEOUT);
+        }
+
+        helper.startSequence()
+                .thenWaitUntil(GameTestWaits.settled(helper))
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    helper.assertValueEqual(log.count("test-leaving"), 0L, "log lines about the client that left");
+                    HandshakeGameTest.assertForgotten(helper, uuid);
                 })
                 .thenSucceed();
     }
@@ -535,6 +573,38 @@ public final class HandshakeGameTest {
             if (first.connected()) {
                 first.close();
             }
+        }
+
+        helper.succeed();
+    }
+
+    /**
+     * Checks that a second login of an account waits while the closed connection of a reconfiguration did not handle
+     * its disconnection yet, and goes on at the tick after it did.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void aSecondLoginWaitsUntilTheCloseIsHandled(GameTestHelper helper) {
+        var profile = HandshakeGameTest.offlineProfile();
+        var connection = GameTestPlayers.connection();
+        try (var first = ConfigurationScript.start(helper, profile)) {
+            first.joinWithTheChannel();
+            HandshakeGameTest.reconfigure(HandshakeGameTest.helloAndJoin(helper, first, "10.0.0-first"));
+            var login = HandshakeGameTest.startLogin(helper, connection, profile);
+            HandshakeGameTest.waitForDuplicates(login);
+
+            first.closeChannel();
+            login.tick();
+            helper.assertFalse(first.connected(), "the first connection is still open");
+            helper.assertValueEqual(HandshakeGameTest.loginState(login), "WAITING_FOR_DUPE_DISCONNECT", "login state before the close is handled");
+
+            first.close();
+            login.tick();
+            helper.assertValueEqual(HandshakeGameTest.loginState(login), "PROTOCOL_SWITCHING", "login state after the close is handled");
+        } finally {
+            connection.disconnect(Component.literal("GameTest"));
+            connection.handleDisconnection();
         }
 
         helper.succeed();

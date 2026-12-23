@@ -53,6 +53,7 @@ public final class RuntimeDimensionTypes {
     private static final Map<UUID, Sent> SENT = new ConcurrentHashMap<>();
     private static final Map<UUID, Pending> PENDING = new ConcurrentHashMap<>();
     private static final Map<UUID, Connection> SWITCHED = new ConcurrentHashMap<>();
+    private static final Map<Connection, Long> CLOSED = new ConcurrentHashMap<>();
     private static final Map<UUID, Long> LAST_RECONFIGURATION = new ConcurrentHashMap<>();
     private static final Map<UUID, ResourceKey<Level>> PLACED = new ConcurrentHashMap<>();
 
@@ -327,7 +328,8 @@ public final class RuntimeDimensionTypes {
      * player in the world when the account logs in again. The duplicate check of the login calls this. The
      * reconfiguration of the connection is forgotten at once, so that the new login cannot take its target. The new
      * login waits until the close of the connection was handled ({@link #hasSwitchedConnection}), so that the logout
-     * and the save of the old player run before the new player loads.
+     * and the save of the old player run before the new player loads. It waits for at most the time limit of
+     * {@link #expire()}.
      *
      * @param uuid the UUID of the account that logs in
      * @return {@code true} if the account has such a connection, so that the login must wait
@@ -396,10 +398,11 @@ public final class RuntimeDimensionTypes {
 
     /**
      * Forgets what a server connection that closed owns: the dimension types that it got in a configuration, the
-     * reconfiguration of its player together with the player, and its place in the duplicate check of the login. {@code LOG_OUT} does not fire again for a player who
-     * leaves during a reconfiguration, before or after the client acknowledged it, so the close is the only point
-     * that sees it. A connection of the same player that closes does not change what another connection owns. The
-     * connection mixin calls this when a connection handled its disconnection, in each phase.
+     * reconfiguration of its player together with the player, and its place in the duplicate check of the login.
+     * {@code LOG_OUT} does not fire again for a player who leaves during a reconfiguration, before or after the client
+     * acknowledged it, so the close is the only point that sees it. A connection of the same player that closes does
+     * not change what another connection owns. The connection mixin calls this when a connection handled its
+     * disconnection, in each phase.
      *
      * @param connection the connection that closed
      */
@@ -460,6 +463,16 @@ public final class RuntimeDimensionTypes {
     }
 
     /**
+     * Checks if a connection of a player got the registries in a configuration and the player did not log in since.
+     *
+     * @param uuid the UUID of the player
+     * @return {@code true} if the generation that the connection got is kept
+     */
+    static boolean hasSentRegistries(UUID uuid) {
+        return SENT.containsKey(uuid);
+    }
+
+    /**
      * Forgets a reconfiguration, if it is still the reconfiguration of the player, and the player with it.
      *
      * @param uuid the UUID of the player
@@ -474,11 +487,16 @@ public final class RuntimeDimensionTypes {
 
     /**
      * Forgets reconfigurations that did not finish in time. A client that answers later is still configured, and the
-     * player is placed where it was. A reconfiguration whose connection is closed also forgets
-     * its player, who left. Atlantis calls this once per second.
+     * player is placed where it was. A reconfiguration whose connection is closed also forgets its player, who left. A
+     * connection out of the world that is closed for longer than the time limit, but never handled its disconnection,
+     * is forgotten too, so that its account can log in again. Vanilla always handles the disconnection, so this needs a
+     * connection of another mod. If that mod handles the disconnection later, the logout and the save of the old player
+     * run while the new player is online, which {@link #disconnectSwitched(UUID)} prevents in every other case. Atlantis
+     * calls this once per second.
      */
     static void expire() {
-        if (PENDING.isEmpty()) {
+        if (PENDING.isEmpty() && SWITCHED.isEmpty()) {
+            CLOSED.clear();
             return;
         }
 
@@ -487,9 +505,11 @@ public final class RuntimeDimensionTypes {
     }
 
     /**
-     * Forgets the reconfigurations that started before a time, as {@link #expire()} says.
+     * Forgets the reconfigurations that started, and the connections that were found closed, before a time, as
+     * {@link #expire()} says.
      *
-     * @param limit the time in milliseconds since the epoch before which a reconfiguration is too old
+     * @param limit the time in milliseconds since the epoch before which a reconfiguration or a closed connection is
+     *     too old
      */
     static void expire(long limit) {
         PENDING.forEach((uuid, pending) -> {
@@ -502,6 +522,20 @@ public final class RuntimeDimensionTypes {
                 PENDING.remove(uuid, pending);
             } else {
                 RuntimeDimensionTypes.forget(uuid, pending);
+            }
+        });
+
+        CLOSED.keySet().retainAll(SWITCHED.values());
+        SWITCHED.forEach((uuid, connection) -> {
+            if (connection.isConnected()) {
+                return;
+            }
+
+            var closed = CLOSED.putIfAbsent(connection, System.currentTimeMillis());
+            if (closed != null && closed < limit) {
+                AtlantisLogger.warn("The closed connection of the player {} did not handle its disconnection. The player can log in again.", uuid);
+                SWITCHED.remove(uuid, connection);
+                CLOSED.remove(connection);
             }
         });
     }
@@ -537,6 +571,7 @@ public final class RuntimeDimensionTypes {
         SENT.clear();
         PENDING.clear();
         SWITCHED.clear();
+        CLOSED.clear();
         LAST_RECONFIGURATION.clear();
         PLACED.clear();
         GENERATION.set(0);

@@ -7,6 +7,7 @@ import de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.network.Synced;
 import de.waterdu.atlantis.trident.AddonOwnership;
+import de.waterdu.atlantis.trident.AddonReloader;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.trident.TridentLogger;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
@@ -31,7 +32,6 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.WeakHashMap;
@@ -80,12 +80,12 @@ import java.util.function.Supplier;
  * because the client can get new registries or another server then. Until the first {@code SYNC} after the next login,
  * {@link Synced#get()} gives the default value, and that {@code SYNC} runs the listeners for each value again.
  * {@link #receiveOnClient} drops, at the debug level, a value that the client does not know or whose addon is off for
- * the connection, and a value that it cannot decode, and applies the others. A value that the schema of its addon has
- * but that the addon did not declare yet is kept until the declaration, with one warning. A set or a listener on a
- * handle that its loaded addon does not have, such as a handle of the code before a reload, does nothing and logs one
- * warning for the handle. Then it runs the listeners of the value as the addon that added them. A throwable of a
- * listener, other than a {@link VirtualMachineError} that is not a {@link StackOverflowError}, is a fault of its addon:
- * it is logged with the {@link HandlerFaults} of the connection and does not count against anyone.
+ * the connection, and a value that it cannot decode. It applies the others, and runs the listeners of each value as
+ * the addon that added them. A value that the schema of its addon has but that the addon did not declare yet is kept
+ * until the declaration, with one warning. A set or a listener on a handle that its loaded addon does not have, such
+ * as a handle of the code before a reload, does nothing and logs one warning for the handle. A throwable of a
+ * listener, other than a {@link VirtualMachineError} that is not a {@link StackOverflowError}, is a fault of its
+ * addon: it is logged with the {@link HandlerFaults} of the connection and does not count against anyone.
  *
  * <h2>Teardown</h2>
  * {@link #removeAddon(String)} removes the values of an addon with their server state and their listeners, the
@@ -144,7 +144,7 @@ public final class SyncedValues {
 
         if (synced.type().isArray()) {
             throw new IllegalArgumentException("The synced value " + synced.id() + " has the array type " + synced.type().getTypeName()
-                    + ": arrays are not supported: use a List in a record.");
+                    + ". Arrays are not supported. Use a List in a record.");
         }
 
         var codec = SyncedValues.anyCodec(RecordCodec.ofValue(synced.type()));
@@ -457,8 +457,9 @@ public final class SyncedValues {
     }
 
     /**
-     * Removes the values of all players and the changes, and sets each global value back to its default. Atlantis
-     * calls it when the server stopped.
+     * Removes the values of all players and the changes, sets each global value back to its default, and forgets the
+     * open connections, because a connection can close then without handling its disconnection. Atlantis calls it when
+     * the server stopped.
      */
     public static void onServerStopped() {
         synchronized (LOCK) {
@@ -468,6 +469,8 @@ public final class SyncedValues {
                 value.global = value.synced.defaultValue();
             }
         }
+
+        Session.OPEN.clear();
     }
 
     /**
@@ -493,6 +496,8 @@ public final class SyncedValues {
             for (var value : VALUES.values()) {
                 value.listeners.removeIf(listener -> addonId.equals(listener.owner()));
             }
+
+            WARNED.removeIf(id -> SyncedValues.namespace(id).equals(addonId));
         }
 
         for (var session : Session.OPEN) {
@@ -579,7 +584,7 @@ public final class SyncedValues {
             return;
         }
 
-        if (!viewer.canSend()) {
+        if (!viewer.hasAtlantis() || !viewer.canSend()) {
             session.ready = false;
             return;
         }
@@ -740,12 +745,8 @@ public final class SyncedValues {
         }
 
         Object object;
-        var buffer = new RegistryFriendlyByteBuf(Unpooled.wrappedBuffer(bytes), access);
         try {
-            object = value.codec.decode(buffer, PacketFlow.CLIENTBOUND);
-            if (buffer.isReadable()) {
-                throw new DecoderException(buffer.readableBytes() + " bytes are left after the value");
-            }
+            object = SyncedValues.decode(value, bytes, access);
         } catch (DecoderException e) {
             AtlantisLogger.debug("Dropped the synced value {} from the server: {}", id, e.getMessage());
             return;
@@ -756,6 +757,25 @@ public final class SyncedValues {
         for (var listener : value.listeners) {
             SyncedValues.run(connection, value, listener, object);
         }
+    }
+
+    /**
+     * Decodes a value that the server sent.
+     *
+     * @param value the declaration
+     * @param bytes the encoded value
+     * @param access the registries of the connection
+     * @return the value
+     * @throws DecoderException if the bytes do not hold a valid value, or bytes are left after it
+     */
+    private static Object decode(Value value, byte[] bytes, RegistryAccess access) {
+        var buffer = new RegistryFriendlyByteBuf(Unpooled.wrappedBuffer(bytes), access);
+        var object = value.codec.decode(buffer, PacketFlow.CLIENTBOUND);
+        if (buffer.isReadable()) {
+            throw new DecoderException(buffer.readableBytes() + " bytes are left after the value");
+        }
+
+        return object;
     }
 
     /**
@@ -783,7 +803,8 @@ public final class SyncedValues {
     /**
      * Drops a value that this client did not declare, or whose addon is off for the connection. A value that the schema
      * of the addon has, but that the addon did not declare yet, is kept until the addon declares it, with one warning:
-     * the addon declares it too late, such as outside its setup method.
+     * the addon declares it too late, such as outside its setup method. While a change of the addon runs, or after a
+     * change that failed, there is no warning, because the setup method did not run yet.
      *
      * @param values the values that the client got on the connection
      * @param id the ID of the value
@@ -800,6 +821,10 @@ public final class SyncedValues {
         }
 
         values.kept.put(id, new Kept(bytes, access));
+        if (AddonReloader.state(addonId) != AddonReloader.State.LOADED) {
+            return;
+        }
+
         synchronized (LOCK) {
             if (WARNED.add(id)) {
                 TridentLogger.warn("The server sent the synced value {} before addon {} declared it. It is kept until the declaration. Declare synced values in "
@@ -826,12 +851,12 @@ public final class SyncedValues {
             value = VALUES.get(synced.id());
         }
 
-        var buffer = new RegistryFriendlyByteBuf(Unpooled.wrappedBuffer(kept.bytes()), kept.access());
+        if (value == null) {
+            return;
+        }
+
         try {
-            var object = Objects.requireNonNull(value).codec.decode(buffer, PacketFlow.CLIENTBOUND);
-            if (!buffer.isReadable()) {
-                values.values.put(synced.id(), object);
-            }
+            values.values.put(synced.id(), SyncedValues.decode(value, kept.bytes(), kept.access()));
         } catch (DecoderException e) {
             AtlantisLogger.debug("Dropped the kept synced value {}: {}", synced.id(), e.getMessage());
         }
@@ -848,7 +873,6 @@ public final class SyncedValues {
         if (Trident.container(synced.addonId()) == null || !STALE.add(synced)) {
             return;
         }
-
         TridentLogger.warn("Did nothing for {} of the {}: addon {} does not have this declaration, such as a handle of the code before a reload. "
                 + "Declare synced values in the setup method, in a field that is not final", action, synced, synced.addonId());
     }
@@ -1024,6 +1048,14 @@ public final class SyncedValues {
         UUID uuid();
 
         /**
+         * Checks if the client has Atlantis. A flush asks this before {@link #canSend()}, because a client without
+         * Atlantis never gets a value, so a flush asks for it on each tick.
+         *
+         * @return {@code true} if the client answered the handshake
+         */
+        boolean hasAtlantis();
+
+        /**
          * @return {@code true} if the loader says that the client can get frames
          */
         boolean canSend();
@@ -1079,6 +1111,14 @@ public final class SyncedValues {
         }
 
         /**
+         * @return {@code true} if the client answered the handshake of its last login
+         */
+        @Override
+        public boolean hasAtlantis() {
+            return Handshake.info(this.player.getUUID()).hasAtlantis();
+        }
+
+        /**
          * @return {@code true} if the connection is connected and the loader says that the client has the channel
          */
         @Override
@@ -1089,8 +1129,8 @@ public final class SyncedValues {
 
         /**
          * @param addonId the ID of an addon
-         * @return {@code true} if the client has the addon with the schema hash of this server, and a hello request of
-         *     the connection advertised the addon
+         * @return {@code true} if the client has the addon with the schema hash of this server, and the latest hello
+         *     request of the connection advertised the addon
          */
         @Override
         public boolean isEnabled(String addonId) {
@@ -1268,7 +1308,6 @@ public final class SyncedValues {
             }
             return this.global.get(value);
         }
-
     }
 
     /**

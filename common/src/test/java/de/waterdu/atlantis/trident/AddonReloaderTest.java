@@ -10,6 +10,7 @@ import de.waterdu.atlantis.file.ConfigFixtures.SamplePlayerData;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
 import de.waterdu.atlantis.network.internal.AddonSchemas;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
+import de.waterdu.atlantis.test.LogCapture;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.test.TestModLoader;
 import net.minecraft.commands.CommandSourceStack;
@@ -17,6 +18,7 @@ import net.minecraft.commands.Commands;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.players.PlayerList;
+import org.apache.logging.log4j.Level;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -599,6 +601,41 @@ public class AddonReloaderTest {
             assertThat(unload.success()).as(String.join("\n", unload.messages())).isTrue();
             assertThat(load.success()).isFalse();
             assertThat(load.messages().getLast()).isEqualTo("Cannot load addon a: " + refusal);
+
+            TridentTest.jar(loader, "a.jar", json, same);
+            var again = AddonReloader.load(jar).get(30, TimeUnit.SECONDS);
+
+            assertThat(again.success()).as(String.join("\n", again.messages())).isTrue();
+            assertThat(AddonSchemas.current().get("a")).isEqualTo(hash);
+        } finally {
+            System.clearProperty("atlantis.trident.hotswap.enabled");
+        }
+    }
+
+    /**
+     * Checks that a reload to a generation whose messages are off names the reason in the refusal, and does not log that
+     * the messages of the running addon are off.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void reloadToMessagesThatAreOffGivesTheReason(TestModLoader loader) throws Exception {
+        var json = """
+                {"id": "a", "version": "1.0.0", "reloadable": true}
+                """;
+        TridentTest.jar(loader, "a.jar", json, TridentTest.compile(Map.of("a.Main", MAIN.formatted("a"), "a.Ping", PING.formatted("int number"))));
+        TridentTest.bootstrap(loader);
+        var hash = AddonSchemas.current().get("a");
+        TridentTest.jar(loader, "a.jar", json, TridentTest.compile(Map.of("a.Main", MAIN.formatted("a"), "a.Ping", PING.formatted("Object number"))));
+
+        System.setProperty("atlantis.trident.hotswap.enabled", "true");
+        try (var log = LogCapture.atlantis()) {
+            var reload = AddonReloader.reload("a", false).get(30, TimeUnit.SECONDS);
+
+            assertThat(reload.success()).isFalse();
+            assertThat(reload.messages().getLast()).startsWith("Cannot reload addon a: The messages and synced values of addon a are off, because ").endsWith("!");
+            assertThat(log.events(Level.ERROR)).isEmpty();
+            assertThat(AddonSchemas.current().get("a")).isEqualTo(hash);
         } finally {
             System.clearProperty("atlantis.trident.hotswap.enabled");
         }

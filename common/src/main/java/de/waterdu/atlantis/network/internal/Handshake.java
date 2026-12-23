@@ -330,6 +330,7 @@ public final class Handshake {
      * @param player the UUID of the player
      * @param info the info of the client
      */
+    @VisibleForTesting
     static void configured(ConnectionFrames frames, UUID player, ClientInfo info) {
         var session = frames.attachment(Session.class, () -> new Session(player));
         session.result = info;
@@ -371,6 +372,7 @@ public final class Handshake {
     /**
      * @return the number of players that have an info
      */
+    @VisibleForTesting
     static int players() {
         return PLAYERS.size();
     }

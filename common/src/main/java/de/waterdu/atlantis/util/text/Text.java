@@ -824,7 +824,9 @@ public class Text implements Serializable, Comparable<Text>, CharSequence, Compo
     /**
      * Holds a component that is already compiled, for example a text that came from the network. {@link #compile()}
      * gives a copy of the component, so its styling stays. The value is the plain text of the component. Thus,
-     * methods that make another text keep only the plain text.
+     * methods that make another text keep only the plain text. Gson, and so a configuration or data file, saves only
+     * the plain text too, without colors and translatable parts. To keep them, save
+     * {@code Adventure.toAdventure(component())} in a field of the type {@code net.kyori.adventure.text.Component}.
      */
     @NullMarked
     public static final class Compiled extends Immutable {
