@@ -206,9 +206,10 @@ final class UntrustedContent {
     ItemStack readStack(RegistryFriendlyByteBuf buffer) {
         if (++this.stacks > MAX_STACKS) {
             throw new OverworkException("The message has more than " + MAX_STACKS + " item stacks. Send them in more than one message.",
-                "No setting changes this limit. The addon must send at most " + MAX_STACKS + " stacks in one message.");
+                "No setting changes this limit. The addon must send at most " + MAX_STACKS + " stacks in one message.", false);
         }
-        return VALIDATED_STACKS.decode(UntrustedOps.limit(buffer, this.work));
+
+        return this.work.readStacks(() -> VALIDATED_STACKS.decode(UntrustedOps.limit(buffer, this.work)));
     }
 
     /**
@@ -310,11 +311,6 @@ final class UntrustedContent {
         this.work.step(1L);
         var next = depth + 1;
         var patch = stack.getComponentsPatch();
-        var profile = patch.get(DataComponents.PROFILE);
-        if (profile != null && profile.isPresent() && !profile.get().isResolved()) {
-            this.work.charge(DecodeWork.PROFILE_NANOS);
-        }
-
         this.replace(stack, patch, DataComponents.CUSTOM_NAME, this::text);
         this.replace(stack, patch, DataComponents.ITEM_NAME, this::text);
         this.replace(stack, patch, DataComponents.LORE, lore -> new ItemLore(lore.lines().stream().map(this::text).toList()));

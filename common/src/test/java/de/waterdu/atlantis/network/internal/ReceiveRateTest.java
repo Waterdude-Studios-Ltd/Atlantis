@@ -72,6 +72,26 @@ class ReceiveRateTest {
     }
 
     /**
+     * Checks that the item packets of a player have a limit of their own, that a new connection goes on with it, and that it
+     * keeps the limits until it is full.
+     */
+    @Test
+    void itemPacketsHaveALimitOfTheirOwn() {
+        var first = this.connection();
+        var items = ReceiveRate.itemsOf(first, this.player);
+        items.run(0, System.nanoTime(), work -> {
+            work.charge(TimeUnit.MILLISECONDS.toNanos(400));
+            return null;
+        });
+        first.close();
+
+        assertThat(items).isNotSameAs(ReceiveRate.workOf(this.connection(), this.player));
+        assertThat(ReceiveRate.workOf(this.connection(), this.player).isFull(System.nanoTime())).isTrue();
+        assertThat(ReceiveRate.itemsOf(this.connection(), this.player)).isSameAs(items);
+        assertThat(items.isFull(System.nanoTime())).isFalse();
+    }
+
+    /**
      * Checks that the limit of the decode time is shared like the rate: two open connections of one account use the same one, a used
      * one stays after the last connection closed, and it is forgotten when it is full again.
      */

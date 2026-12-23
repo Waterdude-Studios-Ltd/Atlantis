@@ -2313,6 +2313,13 @@ the message went to, or, on a client, `Network.toServer(message)`.
 
   After `false`, send this part and the later ones again later. Check each part as its own message, because a
   client can leave parts out. A message to a client has no such limit.
+- **The clicks of Minecraft have a limit of their own.** The server also limits the time to read the item stacks in
+  Minecraft's own click and creative slot packets, on the network thread: 100 ms each second and 2 seconds at once for one
+  player (`network_item_packet_millis_per_second` in `atlantis.aon`, `0` turns it off). Above it, the menu gets no click,
+  no item changes, and the client gets the container again. One packet that takes more than 500 ms disconnects the player.
+  Honest players stay far below it, also with full shulker boxes. The codec of your own item component counts, so keep it
+  fast. Give a component with a long list a stream codec (`networkSynchronized`): without one, a list of some thousand
+  elements disconnects its player at each click. Packets of other mods are not limited.
 - **`false` from `toServer` means that nothing went.** Then `Network.serverHasAddon(id)` tells if a later try can work:
   with `true`, the client is above its rate or the channel is not ready yet, so send again later. With `false`, the
   server does not have the addon with the same messages, or the addon is off there. Nothing goes until the next join, or

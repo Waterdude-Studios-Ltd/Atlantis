@@ -11,6 +11,8 @@ import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.ListBuilder;
 import com.mojang.serialization.MapLike;
 import com.mojang.serialization.RecordBuilder;
+import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import io.netty.buffer.ByteBuf;
 import io.netty.handler.codec.DecoderException;
 import net.minecraft.commands.arguments.selector.EntitySelectorParser;
@@ -79,8 +81,6 @@ final class UntrustedOps<T> extends RegistryOps<T> {
 
     private static final Set<String> EXPANDED_ACTIONS = Set.of("show_item", "show_entity");
 
-    private static final Set<String> PROFILES = Set.of("profile", "minecraft:profile");
-
     private static final Pattern COLOR = Pattern.compile("#[0-9A-Fa-f]{6}");
 
     private final RegistryInfoLookup registries;
@@ -118,7 +118,8 @@ final class UntrustedOps<T> extends RegistryOps<T> {
      * @return the view
      */
     static RegistryFriendlyByteBuf limit(RegistryFriendlyByteBuf buffer, DecodeWork work) {
-        return new RegistryFriendlyByteBuf(buffer, new LimitedAccess(buffer.registryAccess(), work, buffer));
+        var access = new LimitedAccess(buffer.registryAccess(), work, buffer);
+        return Mods.isDelegatePresent(ModLoaderDelegate.class) ? Mods.modLoader().withRegistries(buffer, access) : new RegistryFriendlyByteBuf(buffer, access);
     }
 
     /**
@@ -132,6 +133,18 @@ final class UntrustedOps<T> extends RegistryOps<T> {
         var ops = new LimitedAccess(access, work, null).createSerializationContext(NbtOps.INSTANCE);
         work.startValueWithoutErrorText();
         return ops;
+    }
+
+    /**
+     * Checks if vanilla's cache of encoded components must not be used. Two threads that encode the same component at the
+     * same time share one load of the cache: one thread waits for the other, and gets its {@link OverworkException} too. The
+     * packets of vanilla decode on many network threads, so with the cache a player could be refused for the time of another
+     * one, and some players could stop all threads for the time of one.
+     *
+     * @return {@code true} if a component must encode without the cache
+     */
+    boolean skipsCache() {
+        return this.work.kind() == DecodeKind.ITEM_PACKET;
     }
 
     /**
@@ -503,27 +516,20 @@ final class UntrustedOps<T> extends RegistryOps<T> {
             if (VALUE.equals(key)) {
                 this.requireNoExpandedText();
             } else if (SELECTOR.equals(key) && !UntrustedOps.super.getStringValue(value).result().map(UntrustedOps.this::isValidSelector).orElse(true)) {
-                UntrustedOps.this.work.charge(DecodeWork.LOG_LINE_NANOS);
+                UntrustedOps.this.work.chargeLogLine();
             }
 
             return value;
         }
 
         /**
-         * Gives the entries. The profile of a player head in a hover event takes time from the player, because vanilla
-         * looks it up on other threads.
+         * Gives the entries.
          *
          * @return the entries, each counted when the caller takes it
          */
         @Override
         public Stream<Pair<T, T>> entries() {
-            return UntrustedOps.this.counted(this.map.entries()).map(entry -> {
-                if (UntrustedOps.super.getStringValue(entry.getFirst()).result().filter(PROFILES::contains).isPresent()) {
-                    UntrustedOps.this.work.charge(DecodeWork.PROFILE_NANOS);
-                }
-
-                return entry;
-            });
+            return UntrustedOps.this.counted(this.map.entries());
         }
 
         /**
@@ -570,7 +576,12 @@ final class UntrustedOps<T> extends RegistryOps<T> {
          */
         @Override
         public <E> Optional<Registry<E>> registry(ResourceKey<? extends Registry<? extends E>> registryKey) {
-            this.work.step(1L);
+            if (this.buffer == null) {
+                this.work.step(1L);
+            } else {
+                this.work.stepBytes(this.buffer.readerIndex());
+            }
+
             if (this.buffer != null && registryKey.equals(Registries.BLOCK) && this.buffer.readerIndex() > 0
                 && this.buffer.getByte(this.buffer.readerIndex() - 1) == 0) {
                 this.work.tag(this.blocks());

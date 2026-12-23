@@ -64,12 +64,13 @@ class DecodeWorkTest {
      */
     @Test
     void chargesHaveALimit() {
+        var most = DecodeKind.MESSAGE.maxLookups() * DecodeWork.PROFILE_NANOS;
         this.now += 10L;
-        this.work.charge(DecodeWork.MAX_CHARGED_NANOS);
+        this.work.charge(most);
 
-        assertThat(this.work.nanos()).isEqualTo(DecodeWork.MAX_CHARGED_NANOS + 10L);
+        assertThat(this.work.nanos()).isEqualTo(most + 10L);
         assertThatExceptionOfType(OverworkException.class).isThrownBy(() -> this.work.charge(1L)).withMessageContaining("invalid selectors");
-        assertThat(this.work.nanos()).isEqualTo(DecodeWork.MAX_CHARGED_NANOS + 11L);
+        assertThat(this.work.nanos()).isEqualTo(most + 11L);
     }
 
     /**

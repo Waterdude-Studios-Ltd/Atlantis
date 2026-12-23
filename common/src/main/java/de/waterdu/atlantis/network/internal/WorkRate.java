@@ -2,6 +2,7 @@ package de.waterdu.atlantis.network.internal;
 
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.Settings;
+import org.jetbrains.annotations.VisibleForTesting;
 
 import java.lang.management.ManagementFactory;
 import java.util.concurrent.TimeUnit;
@@ -13,7 +14,8 @@ import java.util.function.LongSupplier;
  * Limits the time that the server takes to decode the messages of one player. The bytes of a message do not show how long
  * its decode takes, so {@link FrameRate} cannot limit it. The limit is a time for each second and a burst, which are
  * settings ({@link Settings#getNetworkDecodeMillisPerSecond()} and {@link Settings#getNetworkDecodeBurstMillis()}), as
- * the longest time of one decode is ({@link Settings#getNetworkDecodeMessageMillis()}).
+ * the longest time of one decode is ({@link Settings#getNetworkDecodeMessageMillis()}). A second limit of each player is
+ * for the packets of vanilla with item stacks ({@link #forItemPackets()}).
  * <p>
  * The time is the CPU time of the thread, so a pause of the garbage collector or another process does not count. On a JVM
  * that does not give it, it is the time that passed.
@@ -29,8 +31,25 @@ final class WorkRate {
 
     private static final long NANOS_PER_SECOND = TimeUnit.SECONDS.toNanos(1);
 
+    /**
+     * The seconds of the share that one packet with item stacks can take.
+     */
+    static final long PACKET_SECONDS = 5L;
+
+    /**
+     * The seconds of the share that the packets with item stacks can take at once.
+     */
+    static final long BURST_SECONDS = 20L;
+
+    private static final int MIN_ITEM_PACKET_MILLIS = 20;
+
+    private static final int LOOKUPS_PER_SECOND = 10;
+
+    private static final int LOOKUPS_AT_ONCE = 200;
+
     private static final LongSupplier CPU_TIME = cpuTime();
 
+    private final DecodeKind kind;
     private final LongSupplier clock;
     private final LongSupplier burst;
     private final LongSupplier share;
@@ -41,7 +60,7 @@ final class WorkRate {
     private long left;
 
     /**
-     * Creates a limit with the CPU time of the thread and the values of the settings.
+     * Creates a limit of messages with the CPU time of the thread and the values of the settings.
      */
     WorkRate() {
         this(CPU_TIME, () -> TimeUnit.MILLISECONDS.toNanos(Settings.get().getNetworkDecodeBurstMillis()),
@@ -50,7 +69,7 @@ final class WorkRate {
     }
 
     /**
-     * Creates a limit.
+     * Creates a limit of messages.
      *
      * @param clock gives the time of a decode in nanoseconds, from any fixed origin
      * @param burst gives the time that the player can use at once, in nanoseconds
@@ -58,10 +77,49 @@ final class WorkRate {
      * @param message gives the longest time of one decode, in nanoseconds, at most the burst
      */
     WorkRate(LongSupplier clock, LongSupplier burst, LongSupplier share, LongSupplier message) {
+        this(DecodeKind.MESSAGE, clock, burst, share, message);
+    }
+
+    /**
+     * Creates a limit.
+     *
+     * @param kind what the decodes read
+     * @param clock gives the time of a decode in nanoseconds, from any fixed origin
+     * @param burst gives the time that the player can use at once, in nanoseconds
+     * @param share gives the time that the player gets each second, in nanoseconds
+     * @param message gives the longest time of one decode, in nanoseconds, at most the burst
+     */
+    WorkRate(DecodeKind kind, LongSupplier clock, LongSupplier burst, LongSupplier share, LongSupplier message) {
+        this.kind = kind;
         this.clock = clock;
         this.burst = burst;
         this.share = share;
         this.message = message;
+    }
+
+    /**
+     * Creates a limit of the packets of vanilla with item stacks. One setting gives all three times
+     * ({@link Settings#getNetworkItemPacketMillisPerSecond()}): one packet can take {@link #PACKET_SECONDS} seconds of the
+     * share, and all packets at once can take {@link #BURST_SECONDS} seconds of it.
+     *
+     * @return the limit
+     */
+    static WorkRate forItemPackets() {
+        return forItemPackets(CPU_TIME, () -> {
+            var millis = Settings.get().getNetworkItemPacketMillisPerSecond();
+            return TimeUnit.MILLISECONDS.toNanos(Math.max(millis, MIN_ITEM_PACKET_MILLIS));
+        });
+    }
+
+    /**
+     * Creates a limit of the packets of vanilla with item stacks.
+     *
+     * @param clock gives the time of a decode in nanoseconds, from any fixed origin
+     * @param share gives the time that the player gets each second, in nanoseconds
+     * @return the limit
+     */
+    static WorkRate forItemPackets(LongSupplier clock, LongSupplier share) {
+        return new WorkRate(DecodeKind.ITEM_PACKET, clock, () -> BURST_SECONDS * share.getAsLong(), share, () -> PACKET_SECONDS * share.getAsLong());
     }
 
     /**
@@ -75,14 +133,52 @@ final class WorkRate {
      * @throws OverworkException if the player has too little time left, or the decode takes too long
      */
     <T> T run(int bytes, long nowNanos, Function<DecodeWork, T> decode) {
+        return this.run(this.kind, bytes, nowNanos, decode);
+    }
+
+    /**
+     * Runs a decode of another kind in this limit, and takes its time from the player, also if it fails.
+     *
+     * @param kind what the decode reads
+     * @param bytes the bytes that the decode can read
+     * @param nowNanos the time in nanoseconds, from any fixed origin
+     * @param decode the decode
+     * @param <T> the type of the result
+     * @return the result
+     * @throws OverworkException if the player has too little time left, or the decode takes too long
+     */
+    <T> T run(DecodeKind kind, int bytes, long nowNanos, Function<DecodeWork, T> decode) {
         var longest = this.message.getAsLong();
-        this.start(nowNanos, longest);
-        var work = new DecodeWork(this.clock, bytes, longest);
+        this.start(kind, nowNanos, longest);
+        var work = new DecodeWork(this.clock, bytes, longest, kind, this.lookupNanos());
         try {
             return decode.apply(work);
         } finally {
             this.take(work.nanos());
         }
+    }
+
+    /**
+     * Gives the price of a player head without a complete profile. It follows the time of the player, so a higher setting does
+     * not buy more lookups: a player can start {@link #LOOKUPS_PER_SECOND} each second, which is what one thread can do, and
+     * {@link #LOOKUPS_AT_ONCE} at once.
+     *
+     * @return the time in nanoseconds
+     */
+    private long lookupNanos() {
+        return Math.max(this.share.getAsLong() / LOOKUPS_PER_SECOND, this.burst.getAsLong() / LOOKUPS_AT_ONCE);
+    }
+
+    /**
+     * Takes time from the player without a decode.
+     *
+     * @param nowNanos the time in nanoseconds, from any fixed origin
+     * @param nanos the time to take, in nanoseconds
+     */
+    @VisibleForTesting
+    synchronized void take(long nowNanos, long nanos) {
+        this.refill(nowNanos);
+        this.take(nanos);
     }
 
     /**
@@ -109,20 +205,19 @@ final class WorkRate {
     /**
      * Checks that the player has the time for one decode.
      *
+     * @param kind what the decode reads
      * @param nowNanos the time in nanoseconds, from any fixed origin
      * @param longest the longest time of the decode, in nanoseconds
      * @throws OverworkException if it does not. Its message tells the wait.
      */
-    private synchronized void start(long nowNanos, long longest) {
+    private synchronized void start(DecodeKind kind, long nowNanos, long longest) {
         this.refill(nowNanos);
         if (this.left >= longest) {
             return;
         }
 
         var seconds = Math.ceilDiv(longest - this.left, this.share.getAsLong());
-        throw new OverworkException("The messages of this client took too long to decode. The server takes the next one in " + seconds
-            + (seconds == 1 ? " second." : " seconds."),
-            "If the addon needs more, raise network_decode_millis_per_second or network_decode_burst_millis in atlantis.aon.");
+        throw kind.noTimeLeft(seconds);
     }
 
     /**

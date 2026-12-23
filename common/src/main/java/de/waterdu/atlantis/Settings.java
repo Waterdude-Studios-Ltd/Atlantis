@@ -175,6 +175,9 @@ public class Settings implements Configuration {
     @AonComment({"How many milliseconds the server can use to decode one message that a player sends to an addon.", "Raise it if an addon sends messages with very many item stacks. The longer it is, the longer one message can hold up a tick.", "Minimum: 20. Maximum: network_decode_burst_millis. Default: 50"})
     private int networkDecodeMessageMillis = 50;
 
+    @AonComment({"How many milliseconds of each second the server can use to read the item stacks in the inventory clicks of one player.", "A crafted click could otherwise stop the network of the server. This is time on a network thread, not on the server thread.", "One click can take 5 times this, and all clicks at once 20 times. A player above the second limit gets their inventory sent again and can click again.", "A click above the first limit disconnects the player, as one that Minecraft cannot read. Atlantis logs a line for each player and minute.", "The limit covers the packets of Minecraft, not the messages of other mods. On a server in offline mode, a client gets the time again with each new name.", "0 turns the limit off. Minimum: 20. Maximum: 1000. Default: 100"})
+    private int networkItemPacketMillisPerSecond = 100;
+
     @AonComment({"How many milliseconds to wait for Redis acknowledgements before proceeding with syncing.", "Default: 2000"})
     private long redisAckMilliseconds = 2000;
 
@@ -1110,6 +1113,23 @@ public class Settings implements Configuration {
      */
     public int getNetworkDecodeMessageMillis() {
         return Math.clamp(this.networkDecodeMessageMillis, 20, this.getNetworkDecodeBurstMillis());
+    }
+
+    /**
+     * Changes the time of each second that the server can use to read the item stacks in the inventory clicks of one player.
+     *
+     * @param networkItemPacketMillisPerSecond the time in milliseconds, or {@code 0} for no limit
+     */
+    public void setNetworkItemPacketMillisPerSecond(int networkItemPacketMillisPerSecond) {
+        this.networkItemPacketMillisPerSecond = networkItemPacketMillisPerSecond;
+    }
+
+    /**
+     * @return the time of each second that the server can use to read the item stacks in the inventory clicks of one player,
+     *     in milliseconds, from 20 to 1 000, or {@code 0} if there is no limit
+     */
+    public int getNetworkItemPacketMillisPerSecond() {
+        return this.networkItemPacketMillisPerSecond <= 0 ? 0 : Math.clamp(this.networkItemPacketMillisPerSecond, 20, 1_000);
     }
 
     /**

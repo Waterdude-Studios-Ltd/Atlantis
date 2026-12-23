@@ -19,7 +19,9 @@ import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.util.server.CommandRegistry;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.locale.Language;
+import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.ComponentContents;
 import net.minecraft.network.protocol.PacketFlow;
@@ -194,6 +196,18 @@ public class NeoForgeProxy extends NeoForgeTridentHost implements ModLoaderDeleg
     @Override
     public boolean canReceiveFrames(ServerCommonPacketListenerImpl listener) {
         return listener.getConnection().isConnected() && listener.hasChannel(AtlantisFrame.TYPE);
+    }
+
+    /**
+     * Gives a view of a buffer that has other registries and the connection type of the buffer.
+     *
+     * @param buffer the buffer
+     * @param registries the registries of the view
+     * @return the view
+     */
+    @Override
+    public RegistryFriendlyByteBuf withRegistries(RegistryFriendlyByteBuf buffer, RegistryAccess registries) {
+        return new RegistryFriendlyByteBuf(buffer, registries, buffer.getConnectionType());
     }
 
     /**
