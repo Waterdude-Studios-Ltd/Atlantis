@@ -45,9 +45,7 @@ public final class GameTestWaits {
      */
     public static void atTheEnd(GameTestHelper helper, Runnable action) {
         try {
-            var field = GameTestHelper.class.getDeclaredField("testInfo");
-            field.setAccessible(true);
-            ((GameTestInfo) field.get(helper)).addListener(new EndListener(action));
+            ((GameTestInfo) GameTestFields.ofType(GameTestHelper.class, GameTestInfo.class).get(helper)).addListener(new EndListener(action));
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException("Cannot listen to the end of the test", e);
         }

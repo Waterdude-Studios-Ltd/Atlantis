@@ -15,6 +15,7 @@ import com.cobblemon.mod.common.pokemon.Pokemon;
 import com.google.gson.JsonObject;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.AtlantisGameTests;
+import de.waterdu.atlantis.gametest.GameTestFields;
 import de.waterdu.atlantis.gametest.GameTestWaits;
 import de.waterdu.atlantis.level.level.AtlantisLevelRegistry;
 import de.waterdu.atlantis.level.runtime.RuntimeLevelSpec;
@@ -29,6 +30,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
+import java.lang.reflect.Modifier;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -293,8 +295,7 @@ public final class CobblemonEventGameTest {
      */
     private static void onTheClientSide(Level level, Runnable action) {
         try {
-            var field = Level.class.getField("isClientSide");
-            field.setAccessible(true);
+            var field = GameTestFields.find(Level.class, candidate -> candidate.getType() == boolean.class && candidate.getModifiers() == (Modifier.PUBLIC | Modifier.FINAL));
             field.setBoolean(level, true);
             try {
                 action.run();

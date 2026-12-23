@@ -28,7 +28,8 @@
   "accessWidener": "${modId}.accesswidener",
   "mixins": [
     "${modId}.mixins.json",
-    "${modId}.fabric.mixins.json"
+    "${modId}.fabric.mixins.json",
+    "${modId}.cobblemon.mixins.json"
   ],
   "depends": {
     "fabricloader": ">=${fabricLoaderMinVersion}",

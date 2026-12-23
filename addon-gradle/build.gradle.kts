@@ -14,7 +14,6 @@ val atlantis = Properties().apply {
 fun atlantis(key: String): String = requireNotNull(atlantis.getProperty(key)) { "Missing '$key' in Atlantis' gradle.properties" }
 
 val moddevgradle = "2.0.107"
-val kotlinForForge = "5.10.0"
 
 group = "${atlantis("mod.group")}.atlantis"
 version = atlantis("mod.version")
@@ -83,7 +82,7 @@ val generateVersions = tasks.register<WriteProperties>("generateVersions") {
     property("moddevgradle", moddevgradle)
     property("pixelmon", atlantis("pixelmon_version"))
     property("cobblemon", atlantis("cobblemon_version"))
-    property("kotlinForForge", kotlinForForge)
+    property("kotlinForForge", atlantis("kotlin_for_forge_version"))
     property("arclightRelease", atlantis("arclight_release"))
     property("arclightBuild", atlantis("arclight_build"))
     property("vault", atlantis("vault_plugin_version"))

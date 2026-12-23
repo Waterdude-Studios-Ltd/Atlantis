@@ -39,6 +39,10 @@ public abstract class HeldItemEventPayload extends PokemonEventPayload {
      * Holds the data of {@link UEvent#POKEMON_HELD_ITEM_PRE}, which fires before the held item of a Pokémon changes.
      * The change is also refused, without the event after it, if a listener moves the offered item or the held item, for
      * example because it closes the screen of the player.
+     *
+     * <p>On Cobblemon, the event also fires when a Pokémon picks up an item from the ground. The Pokémon tries a canceled
+     * pick-up again at each tick, so a listener that sends a message must limit it. A change of a cosmetic item has no
+     * event in Atlantis.
      */
     public static class Pre extends HeldItemEventPayload implements Cancellable {
 

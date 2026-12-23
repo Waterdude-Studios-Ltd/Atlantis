@@ -23,6 +23,9 @@ config = "${modId}.neoforge.mixins.json"
 [[mixins]]
 config = "${modId}.pixelmon.mixins.json"
 
+[[mixins]]
+config = "${modId}.cobblemon.mixins.json"
+
 [[dependencies.${modId}]]
 modId = "neoforge"
 type = "required"

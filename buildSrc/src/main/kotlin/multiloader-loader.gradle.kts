@@ -17,6 +17,9 @@ val commonGametestJava: Configuration = configurations.create("commonGametestJav
 val commonGametestResources: Configuration = configurations.create("commonGametestResources") {
     isCanBeResolved = true
 }
+val commonCobblemonGametestJava: Configuration = configurations.create("commonCobblemonGametestJava") {
+    isCanBeResolved = true
+}
 
 val addonEarlyFixture: Configuration = configurations.create("addonEarlyFixture") {
     isCanBeResolved = true
@@ -59,6 +62,7 @@ dependencies {
     commonResources(project(path = commonPath, configuration = "commonResources"))
     commonGametestJava(project(path = commonPath, configuration = "commonGametestJava"))
     commonGametestResources(project(path = commonPath, configuration = "commonGametestResources"))
+    commonCobblemonGametestJava(project(path = commonPath, configuration = "commonCobblemonGametestJava"))
     addonEarlyFixture(project(path = commonPath, configuration = "addonEarlyFixture"))
     addonRefusedFixture(project(path = commonPath, configuration = "addonRefusedFixture"))
     addonClientFixture(project(path = commonPath, configuration = "addonClientFixture"))
@@ -199,6 +203,13 @@ sourceSets.matching { it.name == "gametest" }.configureEach {
     tasks.named<ProcessResources>(processResourcesTaskName) {
         dependsOn(commonGametestResources)
         from(commonGametestResources)
+    }
+}
+
+sourceSets.matching { it.name == "cobblemonGametest" }.configureEach {
+    tasks.named<JavaCompile>(compileJavaTaskName) {
+        dependsOn(commonCobblemonGametestJava)
+        source(commonCobblemonGametestJava)
     }
 }
 

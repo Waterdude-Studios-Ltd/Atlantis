@@ -2203,7 +2203,9 @@ A hotswap or reload that changes the messages or the synced values of an addon i
   which throws. `pokemonFromTag` and `pokemonFromJson` give a placeholder, so never save their result.
 - **A cancelled `POKEMON_HELD_ITEM_PRE` keeps all items where they are**, on both mods. `payload.setItem(stack)` gives the
   Pokémon a copy of another item, and the offered item is used up. A listener can close the screen or change the
-  inventory: the change is then refused if the offered item or the held item moved.
+  inventory: the change is then refused if the offered item or the held item moved. On Cobblemon, the event also fires
+  when a Pokémon picks up an item from the ground. The Pokémon tries a cancelled pick-up again at each tick, so send no
+  message there without a limit. A change of a cosmetic item has no event.
 - **Store your own types, not the types of the mod.** AquaGyms stores types as its `TypeHelper` enum, and converts
   from `UElementalType.name()`.
 - **Name Pokémon items with `PokemonItems`.** Never type the ID of a mod item. Each constant knows its ID in

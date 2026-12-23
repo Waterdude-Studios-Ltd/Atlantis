@@ -5,6 +5,7 @@ import com.cobblemon.mod.common.api.storage.party.PlayerPartyStore;
 import com.cobblemon.mod.common.entity.pokemon.PokemonEntity;
 import com.cobblemon.mod.common.pokemon.Pokemon;
 import com.cobblemon.mod.common.util.PlayerExtensionsKt;
+import de.waterdu.atlantis.gametest.GameTestConnections;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.cobblemon.wrapper.pokemon.pokemon.CobblemonPokemon;
@@ -36,7 +37,9 @@ final class CobblemonFixture {
      * @return the player
      */
     static ServerPlayer player(GameTestHelper helper) {
-        return GameTestPlayers.survival(helper, GameTestPlayers.connection());
+        var connection = GameTestPlayers.connection();
+        GameTestConnections.acceptAllPayloads(connection);
+        return GameTestPlayers.survival(helper, connection);
     }
 
     /**
