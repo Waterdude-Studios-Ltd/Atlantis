@@ -126,6 +126,16 @@ loom {
                 ideConfigGenerated(false)
             }
         }
+        register("refusedWorldServer") {
+            server()
+            runDir("build/run/refusedWorld")
+            ideConfigGenerated(false)
+        }
+        register("refusedRegistryServer") {
+            server()
+            runDir("build/run/refusedRegistry")
+            ideConfigGenerated(false)
+        }
         getByName("client") {
             client()
             configName = "Fabric Client"
@@ -156,6 +166,7 @@ val addonEarlyFixture = configurations.named("addonEarlyFixture")
 val addonRefusedFixture = configurations.named("addonRefusedFixture")
 val addonClientFixture = configurations.named("addonClientFixture")
 val addonFailedFixture = configurations.named("addonFailedFixture")
+val addonFailedRegistryFixture = configurations.named("addonFailedRegistryFixture")
 
 /**
  * The class load log of the GameTest server, in its run folder. `ClientPartGameTest` reads it to check that the server
@@ -190,6 +201,14 @@ tasks.withType<JavaExec>().matching { it.name == "runGameTest" }.configureEach {
             }
         }
     }
+}
+
+tasks.withType<JavaExec>().matching { it.name == "runRefusedWorldServer" }.configureEach {
+    checkRefusedWorld(project.file("build/run/refusedWorld"), files(addonRefusedFixture, addonFailedFixture), REFUSED_ADDONS)
+}
+
+tasks.withType<JavaExec>().matching { it.name == "runRefusedRegistryServer" }.configureEach {
+    checkRefusedRegistry(project.file("build/run/refusedRegistry"), files(addonFailedRegistryFixture), listOf("trident_failed_registry"))
 }
 
 tasks.withType<JavaExec>().matching { it.name == "runCobblemonGameTest" }.configureEach {

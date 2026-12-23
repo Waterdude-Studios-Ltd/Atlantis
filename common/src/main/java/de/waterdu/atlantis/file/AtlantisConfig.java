@@ -1056,6 +1056,20 @@ public final class AtlantisConfig {
     }
 
     /**
+     * Finds a registered config.
+     *
+     * @param mod the mod ID
+     * @param clazz the configuration class
+     * @param <T> the configuration type
+     * @return the config, or {@code null} if the mod has not registered the class
+     */
+    @SuppressWarnings("unchecked")
+    @ApiStatus.Internal
+    public static <T extends Configuration> @Nullable Config<T> find(String mod, Class<T> clazz) {
+        return (Config<T>) AtlantisConfig.of(mod).configs.get(clazz.getCanonicalName());
+    }
+
+    /**
      * @param key the canonical name of the configuration class
      * @return the config. Throws {@link NullPointerException} if no config has this key.
      */

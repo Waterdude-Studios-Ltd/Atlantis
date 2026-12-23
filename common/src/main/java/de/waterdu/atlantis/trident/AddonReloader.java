@@ -469,6 +469,10 @@ public final class AddonReloader {
 
             UNLOADED.remove(container.id());
             var failed = !AddonReloader.init(container, null, log);
+            if (failed) {
+                WorldGuard.record(AddonProblem.of(container.id(), TridentMessage.text("its setup failed when it was loaded")));
+            }
+
             CommandRegistry.resendCommands();
             LAST_RESULTS.put(container.id(), failed ? Result.failure("Failed to set up!") : Result.success("Loaded."));
             return failed
@@ -513,6 +517,7 @@ public final class AddonReloader {
 
                 UNLOADED.put(id, new Unloaded(current, configs));
                 UpdateChecker.forget(id);
+                WorldGuard.forget(id);
                 STATES.put(id, State.UNLOADED);
                 CommandRegistry.resendCommands();
                 return log.success("Unloaded addon {}.", id);
@@ -1466,6 +1471,7 @@ public final class AddonReloader {
         if (failures.isEmpty()) {
             AddonReloader.settleContent(id, true);
             STATES.put(id, State.LOADED);
+            WorldGuard.recovered(id);
             log.add("Set up addon {}.", id);
             return true;
         }
@@ -1597,6 +1603,7 @@ public final class AddonReloader {
      * Turns the addons whose setup failed at the start off with {@link #turnOff}, and the addons that depend on them,
      * dependents first. The bootstrap calls this after every setup and entrypoint ran. Thus, each addon has registered
      * its content as if no addon had failed. An unexpected exception is logged, so that the game still starts.
+     * {@link WorldGuard} gets a problem for each addon that is off.
      */
     public static void turnFailedAddonsOff() {
         var failed = new LinkedHashSet<>(START_FAILURES.keySet());
@@ -1613,12 +1620,30 @@ public final class AddonReloader {
 
         for (var container : ordered) {
             var cause = START_FAILURES.get(container.id());
+            WorldGuard.replace(AddonReloader.startProblem(container.id(), cause));
+
             if (cause != null) {
                 AddonReloader.guarded(container.id(), () -> AddonReloader.reportStartFailure(container, cause));
             }
         }
 
         START_FAILURES.clear();
+    }
+
+    /**
+     * Makes the problem of an addon that is off after the start.
+     *
+     * @param id the ID of the addon
+     * @param cause what its setup threw, or {@code null} if an addon that it depends on failed
+     * @return the problem
+     */
+    private static AddonProblem startProblem(String id, @Nullable Throwable cause) {
+        if (cause != null) {
+            return AddonProblem.of(id, TridentMessage.of("its setup failed: {}", WorldGuard.data(cause)));
+        }
+
+        var failed = List.copyOf(START_FAILURES.keySet()).stream().filter(other -> Trident.dependentsOf(other).contains(id)).toList();
+        return AddonProblem.of(id, TridentMessage.of("it depends on {}, whose setup failed", TridentMessage.join(", ", failed)));
     }
 
     /**
@@ -1739,7 +1764,7 @@ public final class AddonReloader {
      * @param id the ID of the addon
      * @return {@code true} if {@link #turnOff} must keep them
      */
-    private static boolean isNeededByContent(String id) {
+    static boolean isNeededByContent(String id) {
         return AddonReloader.withDependents(id).stream().anyMatch(AddonReloader::hasContent);
     }
 
@@ -1749,7 +1774,7 @@ public final class AddonReloader {
      * @param id the ID of the addon
      * @return {@code true} if it did
      */
-    private static boolean hasContent(String id) {
+    static boolean hasContent(String id) {
         var context = AddonContext.find(id);
         return AddonRegistries.hasContent(id) || KEPT_CONTENT.containsKey(id) || (context != null && context.hasContent());
     }

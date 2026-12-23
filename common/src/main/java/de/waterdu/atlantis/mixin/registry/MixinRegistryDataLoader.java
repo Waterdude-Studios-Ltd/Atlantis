@@ -4,6 +4,7 @@ import de.waterdu.atlantis.level.level.AtlantisLevelStems;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.registry.RegistryInjectEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
+import de.waterdu.atlantis.trident.WorldGuard;
 import net.minecraft.resources.RegistryDataLoader;
 import net.minecraft.resources.RegistryOps;
 import org.spongepowered.asm.mixin.Mixin;
@@ -42,8 +43,8 @@ public abstract class MixinRegistryDataLoader {
 
     /**
      * Wraps the action of the second {@code forEach} over the loaders. The new action emits REGISTRY_INJECT for the
-     * registry of each loader, gives the payload to {@link AtlantisLevelStems#recordLoad}, then runs the original
-     * action.
+     * registry of each loader, gives the payload to {@link AtlantisLevelStems#recordLoad} and the addons whose
+     * listeners threw to {@link WorldGuard#recordRegistryLoad}, then runs the original action.
      *
      * @param original the original action
      * @return the action that emits the event first
@@ -58,6 +59,7 @@ public abstract class MixinRegistryDataLoader {
             var payload = new RegistryInjectEventPayload(accessor.atlantis$getRegistry(), atlantis$REGISTRY_INFO_LOOKUP.get());
             Mods.modLoader().event(UEvent.REGISTRY_INJECT).emit(payload);
             AtlantisLevelStems.recordLoad(payload);
+            WorldGuard.recordRegistryLoad(payload.registryName(), payload.failures());
             original.accept(loader);
         };
     }

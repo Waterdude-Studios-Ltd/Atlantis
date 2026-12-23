@@ -91,6 +91,28 @@ public final class Steps {
     public static final String SYNCED_VALUE = "synced_value";
 
     /**
+     * Client in single player: with an incomplete addon and {@code atlantis.trident.requireAllAddons} on, a saved world
+     * does not open, its folder does not change, and the button of the screen goes back.
+     */
+    public static final String SAVED_WORLD_REFUSED = "saved_world_refused";
+
+    /**
+     * Client in single player: as {@link #SAVED_WORLD_REFUSED}, for the create button of a new world.
+     */
+    public static final String NEW_WORLD_REFUSED = "new_world_refused";
+
+    /**
+     * Client in single player: as {@link #SAVED_WORLD_REFUSED}, for Optimize World.
+     */
+    public static final String OPTIMIZE_REFUSED = "optimize_refused";
+
+    /**
+     * Client in single player: a world whose registries loaded already does not start, {@code level.dat} is not written
+     * and the folder is not locked, so that a mod that opens worlds in its own way is refused too.
+     */
+    public static final String LOADED_WORLD_REFUSED = "loaded_world_refused";
+
+    /**
      * Server and client: the cell name is not valid, or this process cannot run its side.
      */
     public static final String CELL = "cell";

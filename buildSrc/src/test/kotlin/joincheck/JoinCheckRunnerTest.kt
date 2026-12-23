@@ -279,18 +279,24 @@ class JoinCheckRunnerTest {
 
     /**
      * Checks that only the client of a single-player cell gets Atlantis settings, which turn on the static Atlantis
-     * level before the process starts, and that a client of another cell keeps the defaults.
+     * level before the process starts, and the files of the check of a refused world, and that a client of another cell
+     * keeps the defaults.
      */
     @Test
     fun onlyASingleCellTurnsOnTheStaticLevel() {
         val single = JoinCell.parse("neoforge-single").single()
         val world = FakeWorld()
         var singleSettings: String? = null
-        world.onStart("client") { clientDir -> singleSettings = File(clientDir, "config/atlantis/atlantis.aon").takeIf { it.isFile }?.readText() }
+        var refusalFiles = false
+        world.onStart("client") { clientDir ->
+            singleSettings = File(clientDir, "config/atlantis/atlantis.aon").takeIf { it.isFile }?.readText()
+            refusalFiles = File(clientDir, "config/atlantis/trident/broken.jar").isFile && File(clientDir, "saves/refused/level.dat").isFile
+        }
 
         world.runner(TIMEOUT).run(single, cellDir(single.name), mapOf("client" to spec))
 
         assertEquals(JoinCheckRunner.SINGLE_SETTINGS, singleSettings)
+        assertTrue(refusalFiles, "the client has no broken addon or no saved world to refuse")
         assertTrue("create_default_atlantis_level: true" in JoinCheckRunner.SINGLE_SETTINGS.lines())
 
         val pair = FakeWorld()

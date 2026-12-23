@@ -71,7 +71,7 @@ class JoinCheckRunner(
 
     /**
      * Runs one cell. The cell folder is deleted first, so no file of an earlier run is read. The client of a
-     * single-player cell gets [SINGLE_SETTINGS].
+     * single-player cell gets [SINGLE_SETTINGS], a broken addon jar and a saved world that must not open.
      *
      * @param cell the cell
      * @param dir the cell folder, which gets one game folder per process
@@ -93,6 +93,8 @@ class JoinCheckRunner(
 
         if (cell.server == Side.SINGLE) {
             File(dir, "client/$SETTINGS_FILE").apply { parentFile.mkdirs() }.writeText(SINGLE_SETTINGS)
+            File(dir, "client/$BROKEN_ADDON").apply { parentFile.mkdirs() }.writeText("This is no addon.\n")
+            File(dir, "client/saves/refused/level.dat").apply { parentFile.mkdirs() }.writeText("This is no world.\n")
         }
 
         val run = CellRun(cell, dir, launches.keys)
@@ -401,6 +403,9 @@ class JoinCheckRunner(
          * the experimental settings warning would keep the world closed.
          */
         const val SINGLE_SETTINGS = "create_default_atlantis_level: true\n"
+
+        /** An addon that Trident skips, so that the client can check that no world opens. */
+        private const val BROKEN_ADDON = "config/atlantis/trident/broken.jar"
 
         private const val SETTINGS_FILE = "config/atlantis/atlantis.aon"
 

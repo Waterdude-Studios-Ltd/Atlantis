@@ -56,3 +56,14 @@ removed = "The level you were in was removed. Join again to continue at the spaw
 [network]
 too_many_bad_messages = "Your client sent too many bad messages!"
 join_failed = "The server could not finish your join!"
+
+[world_guard]
+title = "This World Cannot Open"
+reason = "<gray>These addons are not complete, so the world can lose their levels, blocks and items:"
+addon = "<white>%addon%<gray>: %reason%"
+advice = "<gray>Fix them, then restart the game. To open worlds without them, set <white>%setting%<gray> to false in atlantis.aon, then restart."
+advice_property = "<gray>Fix them, then restart the game. To open worlds without them, restart without the system property <white>%setting%<gray>."
+
+[world_guard.more]
+message = "<gray>In the log: <white>%count%<gray> more addon"
+plural = "s"

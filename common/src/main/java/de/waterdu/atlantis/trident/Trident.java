@@ -50,6 +50,7 @@ import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.jar.JarFile;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -102,6 +103,7 @@ public final class Trident {
     private static final int SHADOW_HASH_LENGTH = 16;
     private static final String CLIENT_DESCRIPTOR = Type.getDescriptor(Addon.Client.class);
     private static final Object LOCK = new Object();
+    private static final Consumer<AddonProblem> UNRECORDED = problem -> {};
 
     private static volatile Map<String, AddonContainer> addons = Map.of();
     private static volatile ClassLoader classLoader = Trident.class.getClassLoader();
@@ -129,6 +131,7 @@ public final class Trident {
         }
 
         AddonMixins.clearDeferred();
+        WorldGuard.resetForTesting();
     }
 
     /**
@@ -316,7 +319,8 @@ public final class Trident {
     /**
      * Records that the first discovery failed, so that addons are off for this launch. Later calls of
      * {@link #discover(TridentHost, Collection)} return no addons and do not discover again. It drops the addons that
-     * the failed discovery recorded and the mixin configs that it kept for later, and logs one error.
+     * the failed discovery recorded and the mixin configs that it kept for later, logs one error, and tells
+     * {@link WorldGuard}.
      *
      * @param host the host of the failed discovery
      * @param annotations the annotations to look for on the addon classes
@@ -332,6 +336,7 @@ public final class Trident {
         Trident.annotations = List.copyOf(annotations);
         discovery = new Discovery(classLoader, Map.of());
         AddonMixins.clearDeferred();
+        WorldGuard.record(AddonProblem.ofName("every addon", TridentMessage.of("the early addon discovery failed: {}", WorldGuard.data(error))));
         TridentLogger.error("Addons are off for this launch, because the early addon discovery failed", error);
     }
 
@@ -346,7 +351,7 @@ public final class Trident {
      */
     public static @Nullable AddonContainer scanAddon(List<Path> paths) {
         var host = Trident.requireHost();
-        var container = Trident.scan(host, paths, annotations);
+        var container = Trident.scan(host, paths, annotations, UNRECORDED);
         if (container == null) {
             return null;
         }
@@ -640,7 +645,8 @@ public final class Trident {
 
     /**
      * Reads the addon jars and the dev addon, orders them, adds them to the class path and registers their mixin
-     * configs. If no addon loads, the result has no classes.
+     * configs. If no addon loads, the result has no classes. {@link WorldGuard} gets a problem for each addon that is
+     * skipped, unless another file loads its ID.
      *
      * @param loader the host that gives the config directory, the loaded mods and the class path
      * @param annotations the annotations to look for on the addon classes
@@ -652,7 +658,7 @@ public final class Trident {
 
         Trident.openLiveSession(loader.configDir());
         var sources = new ArrayList<List<Path>>();
-        Trident.select(Trident.filesByRank(folders), true).forEach(file -> sources.add(List.of(file)));
+        Trident.select(Trident.filesByRank(folders, WorldGuard::record), true).forEach(file -> sources.add(List.of(file)));
         var devAddon = Trident.devAddon();
         if (devAddon != null) {
             sources.add(devAddon);
@@ -684,6 +690,7 @@ public final class Trident {
             }
         }
 
+        containers.keySet().forEach(WorldGuard::forget);
         AddonMixins.register(containers.values());
 
         TridentLogger.info("Loaded {} {}: {}", containers.size(), containers.size() == 1 ? "addon" : "addons", containers.values().stream()
@@ -710,6 +717,7 @@ public final class Trident {
             if (!missing.isEmpty()) {
                 failed.add(id);
                 TridentLogger.error("Skipping addon {}, it depends on {}, which could not be added to the class path", id, String.join(", ", missing));
+                WorldGuard.record(AddonProblem.of(id, TridentMessage.of("it depends on {}, which could not be added to the class path", TridentMessage.join(", ", missing))));
                 continue;
             }
 
@@ -722,6 +730,7 @@ public final class Trident {
                 failed.add(id);
                 classLoader = previous;
                 TridentLogger.error("Skipping addon " + id + ", it could not be added to the class path", e);
+                WorldGuard.record(AddonProblem.of(id, TridentMessage.of("it could not be added to the class path: {}", WorldGuard.data(e))));
                 Trident.removeClassSource(host, id);
             }
         }
@@ -780,7 +789,7 @@ public final class Trident {
      *     file
      */
     public static @Nullable Path findJar(String id) {
-        for (var rank : Trident.filesByRank(Trident.folders(Trident.requireHost()))) {
+        for (var rank : Trident.filesByRank(Trident.folders(Trident.requireHost()), UNRECORDED)) {
             var found = new ArrayList<Path>();
             for (var file : rank) {
                 if (id.equals(Trident.idOfJar(file))) {
@@ -817,7 +826,7 @@ public final class Trident {
      * @throws IllegalStateException if Trident has not discovered addons yet
      */
     public static List<Path> jars() {
-        return Trident.select(Trident.filesByRank(Trident.folders(Trident.requireHost())), false);
+        return Trident.select(Trident.filesByRank(Trident.folders(Trident.requireHost()), UNRECORDED), false);
     }
 
     /**
@@ -963,13 +972,14 @@ public final class Trident {
      * folder is the Trident folder.
      *
      * @param folders the folders from {@link #folders(TridentHost)}
+     * @param problems gets a problem for each folder that cannot be read
      * @return the files of each rank, in the order of the ranks
      */
-    private static List<List<Path>> filesByRank(List<Path> folders) {
+    private static List<List<Path>> filesByRank(List<Path> folders, Consumer<AddonProblem> problems) {
         var result = new ArrayList<List<Path>>();
         for (var i = 0; i < folders.size(); i++) {
             var modsFolder = i > 0;
-            var files = Trident.files(folders.get(i)).stream().filter(file -> Trident.isAddonFile(file, modsFolder)).toList();
+            var files = Trident.files(folders.get(i), problems).stream().filter(file -> Trident.isAddonFile(file, modsFolder)).toList();
             result.add(files.stream().filter(Trident::hasAddonExtension).toList());
             result.add(files.stream().filter(file -> !Trident.hasAddonExtension(file)).toList());
         }
@@ -1059,9 +1069,10 @@ public final class Trident {
      * the directory if it does not exist.
      *
      * @param directory the directory to list
+     * @param problems gets a problem if the directory cannot be read
      * @return the files, or an empty list if the directory cannot be read
      */
-    private static List<Path> files(Path directory) {
+    private static List<Path> files(Path directory, Consumer<AddonProblem> problems) {
         try {
             Files.createDirectories(directory);
 
@@ -1070,6 +1081,7 @@ public final class Trident {
             }
         } catch (IOException e) {
             TridentLogger.error("Failed to list addons in " + directory, e);
+            problems.accept(AddonProblem.ofName(Trident.display(directory), TridentMessage.of("the folder could not be read: {}", WorldGuard.data(e))));
             return List.of();
         }
     }
@@ -1182,11 +1194,11 @@ public final class Trident {
      */
     private static Map<String, AddonContainer> read(TridentHost loader, List<List<Path>> sources, Collection<Class<? extends Annotation>> annotations) {
         var candidates = new LinkedHashMap<String, AddonContainer>();
-        var files = new HashMap<String, List<String>>();
+        var files = new HashMap<String, List<Path>>();
 
         for (var paths : sources) {
             var jar = paths.getFirst();
-            var candidate = Trident.scan(loader, paths, annotations);
+            var candidate = Trident.scan(loader, paths, annotations, WorldGuard::record);
             if (candidate == null) {
                 continue;
             }
@@ -1195,20 +1207,25 @@ public final class Trident {
             var clientApi = AddonClientApi.problem(candidate, loader.isDedicatedServer(), false);
             if (loader.isModLoaded(metadata.id())) {
                 TridentLogger.error("Skipping addon {} ({}), a mod with that ID is already loaded", metadata.id(), jar.getFileName());
+                WorldGuard.record(AddonProblem.of(metadata.id(), TridentMessage.text("a mod with that ID is already loaded")).at(jar));
             } else if (!metadata.atlantisRange().test(Atlantis.VERSION)) {
                 TridentLogger.error("Skipping addon {} ({}), it requires Atlantis {} but {} is installed", metadata.id(), jar.getFileName(), metadata.atlantis(), Atlantis.VERSION);
+                WorldGuard.record(AddonProblem.of(metadata.id(), TridentMessage.of("it requires Atlantis {} but {} is installed", metadata.atlantis(), Atlantis.VERSION)).at(jar));
             } else if (clientApi != null) {
                 TridentLogger.error("Skipping addon {} ({}), {}", metadata.id(), jar.getFileName(), clientApi);
+                WorldGuard.record(AddonProblem.of(metadata.id(), TridentMessage.of("{}", clientApi).withoutEndMark()).at(jar));
             } else {
                 candidates.putIfAbsent(metadata.id(), candidate);
-                files.computeIfAbsent(metadata.id(), __ -> new ArrayList<>()).add(Trident.describe(jar));
+                files.computeIfAbsent(metadata.id(), __ -> new ArrayList<>()).add(jar);
             }
         }
 
-        files.forEach((id, names) -> {
-            if (names.size() > 1) {
+        files.forEach((id, jars) -> {
+            if (jars.size() > 1) {
+                var names = jars.stream().map(Trident::describe).toList();
                 candidates.remove(id);
                 TridentLogger.error("Skipping addon {}, more than one file declares that ID: {}", id, String.join(", ", names));
+                WorldGuard.record(AddonProblem.of(id, TridentMessage.of("more than one file declares that ID: {}", TridentMessage.join(", ", names))).at(jars.getLast()));
             }
         });
 
@@ -1229,22 +1246,24 @@ public final class Trident {
      * @param host the host that gives the config directory and the side, and prepares jars
      * @param paths the jar, or the directories of a dev addon
      * @param annotations the annotations to look for
+     * @param problems gets the problem if the paths are not a valid addon
      * @return the container of the first generation of the addon, or {@code null} if the paths are not a valid addon
      */
-    private static @Nullable AddonContainer scan(TridentHost host, List<Path> paths, Collection<Class<? extends Annotation>> annotations) {
+    private static @Nullable AddonContainer scan(TridentHost host, List<Path> paths, Collection<Class<? extends Annotation>> annotations, Consumer<AddonProblem> problems) {
         var first = paths.getFirst();
         if (paths.size() != 1 || !Files.isRegularFile(first)) {
             try {
-                var clientClasses = Trident.readClientClasses(paths, first);
+                var clientClasses = Trident.readClientClasses(paths, first, problems);
                 if (clientClasses == null) {
                     return null;
                 }
 
                 var excluded = host.isDedicatedServer() ? clientClasses : Set.<String>of();
-                var scan = Trident.scanPaths(paths, first, annotations, excluded);
-                return scan == null ? null : Trident.toContainer(host, scan, paths, AddonSource.of(paths, 1, excluded), clientClasses, first);
+                var scan = Trident.scanPaths(paths, first, annotations, excluded, problems);
+                return scan == null ? null : Trident.toContainer(host, scan, paths, AddonSource.of(paths, 1, excluded), clientClasses, first, problems);
             } catch (IOException | RuntimeException e) {
                 TridentLogger.error("Skipping " + first.getFileName() + ", it could not be read", e);
+                problems.accept(Trident.unreadable(first, e));
                 return null;
             }
         }
@@ -1254,7 +1273,7 @@ public final class Trident {
             var staging = Files.createDirectories(host.configDir().resolve(STAGING));
             staged = Files.createTempFile(staging, "addon", ".jar");
             Files.copy(first, staged, StandardCopyOption.REPLACE_EXISTING);
-            var clientClasses = Trident.readClientClasses(List.of(staged), first);
+            var clientClasses = Trident.readClientClasses(List.of(staged), first, problems);
             if (clientClasses == null) {
                 return null;
             }
@@ -1268,7 +1287,7 @@ public final class Trident {
                 Files.copy(prepared, staged, StandardCopyOption.REPLACE_EXISTING);
             }
 
-            var scan = Trident.scanPaths(List.of(staged), first, annotations, Set.of());
+            var scan = Trident.scanPaths(List.of(staged), first, annotations, Set.of(), problems);
             if (scan == null) {
                 return null;
             }
@@ -1279,9 +1298,10 @@ public final class Trident {
                 Files.move(staged, shadow, StandardCopyOption.REPLACE_EXISTING);
             }
 
-            return Trident.toContainer(host, scan, paths, AddonSource.of(List.of(shadow), 1), clientClasses, first);
+            return Trident.toContainer(host, scan, paths, AddonSource.of(List.of(shadow), 1), clientClasses, first, problems);
         } catch (IOException | RuntimeException e) {
             TridentLogger.error("Skipping " + first.getFileName() + ", it could not be read", e);
+            problems.accept(Trident.unreadable(first, e));
             return null;
         } finally {
             if (staged != null) {
@@ -1295,17 +1315,29 @@ public final class Trident {
     }
 
     /**
+     * Makes the problem of an addon that could not be read.
+     *
+     * @param origin the path that names the addon
+     * @param error the failure
+     * @return the problem
+     */
+    private static AddonProblem unreadable(Path origin, Exception error) {
+        return AddonProblem.ofFile(origin, TridentMessage.of("it could not be read: {}", WorldGuard.data(error)));
+    }
+
+    /**
      * Reads the {@value AddonSource#CLIENT_CLASSES} of an addon. The first jar or directory that has it wins, as in
      * {@link AddonSource}. A list with a line that is not a binary class name is logged as an error, and the addon is
      * skipped.
      *
      * @param paths the jars and directories of the addon
      * @param origin the path that names the addon in the log
+     * @param problems gets the problem if the list is not valid
      * @return the binary names of the client classes, none if the addon has no list, or {@code null} if the list is
      *     not valid
      * @throws IOException if a list or a jar cannot be read
      */
-    private static @Nullable Set<String> readClientClasses(List<Path> paths, Path origin) throws IOException {
+    private static @Nullable Set<String> readClientClasses(List<Path> paths, Path origin, Consumer<AddonProblem> problems) throws IOException {
         var list = Trident.readClientClassList(paths);
         if (list == null) {
             return Set.of();
@@ -1315,6 +1347,7 @@ public final class Trident {
             return AddonSource.parseClassList(list);
         } catch (IllegalArgumentException e) {
             TridentLogger.error("Skipping {}, its {} is not valid: {}", origin.getFileName(), AddonSource.CLIENT_CLASSES, e.getMessage());
+            problems.accept(AddonProblem.ofFile(origin, TridentMessage.of("its {} is not valid: {}", AddonSource.CLIENT_CLASSES, TridentMessage.of("{}", e.getMessage()).withoutEndMark())));
             return null;
         }
     }
@@ -1362,9 +1395,10 @@ public final class Trident {
      * @param source the bytes of the addon
      * @param clientClasses the binary names of the client classes of the addon
      * @param origin the path that names the addon in the log
+     * @param problems gets the problem if the addon has more than one {@link Addon.Client} method
      * @return the container, or {@code null} if the addon has more than one {@link Addon.Client} method
      */
-    private static @Nullable AddonContainer toContainer(TridentHost host, Scan scan, List<Path> paths, AddonSource source, Set<String> clientClasses, Path origin) {
+    private static @Nullable AddonContainer toContainer(TridentHost host, Scan scan, List<Path> paths, AddonSource source, Set<String> clientClasses, Path origin, Consumer<AddonProblem> problems) {
         if (host.isDedicatedServer() || clientClasses.isEmpty()) {
             return scan.toContainer(paths, source, clientClasses, null);
         }
@@ -1373,6 +1407,7 @@ public final class Trident {
         if (methods.size() > 1) {
             TridentLogger.error("Skipping addon {} ({}), it has more than one @Addon.Client method: {}", scan.metadata().id(), origin.getFileName(),
                     methods.stream().map(ClientMethod::toString).collect(Collectors.joining(", ")));
+            problems.accept(AddonProblem.of(scan.metadata().id(), TridentMessage.of("it has more than one @Addon.Client method: {}", TridentMessage.join(", ", methods))).at(origin));
             return null;
         }
 
@@ -1451,10 +1486,11 @@ public final class Trident {
      * @param annotations the annotations to look for
      * @param excludedClasses the binary names of the classes that the scan does not read, such as the client classes
      *     on a dedicated server
+     * @param problems gets the problem if there is no scan result
      * @return the scan result, or {@code null} if the paths have no {@value AddonMetadata#FILE_NAME}, more than one
      *     {@link Addon} class, or cannot be read
      */
-    private static @Nullable Scan scanPaths(List<Path> paths, Path origin, Collection<Class<? extends Annotation>> annotations, Set<String> excludedClasses) {
+    private static @Nullable Scan scanPaths(List<Path> paths, Path origin, Collection<Class<? extends Annotation>> annotations, Set<String> excludedClasses, Consumer<AddonProblem> problems) {
         var classGraph = new ClassGraph().overrideClasspath(paths).enableClassInfo().enableAnnotationInfo().ignoreClassVisibility();
         if (!excludedClasses.isEmpty()) {
             classGraph.rejectClasses(excludedClasses.toArray(String[]::new));
@@ -1464,6 +1500,7 @@ public final class Trident {
             var resources = scan.getResourcesWithPath(AddonMetadata.FILE_NAME);
             if (resources.isEmpty()) {
                 TridentLogger.warn("Skipping {}, it has no {}", origin.getFileName(), AddonMetadata.FILE_NAME);
+                problems.accept(AddonProblem.ofFile(origin, TridentMessage.of("it has no {}", AddonMetadata.FILE_NAME)));
                 return null;
             }
 
@@ -1471,6 +1508,7 @@ public final class Trident {
             var mainClasses = scan.getClassesWithAnnotation(Addon.class.getName()).getNames();
             if (mainClasses.size() > 1) {
                 TridentLogger.error("Skipping addon {} ({}), it has more than one @Addon class: {}", metadata.id(), origin.getFileName(), mainClasses);
+                problems.accept(AddonProblem.of(metadata.id(), TridentMessage.of("it has more than one @Addon class: {}", TridentMessage.join(", ", mainClasses))).at(origin));
                 return null;
             }
 
@@ -1487,6 +1525,7 @@ public final class Trident {
             return new Scan(metadata, mainClasses.isEmpty() ? null : mainClasses.getFirst(), Set.copyOf(scan.getAllClasses().getNames()), classes, messageTypes);
         } catch (IOException | RuntimeException e) {
             TridentLogger.error("Skipping " + origin.getFileName() + ", it could not be read", e);
+            problems.accept(Trident.unreadable(origin, e));
             return null;
         }
     }
@@ -1512,12 +1551,14 @@ public final class Trident {
             changed = false;
 
             for (var iterator = remaining.values().iterator(); iterator.hasNext(); ) {
-                var metadata = iterator.next().metadata();
+                var unmet = iterator.next();
+                var metadata = unmet.metadata();
                 var others = new HashMap<String, AddonMetadata>();
                 remaining.forEach((id, candidate) -> others.put(id, candidate.metadata()));
                 var problem = Trident.findUnmetDependency(loader, metadata, others, versions);
                 if (problem != null) {
                     TridentLogger.error("Skipping addon {}, {}", metadata.id(), problem);
+                    WorldGuard.record(AddonProblem.of(metadata.id(), problem).at(unmet.paths().getFirst()));
                     iterator.remove();
                     changed = true;
                 }
@@ -1562,6 +1603,7 @@ public final class Trident {
             for (var id : remaining.keySet()) {
                 if (waitingOn.get(id) > 0) {
                     TridentLogger.error("Skipping addon {}, it is part of or depends on a dependency cycle", id);
+                    WorldGuard.record(AddonProblem.of(id, TridentMessage.text("it is part of or depends on a dependency cycle")).at(remaining.get(id).paths().getFirst()));
                 }
             }
         }

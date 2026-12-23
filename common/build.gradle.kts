@@ -320,6 +320,7 @@ val compileAddonFixtureEarly = compileAddonFixture("early")
 val compileAddonFixtureRefused = compileAddonFixture("refused")
 val compileAddonFixtureJoincheck = compileAddonFixture("joincheck")
 val compileAddonFixtureClient = compileAddonFixture("client")
+val compileAddonFixtureFailedRegistry = compileAddonFixture("failedregistry")
 val compileAddonFixtureFailed = listOf("failed", "failedlibrary", "failedmiddle", "faileddependent").associateWith { compileAddonFixture(it) }
 
 listOf("failedmiddle" to "failedlibrary", "faileddependent" to "failedlibrary", "faileddependent" to "failedmiddle").forEach { (addon, dependency) ->
@@ -342,6 +343,16 @@ val addonFixtureJarClient = tasks.register<Jar>("addonFixtureJarClient") {
     from(compileAddonFixtureClient.flatMap { it.destinationDirectory })
     from(addonFixtureSources.resolve("client/resources"))
     archiveFileName = "trident-fixture-client.jar"
+    destinationDirectory = layout.buildDirectory.dir("addonFixtures/jars")
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+}
+
+val addonFixtureJarFailedRegistry = tasks.register<Jar>("addonFixtureJarFailedRegistry") {
+    description = "Packs the fixture addon whose listener of registry injection fails"
+    from(compileAddonFixtureFailedRegistry.flatMap { it.destinationDirectory })
+    from(addonFixtureSources.resolve("failedregistry/resources"))
+    archiveFileName = "trident-fixture-failedregistry.jar"
     destinationDirectory = layout.buildDirectory.dir("addonFixtures/jars")
     isPreserveFileTimestamps = false
     isReproducibleFileOrder = true
@@ -379,6 +390,12 @@ val addonClientFixture: Configuration = configurations.create("addonClientFixtur
 
 val addonFailedFixture: Configuration = configurations.create("addonFailedFixture") {
     description = "The jars of the fixture addons whose setup fails, and of their dependents, which the GameTest runs put in config/atlantis/trident"
+    isCanBeResolved = false
+    isCanBeConsumed = true
+}
+
+val addonFailedRegistryFixture: Configuration = configurations.create("addonFailedRegistryFixture") {
+    description = "The jar of the fixture addon whose listener of registry injection fails, which runRefusedRegistryServer puts in config/atlantis/trident"
     isCanBeResolved = false
     isCanBeConsumed = true
 }
@@ -429,6 +446,7 @@ artifacts {
         add(addonEarlyFixture.name, addonFixtureSources.resolve("early/resources"))
         add(addonRefusedFixture.name, addonFixtureJarRefused)
         add(addonClientFixture.name, addonFixtureJarClient)
+        add(addonFailedRegistryFixture.name, addonFixtureJarFailedRegistry)
         addonFixtureJarsFailed.forEach { add(addonFailedFixture.name, it) }
         add(addonJoinCheckFixture.name, compileAddonFixtureJoincheck.flatMap { it.destinationDirectory }) { builtBy(compileAddonFixtureJoincheck) }
         add(addonJoinCheckFixture.name, addonFixtureSources.resolve("joincheck/resources"))

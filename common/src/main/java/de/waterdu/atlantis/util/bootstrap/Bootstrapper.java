@@ -11,6 +11,7 @@ import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.trident.AddonReloader;
 import de.waterdu.atlantis.trident.TridentHost;
 import de.waterdu.atlantis.trident.Trident;
+import de.waterdu.atlantis.trident.WorldGuard;
 import de.waterdu.atlantis.ui.api.PageKey;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 
@@ -204,8 +205,9 @@ public final class Bootstrapper {
      * Scans for annotated classes and calls every {@link Entrypoint} method, in the order of {@link #rank(Class)}, then
      * {@link Bootstrapped#value()}, then the class name. The classes of each addon are recorded for the addon, so that
      * {@link #removeAddon(String)} finds them after a hotswap removed their names. An addon class that cannot be loaded
-     * is logged as an error. At the end, {@link AddonReloader#turnFailedAddonsOff()} turns the addons whose setup
-     * failed off. Only the first call has an effect.
+     * is logged as an error. {@link WorldGuard} gets it, and each addon class whose entrypoint fails. At the end,
+     * {@link AddonReloader#turnFailedAddonsOff()} turns the addons whose setup failed off. Only the first call has an
+     * effect.
      */
     public static void bootstrap(ModLoaderDelegate loader) {
         if (BOOTSTRAPPED.getAndSet(true)) {
@@ -235,6 +237,7 @@ public final class Bootstrapper {
                 } catch (ClassNotFoundException | LinkageError e) {
                     if (addonClasses.contains(className)) {
                         AtlantisLogger.error("Skipping annotated class {} of an addon, it cannot be loaded: {}", className, e.toString());
+                        WorldGuard.recordFailedClass(className, e);
                     } else {
                         AtlantisLogger.debug("Skipping annotated class {}: {}", className, e.toString());
                     }
@@ -264,7 +267,11 @@ public final class Bootstrapper {
 
         Bootstrapper.changed();
 
-        Bootstrapper.forEachAnnotatedClass(Bootstrapped.class, annotated -> Bootstrapper.invokeStatic(annotated.clazz(), Entrypoint.class));
+        Bootstrapper.forEachAnnotatedClass(Bootstrapped.class, annotated -> {
+            var failures = new ArrayList<Throwable>();
+            Bootstrapper.invokeStatic(annotated.clazz(), Entrypoint.class, failures);
+            failures.forEach(failure -> WorldGuard.recordFailedClass(annotated.clazz().getName(), failure));
+        });
         AddonReloader.turnFailedAddonsOff();
     }
 

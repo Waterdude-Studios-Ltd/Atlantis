@@ -7,6 +7,7 @@ import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import de.waterdu.atlantis.level.level.AtlantisLevelRegistry;
+import de.waterdu.atlantis.level.level.AtlantisLevelStems;
 import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.permission.Permissions;
 import de.waterdu.atlantis.self.AtlantisCommand;
@@ -37,8 +38,8 @@ import java.util.concurrent.CompletionException;
 import java.util.function.Consumer;
 
 /**
- * Builds the {@code /atlantis level} command, which lists, creates, removes and visits runtime levels. It needs the
- * permission {@value #PERMISSION}, which operators of level 4 have by default.
+ * Builds the {@code /atlantis level} command, which lists, creates, removes and visits runtime levels, and trusts
+ * levels that a world lost. It needs the permission {@value #PERMISSION}, which operators of level 4 have by default.
  */
 public final class RuntimeLevelCommand {
 
@@ -113,6 +114,10 @@ public final class RuntimeLevelCommand {
                 .then(Commands.argument("level", ResourceLocationArgument.id()).suggests(RuntimeLevelCommand.runtimeLevels())
                         .executes(RuntimeLevelCommand::evacuate)));
 
+        level.then(Commands.literal("trust")
+                .then(Commands.argument("level", ResourceLocationArgument.id()).suggests(RuntimeLevelCommand.lostLevels())
+                        .executes(RuntimeLevelCommand::trust)));
+
         level.then(Commands.literal("gc").executes(RuntimeLevelCommand::gc));
 
         return level;
@@ -154,6 +159,15 @@ public final class RuntimeLevelCommand {
      */
     private static SuggestionProvider<CommandSourceStack> runtimeLevels() {
         return (context, builder) -> SharedSuggestionProvider.suggestResource(RuntimeLevels.all().stream().map(runtime -> runtime.key().location()), builder);
+    }
+
+    /**
+     * Suggests the levels that {@code trust} accepts.
+     *
+     * @return the suggestion provider
+     */
+    private static SuggestionProvider<CommandSourceStack> lostLevels() {
+        return (context, builder) -> SharedSuggestionProvider.suggestResource(AtlantisLevelStems.lost(context.getSource().getServer()).stream().map(ResourceKey::location), builder);
     }
 
     /**
@@ -520,6 +534,39 @@ public final class RuntimeLevelCommand {
             }
         });
         return 1;
+    }
+
+    /**
+     * Records a level that the world lost before Atlantis kept a record, so that the world no longer shows the warning
+     * about experimental settings because of it.
+     *
+     * @param context the command context
+     * @return 1 if the level is on record now, 0 otherwise
+     */
+    private static int trust(CommandContext<CommandSourceStack> context) {
+        var location = ResourceLocationArgument.getId(context, "level");
+        var result = AtlantisLevelStems.trust(context.getSource().getServer(), ResourceKey.create(Registries.LEVEL_STEM, location));
+        RuntimeLevelCommand.send(context.getSource(), RuntimeLevelCommand.trustReply(location, result));
+        return result == AtlantisLevelStems.Trust.TRUSTED ? 1 : 0;
+    }
+
+    /**
+     * Makes the reply of {@code trust}.
+     *
+     * @param location the location of the level key
+     * @param result the result
+     * @return the reply, which says why a level was not trusted
+     */
+    static String trustReply(ResourceLocation location, AtlantisLevelStems.Trust result) {
+        var level = Tags.WHITE + location;
+        return switch (result) {
+            case TRUSTED -> Tags.GREEN + "Trusted " + level + Tags.GREEN + ". It causes no warning about experimental settings from the next time the world opens.";
+            case VANILLA -> Tags.RED + "Cannot trust " + level + Tags.RED + ", because it belongs to Minecraft!";
+            case NOT_SAVED -> Tags.RED + "Cannot trust " + level + Tags.RED + ", because this world does not save a level with that key!";
+            case RECORDED -> Tags.RED + "Atlantis already trusts " + level + Tags.RED + "!";
+            case PROVIDED -> Tags.RED + "Cannot trust " + level + Tags.RED + ", because an installed mod, addon or data pack provides it!";
+            case NOT_WRITTEN -> Tags.RED + "Could not record " + level + Tags.RED + ". See the log!";
+        };
     }
 
     /**

@@ -20,7 +20,7 @@ import java.util.function.BooleanSupplier;
  * Helpers for the config system tests. Most config work runs on Atlantis' thread pool. Thus, tests wait for its
  * results.
  */
-final class ConfigTestSupport {
+public final class ConfigTestSupport {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(60);
 
@@ -126,7 +126,7 @@ final class ConfigTestSupport {
      * @return the registered config
      * @throws AssertionError if the class cannot be created
      */
-    static <T extends Configuration> Config<T> registerFor(String mod, Class<T> clazz, String path, Storage storage) {
+    public static <T extends Configuration> Config<T> registerFor(String mod, Class<T> clazz, String path, Storage storage) {
         try {
             AtlantisConfig.register(mod, path, clazz, clazz.getConstructor().newInstance(), storage, false, false, LoadOrder.NORMAL);
         } catch (ReflectiveOperationException e) {

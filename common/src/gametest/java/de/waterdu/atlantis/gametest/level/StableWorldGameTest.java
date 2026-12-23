@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.gametest.level;
 
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.serialization.Lifecycle;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.AtlantisGameTests;
@@ -27,6 +28,7 @@ import java.nio.file.Files;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Stream;
 
 /**
@@ -191,6 +193,76 @@ public final class StableWorldGameTest {
             FileUtils.deleteDirectory(worlds.toFile());
         }
 
+        helper.succeed();
+    }
+
+    /**
+     * Loads a world that lost a level before Atlantis kept a record: its {@code level.dat} holds the level stem, no
+     * file records it, and nothing registers it. The world must be experimental. After the owner trusts the level, the
+     * next open must be stable.
+     *
+     * @param helper the helper of the running test
+     * @throws IOException if the world cannot be saved or loaded
+     */
+    @AtlantisGameTest
+    public static void aTrustedLevelMakesTheNextOpenStable(GameTestHelper helper) throws IOException {
+        var server = helper.getLevel().getServer();
+        var worlds = Files.createTempDirectory("atlantis-worlds");
+        var source = LevelStorageSource.createDefault(worlds);
+        AtlantisLevelStems.openNewWorld();
+
+        try {
+            StableWorldGameTest.recordLoad();
+
+            try (var access = source.createAccess("lost_level")) {
+                access.saveDataTag(StableWorldGameTest.registriesWithInjectedStem(server), server.getWorldData());
+                helper.assertFalse(Files.exists(AtlantisLevelStems.file(access.getLevelDirectory().path())), "the lost level has a record");
+            }
+
+            try (var access = source.createAccess("lost_level")) {
+                var loaded = LevelStorageSource.getLevelDataAndDimensions(access.getDataTag(), WorldDataConfiguration.DEFAULT, StableWorldGameTest.registryWith(), server.registryAccess());
+                helper.assertTrue(loaded.worldData().worldGenSettingsLifecycle() == Lifecycle.experimental(), "the world with a lost level is " + loaded.worldData().worldGenSettingsLifecycle());
+
+                var result = AtlantisLevelStems.trust(access.getLevelDirectory().path(), INJECTED, loaded.dimensions().dimensions().registryKeySet(), Set.of());
+                helper.assertValueEqual(result, AtlantisLevelStems.Trust.TRUSTED, "the result for the lost level");
+            }
+
+            AtlantisLevelStems.openNewWorld();
+
+            try (var access = source.createAccess("lost_level")) {
+                var loaded = LevelStorageSource.getLevelDataAndDimensions(access.getDataTag(), WorldDataConfiguration.DEFAULT, StableWorldGameTest.registryWith(), server.registryAccess());
+
+                StableWorldGameTest.assertStable(helper, loaded.dimensions(), INJECTED);
+                helper.assertTrue(loaded.worldData().worldGenSettingsLifecycle() == Lifecycle.stable(), "the world with a trusted level is " + loaded.worldData().worldGenSettingsLifecycle());
+            }
+        } finally {
+            StableWorldGameTest.recordLoad(INJECTED);
+            AtlantisLevelStems.openNewWorld();
+            FileUtils.deleteDirectory(worlds.toFile());
+        }
+
+        helper.succeed();
+    }
+
+    /**
+     * Checks that {@code /atlantis level trust} refuses a level of Minecraft and one that the world does not save, with
+     * the reason, and suggests neither.
+     *
+     * @param helper the helper of the running test
+     * @throws CommandSyntaxException if the command cannot be parsed
+     */
+    @AtlantisGameTest
+    public static void trustRefusesLevelsThatAreNotLost(GameTestHelper helper) throws CommandSyntaxException {
+        var server = helper.getLevel().getServer();
+        var dispatcher = server.getCommands().getDispatcher();
+        var source = server.createCommandSourceStack();
+
+        helper.assertValueEqual(dispatcher.execute("atlantis level trust minecraft:overworld", source), 0, "the result for the overworld");
+        helper.assertValueEqual(dispatcher.execute("atlantis level trust " + NOT_REGISTERED.location(), source), 0, "the result for an unknown level");
+        helper.assertFalse(AtlantisLevelStems.contains(LevelStem.OVERWORLD) || AtlantisLevelStems.contains(NOT_REGISTERED), "a refused level is recorded");
+
+        var suggestions = dispatcher.getCompletionSuggestions(dispatcher.parse("atlantis level trust ", source)).join();
+        helper.assertTrue(suggestions.getList().isEmpty(), "suggested " + suggestions.getList());
         helper.succeed();
     }
 

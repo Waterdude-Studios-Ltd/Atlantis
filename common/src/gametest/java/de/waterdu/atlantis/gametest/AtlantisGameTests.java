@@ -31,6 +31,7 @@ import de.waterdu.atlantis.gametest.trident.ClientPartGameTest;
 import de.waterdu.atlantis.gametest.trident.EarlyMixinGameTest;
 import de.waterdu.atlantis.gametest.trident.MixinReloadGameTest;
 import de.waterdu.atlantis.gametest.trident.TridentGameTest;
+import de.waterdu.atlantis.gametest.trident.WorldGuardGameTest;
 import de.waterdu.atlantis.gametest.ui.AtlantisUIGameTest;
 import de.waterdu.atlantis.gametest.ui.EditorGameTest;
 import de.waterdu.atlantis.gametest.ui.HiddenInventoryGameTest;
@@ -100,6 +101,7 @@ public final class AtlantisGameTests {
             TridentGameTest.class,
             MixinReloadGameTest.class,
             EarlyMixinGameTest.class,
+            WorldGuardGameTest.class,
             ClientPartGameTest.class,
             ClientCompatibilityGameTest.class,
             FramesGameTest.class,

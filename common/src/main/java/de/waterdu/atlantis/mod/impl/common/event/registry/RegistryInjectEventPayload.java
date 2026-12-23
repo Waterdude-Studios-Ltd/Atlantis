@@ -14,11 +14,14 @@ import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.repository.KnownPack;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 
 /**
  * Holds the data of {@link UEvent#REGISTRY_INJECT}, which fires for each data-driven registry after it loads and
@@ -31,6 +34,7 @@ public class RegistryInjectEventPayload implements EventPayload {
     private final WritableRegistry<?> registry;
     private final RegistryOps.RegistryInfoLookup lookup;
     private final Set<ResourceKey<?>> registered = ConcurrentHashMap.newKeySet();
+    private final Map<String, Throwable> failures = new ConcurrentHashMap<>();
 
     /**
      * Creates the payload for one registry and logs a debug message.
@@ -80,6 +84,46 @@ public class RegistryInjectEventPayload implements EventPayload {
      */
     public Set<ResourceKey<?>> registeredKeys() {
         return Set.copyOf(this.registered);
+    }
+
+    /**
+     * Records that a listener of an addon threw, so that entries of the addon can be missing. The first failure of an
+     * addon stays.
+     *
+     * @param addonId the ID of the addon
+     * @param error what the listener threw
+     */
+    @ApiStatus.Internal
+    public void recordFailure(String addonId, Throwable error) {
+        this.failures.putIfAbsent(addonId, error);
+    }
+
+    /**
+     * Gets the addons whose listeners threw.
+     *
+     * @return an immutable copy, with what the first listener of each addon threw, by addon ID
+     */
+    public Map<String, Throwable> failures() {
+        return Map.copyOf(this.failures);
+    }
+
+    /**
+     * Gets the name of the registry of this event.
+     *
+     * @return the location of its key, such as {@code minecraft:dimension}
+     */
+    public String registryName() {
+        return this.registry.key().location().toString();
+    }
+
+    /**
+     * Gets the keys of every entry that was registered in the registry of this event so far, also those of data packs.
+     * An empty entry, as in {@link #contains}, does not count.
+     *
+     * @return an immutable copy of the keys
+     */
+    public Set<ResourceKey<?>> registryKeys() {
+        return this.registry.registryKeySet().stream().filter(this::contains).collect(Collectors.toUnmodifiableSet());
     }
 
     /**

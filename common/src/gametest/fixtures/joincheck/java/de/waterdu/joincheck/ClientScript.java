@@ -31,8 +31,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * The client side of a join check. It is the only class of the addon that uses client classes, and only
- * {@link JoinCheck} on a client calls it, so a dedicated server never loads it.
+ * The client side of a join check. Only this class and {@link RefusedWorlds} use client classes, and only
+ * {@link JoinCheck} on a client calls it, so a dedicated server never loads them.
  * <ul>
  *     <li>On a server with Atlantis: its value listener checks that the first value from the server is 0
  *     ({@code synced_default}), and then records 7 ({@code synced_value}). On {@link JoinPing} it checks that 0 came
@@ -41,9 +41,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *     {@link JoinReconfigured}, and 9 after it ({@code synced_after_reconfigure}). When each other
  *     step passed and {@link JoinDone} came, it checks that the client stays in the game for the hold time
  *     ({@code held}).</li>
- *     <li>In single player: first waits until the title screen is open, and creates and opens the flat world
- *     {@code joincheck} through the screen of a new world, which shows the experimental settings warning for a world
- *     that is not stable. Its integrated server runs the server side.</li>
+ *     <li>In single player: first waits until the title screen is open, runs {@link RefusedWorlds}, and creates and
+ *     opens the flat world {@code joincheck} through the screen of a new world, which shows the experimental settings
+ *     warning for a world that is not stable. Its integrated server runs the server side.</li>
  *     <li>On a vanilla server: records the join on a server with the brand {@code vanilla} ({@code joined}), and after
  *     the hold time checks that Atlantis sent no frame to the server ({@code nothing_sent}) and that the client is
  *     still connected ({@code held}).</li>
@@ -62,6 +62,7 @@ final class ClientScript {
     private final JoinCheckProperties properties;
     private final Verdict verdict;
     private final Synced.PerPlayer<Integer> value;
+    private final RefusedWorlds refusedWorlds;
     private final AtomicBoolean tickQueued = new AtomicBoolean();
     private volatile @Nullable ScheduledFuture<?> poll;
     private @Nullable Long nonce;
@@ -85,6 +86,7 @@ final class ClientScript {
         this.properties = properties;
         this.verdict = verdict;
         this.value = value;
+        this.refusedWorlds = new RefusedWorlds(verdict, ClientScript::create);
     }
 
     /**
@@ -161,15 +163,19 @@ final class ClientScript {
     }
 
     /**
-     * Creates and opens the flat world {@code joincheck} once the title screen is open and no overlay covers it. It
-     * goes through the screen of a new world and its create button, as a player does, because only that path shows the
-     * experimental settings warning for a world whose settings are not stable. A warning, or any other screen that
-     * keeps the world closed, fails the check.
+     * Creates and opens the flat world {@code joincheck} once the title screen is open and no overlay covers it, and
+     * the checks of {@link RefusedWorlds} ran. It goes through the screen of a new world and its create button, as a
+     * player does, because only that path shows the experimental settings warning for a world whose settings are not
+     * stable. A warning, or any other screen that keeps the world closed, fails the check.
      *
      * @param minecraft the client
      */
     private void openWorldWhenReady(Minecraft minecraft) {
         if (this.worldCreated || minecraft.getOverlay() != null || !(minecraft.screen instanceof TitleScreen)) {
+            return;
+        }
+
+        if (!this.refusedWorlds.next(minecraft) || !this.verdict.isRunning()) {
             return;
         }
 
