@@ -1,5 +1,6 @@
 import de.waterdu.atlantis.addon.gradle.remote.GenerateUpdateJson
 import de.waterdu.atlantis.addon.gradle.remote.RestoreUpdateJson
+import de.waterdu.atlantis.addon.gradle.remote.RunFiles
 import de.waterdu.atlantis.addon.gradle.remote.SftpTask
 import de.waterdu.atlantis.addon.gradle.remote.UpdateJson
 import joincheck.JoinCheck
@@ -175,6 +176,25 @@ tasks.register<UpdateMavenIndex>("updateMavenIndex") {
     mavenPath = providers.gradleProperty("waterdude.sftp.mavenPath")
     repositoryUrl = providers.gradleProperty("waterdude.maven.url")
     output = mavenIndex
+}
+
+tasks.register<UpdateRunChecksums>("updateRunChecksums") {
+    group = "build setup"
+    description = "Downloads the files that the addon runs and the Arclight runs need, and writes their SHA-256 into gradle.properties. Run it after a change of one of their versions."
+
+    val version = { name: String -> providers.gradleProperty(name).get() }
+    val arclight = { loader: String -> RunFiles.arclight(version("arclight_release"), version("arclight_build"), loader, publishMinecraft) }
+    val files = mapOf(
+        "arclight_neoforge_sha256" to arclight("neoforge"),
+        "arclight_fabric_sha256" to arclight("fabric"),
+        "vault_plugin_sha256" to RunFiles.vault(version("vault_plugin_version")),
+        "essentialsx_sha256" to RunFiles.essentialsx(version("essentialsx_version")),
+        "pixelmon_sha256" to RunFiles.pixelmon(version("pixelmon_version"), publishMinecraft)
+    )
+    urls = files.mapValues { it.value.url }
+    fileNames = files.mapValues { it.value.fileName }
+    cache = gradle.gradleUserHomeDir.resolve(RunFiles.CACHE)
+    propertiesFile = layout.projectDirectory.file("gradle.properties")
 }
 
 tasks.register<JoinCheck>("joinCheck") {

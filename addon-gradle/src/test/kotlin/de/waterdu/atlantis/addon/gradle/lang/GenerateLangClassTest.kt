@@ -45,6 +45,19 @@ class GenerateLangClassTest {
     }
 
     /**
+     * Checks that a second plugin that registers the task fails with a message that names the two plugins.
+     */
+    @Test
+    fun aSecondPluginIsRefused() {
+        val project = project()
+        val extension = project.extensions.getByType<LangExtension>()
+
+        val message = assertThrows(GradleException::class.java) { project.registerLangClass(extension.modId, extension.packageName, extension.className) }.message.orEmpty()
+
+        assertTrue("de.waterdu.atlantis.addon" in message && "de.waterdu.atlantis.lang" in message, message)
+    }
+
+    /**
      * Checks that the task empties its output folder and does not fail when the project has no lang file.
      */
     @Test

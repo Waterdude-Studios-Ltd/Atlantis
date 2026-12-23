@@ -167,6 +167,16 @@ public final class TridentFixture {
      * @param variant the variant, such as {@code v1}
      */
     public void install(String variant) {
+        this.install(variant, this.jar);
+    }
+
+    /**
+     * Copies a variant of a fixture addon to a path.
+     *
+     * @param variant the variant, such as {@code v1}
+     * @param target the path of the jar, which is replaced if it exists
+     */
+    public void install(String variant, Path target) {
         var name = "/" + RESOURCE_DIRECTORY + "/trident-fixture-" + variant + ".jar";
         try (InputStream in = TridentFixture.class.getResourceAsStream(name)) {
             if (in == null) {
@@ -174,7 +184,7 @@ public final class TridentFixture {
                 return;
             }
 
-            Files.copy(in, this.jar, StandardCopyOption.REPLACE_EXISTING);
+            Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException e) {
             this.helper.fail("Failed to copy the fixture jar " + name + ": " + e);
         }

@@ -299,7 +299,9 @@ val addonFixtureBases = mapOf(
     "mixins3" to listOf("mixins", "mixins2"),
     "mixinsfail" to listOf("mixins"),
     "mixinsbroken" to listOf(),
-    "mixinsfixed" to listOf()
+    "mixinsfixed" to listOf(),
+    "mixinsloop" to listOf("mixinsfixed"),
+    "leftoutfixed" to listOf("leftout")
 )
 
 val addonFixtureJars = addonFixtureBases.map { (variant, bases) ->
@@ -320,6 +322,7 @@ val compileAddonFixtureEarly = compileAddonFixture("early")
 val compileAddonFixtureRefused = compileAddonFixture("refused")
 val compileAddonFixtureJoincheck = compileAddonFixture("joincheck")
 val compileAddonFixtureClient = compileAddonFixture("client")
+val compileAddonFixtureLeftout = compileAddonFixture("leftout")
 val compileAddonFixtureFailed = listOf("failed", "failedlibrary", "failedmiddle", "faileddependent").associateWith { compileAddonFixture(it) }
 
 listOf("failedmiddle" to "failedlibrary", "faileddependent" to "failedlibrary", "faileddependent" to "failedmiddle").forEach { (addon, dependency) ->
@@ -342,6 +345,16 @@ val addonFixtureJarClient = tasks.register<Jar>("addonFixtureJarClient") {
     from(compileAddonFixtureClient.flatMap { it.destinationDirectory })
     from(addonFixtureSources.resolve("client/resources"))
     archiveFileName = "trident-fixture-client.jar"
+    destinationDirectory = layout.buildDirectory.dir("addonFixtures/jars")
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+}
+
+val addonFixtureJarLeftout = tasks.register<Jar>("addonFixtureJarLeftout") {
+    description = "Packs the Trident GameTest fixture addon with mixin configs that Mixin cannot create"
+    from(compileAddonFixtureLeftout.flatMap { it.destinationDirectory })
+    from(addonFixtureSources.resolve("leftout/resources"))
+    archiveFileName = "trident-fixture-leftout.jar"
     destinationDirectory = layout.buildDirectory.dir("addonFixtures/jars")
     isPreserveFileTimestamps = false
     isReproducibleFileOrder = true
@@ -373,6 +386,12 @@ val addonRefusedFixture: Configuration = configurations.create("addonRefusedFixt
 
 val addonClientFixture: Configuration = configurations.create("addonClientFixture") {
     description = "The jar of the fixture addon with a client part, which the GameTest runs put in config/atlantis/trident"
+    isCanBeResolved = false
+    isCanBeConsumed = true
+}
+
+val addonLeftoutFixture: Configuration = configurations.create("addonLeftoutFixture") {
+    description = "The jar of the fixture addon with mixin configs that Mixin cannot create, which the GameTest runs put in config/atlantis/trident"
     isCanBeResolved = false
     isCanBeConsumed = true
 }
@@ -429,6 +448,7 @@ artifacts {
         add(addonEarlyFixture.name, addonFixtureSources.resolve("early/resources"))
         add(addonRefusedFixture.name, addonFixtureJarRefused)
         add(addonClientFixture.name, addonFixtureJarClient)
+        add(addonLeftoutFixture.name, addonFixtureJarLeftout)
         addonFixtureJarsFailed.forEach { add(addonFailedFixture.name, it) }
         add(addonJoinCheckFixture.name, compileAddonFixtureJoincheck.flatMap { it.destinationDirectory }) { builtBy(compileAddonFixtureJoincheck) }
         add(addonJoinCheckFixture.name, addonFixtureSources.resolve("joincheck/resources"))

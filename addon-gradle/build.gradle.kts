@@ -13,7 +13,7 @@ val atlantis = Properties().apply {
 
 fun atlantis(key: String): String = requireNotNull(atlantis.getProperty(key)) { "Missing '$key' in Atlantis' gradle.properties" }
 
-val moddevgradle = "2.0.107"
+val moddevgradle = atlantis("build.moddevgradle")
 val kotlinForForge = "5.10.0"
 
 group = "${atlantis("mod.group")}.atlantis"
@@ -88,6 +88,11 @@ val generateVersions = tasks.register<WriteProperties>("generateVersions") {
     property("arclightBuild", atlantis("arclight_build"))
     property("vault", atlantis("vault_plugin_version"))
     property("essentialsx", atlantis("essentialsx_version"))
+    property("arclightNeoforgeSha256", atlantis("arclight_neoforge_sha256"))
+    property("arclightFabricSha256", atlantis("arclight_fabric_sha256"))
+    property("vaultSha256", atlantis("vault_plugin_sha256"))
+    property("essentialsxSha256", atlantis("essentialsx_sha256"))
+    property("pixelmonSha256", atlantis("pixelmon_sha256"))
 }
 
 sourceSets.test {

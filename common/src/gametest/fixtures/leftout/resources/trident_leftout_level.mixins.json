@@ -1,0 +1,5 @@
+{
+  "package": "de.waterdu.tridentleftout.mixin",
+  "compatibilityLevel": "JAVA_NONE",
+  "mixins": []
+}

@@ -88,6 +88,7 @@ home and starts games on the desktop. CI runs the same image.
   when the run made none, such as after a compile error. It does not touch your dev run folders, your Gradle home or
   the Colima VM.
 - Ctrl-C stops the container and every game in it.
+- Only one run at a time is possible, because every run uses the same volumes. A second one stops with a message.
 
 ### The container is amd64
 

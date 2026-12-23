@@ -8,7 +8,6 @@ import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionCheck;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionStatus;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.minecraft.SharedConstants;
-import org.apache.maven.artifact.versioning.ComparableVersion;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
@@ -30,8 +29,9 @@ import java.util.zip.GZIPInputStream;
 
 /**
  * Checks mods for updates against update files in the format of NeoForge's version checker. It gives the same
- * results as NeoForge for the same file, so it covers Fabric mods, addons and NeoForge mods with a URL from
- * {@link Settings#getUpdateUrls()}.
+ * results as NeoForge for the same file, except that a version with a qualifier that Maven does not know, such as
+ * {@code 1.0-dev}, is older than its release ({@link VersionOrder}). It covers Fabric mods, addons and NeoForge mods
+ * with a URL from {@link Settings#getUpdateUrls()}.
  * <p>
  * Mods are registered with {@link #track} when the loader lists them. The checks start with {@link #start()}, after
  * the settings load. Each URL is fetched once, even if several mods share it.
@@ -141,7 +141,8 @@ public final class UpdateChecker {
 
     /**
      * Compares the installed version with the promoted versions of an update file. This is the algorithm of
-     * NeoForge's version checker, with versions compared as Maven {@link ComparableVersion}s.
+     * NeoForge's version checker, with versions compared by {@link VersionOrder}, as the build that writes the files
+     * does.
      *
      * @param json the update file
      * @param minecraft the Minecraft version to read from the file
@@ -152,55 +153,48 @@ public final class UpdateChecker {
     public static VersionCheck evaluate(UpdateJson json, String minecraft, String current) {
         var rec = json.recommended(minecraft);
         var lat = json.latest(minecraft);
-        var installed = new ComparableVersion(current);
 
         VersionStatus status;
-        ComparableVersion target = null;
+        String target = null;
 
         if (rec != null) {
-            var recommended = new ComparableVersion(rec);
-            var diff = recommended.compareTo(installed);
+            var diff = VersionOrder.compare(rec, current);
             if (diff == 0) {
                 status = VersionStatus.UP_TO_DATE;
             } else if (diff < 0) {
                 status = VersionStatus.AHEAD;
 
-                if (lat != null) {
-                    var latest = new ComparableVersion(lat);
-                    if (installed.compareTo(latest) < 0) {
-                        status = VersionStatus.OUTDATED;
-                        target = latest;
-                    }
+                if (lat != null && VersionOrder.compare(current, lat) < 0) {
+                    status = VersionStatus.OUTDATED;
+                    target = lat;
                 }
             } else {
                 status = VersionStatus.OUTDATED;
-                target = recommended;
+                target = rec;
             }
         } else if (lat != null) {
-            var latest = new ComparableVersion(lat);
-            status = installed.compareTo(latest) < 0 ? VersionStatus.BETA_OUTDATED : VersionStatus.BETA;
-            target = latest;
+            status = VersionOrder.compare(current, lat) < 0 ? VersionStatus.BETA_OUTDATED : VersionStatus.BETA;
+            target = lat;
         } else {
             status = VersionStatus.BETA;
         }
 
         var changelog = json.changelog(minecraft);
-        var ordered = new ArrayList<ComparableVersion>();
-        for (var key : changelog.keySet()) {
-            var version = new ComparableVersion(key);
-            if (version.compareTo(installed) > 0 && (target == null || version.compareTo(target) <= 0)) {
+        var ordered = new ArrayList<String>();
+        for (var version : changelog.keySet()) {
+            if (VersionOrder.compare(version, current) > 0 && (target == null || VersionOrder.compare(version, target) <= 0)) {
                 ordered.add(version);
             }
         }
 
-        ordered.sort(null);
+        ordered.sort(VersionOrder::compare);
 
         var changes = new LinkedHashMap<String, String>();
         for (var version : ordered) {
-            changes.put(version.toString(), changelog.get(version.toString()));
+            changes.put(version, changelog.get(version));
         }
 
-        return new VersionCheck(status, target == null ? null : target.toString(), json.homepage(), changes);
+        return new VersionCheck(status, target, json.homepage(), changes);
     }
 
     /**

@@ -1,0 +1,9 @@
+{
+  "id": "trident_broken",
+  "version": "1.0.2",
+  "name": "Trident Broken Mixin Fixture",
+  "mixins": [
+    "trident_broken.mixins.json",
+    "trident_loop.mixins.json"
+  ]
+}

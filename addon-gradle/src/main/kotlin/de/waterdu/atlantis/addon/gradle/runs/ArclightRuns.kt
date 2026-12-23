@@ -14,6 +14,7 @@ import org.gradle.api.tasks.bundling.Jar
 import org.gradle.kotlin.dsl.getByType
 import org.gradle.kotlin.dsl.named
 import org.gradle.kotlin.dsl.register
+import org.gradle.process.CommandLineArgumentProvider
 import java.io.File
 
 /**
@@ -23,7 +24,8 @@ import java.io.File
  *
  * The cell's prepare task ([PrepareAddonRun]) downloads the Arclight jar into the plugin's cache and seeds its loader
  * installer, and installs the universal Atlantis jar (with Fabric API on Arclight Fabric) and the integration into
- * `mods`, and Vault and EssentialsX into `plugins` for a Vault cell. The run starts the Arclight jar from the cache.
+ * `mods`, and Vault and EssentialsX into `plugins` for a Vault cell. The run starts the Arclight jar from the cache, or
+ * the local jar of `addon.arclight.jar`.
  *
  * - **Arclight NeoForge** runs on Mojang names, so the server loads the addon as the dev addon from the output folders
  *   of `main` and builds the addon's classes and the list of client classes first, so that the checks of the list fail
@@ -80,7 +82,7 @@ object ArclightRuns {
      */
     private fun Project.server(cell: Cell, versions: AddonVersions, ideaRuns: TaskProvider<GenerateAddonIdeaRuns>): TaskProvider<JavaExec> {
         val download = IntegrationArtifacts.arclight(cell, versions) ?: throw GradleException("The cell ${cell.displayName} is not an Arclight cell.")
-        val arclightJar = PrepareAddonRun.downloadCache(this).resolve(download.fileName)
+        val arclightJar = PrepareAddonRun.arclightJar(this, download)
         val folder = layout.projectDirectory.dir(RunFolders.server(cell))
         val main = extensions.getByType<SourceSetContainer>().getByName(SourceSet.MAIN_SOURCE_SET_NAME)
         val addon = if (cell.loadsAddonJar) listOf(JavaPlugin.JAR_TASK_NAME) else listOf(main.classesTaskName, GENERATE_CLIENT_CLASSES)
@@ -115,14 +117,19 @@ object ArclightRuns {
     private fun Project.configureServers(servers: List<Pair<Cell, TaskProvider<JavaExec>>>, versions: AddonVersions, hotswap: AddonHotswapExtension) {
         val main = extensions.getByType<SourceSetContainer>().getByName(SourceSet.MAIN_SOURCE_SET_NAME)
         val folders = (main.output.classesDirs.files + listOfNotNull(main.output.resourcesDir)).joinToString(File.pathSeparator) { it.absolutePath }
-        val jar = tasks.named<Jar>(JavaPlugin.JAR_TASK_NAME).flatMap { it.archiveFile }.get().asFile.absolutePath
+        val jar = tasks.named<Jar>(JavaPlugin.JAR_TASK_NAME).flatMap { it.archiveFile }
         val enabled = hotswap.enabled.get()
         val properties = if (enabled) HotswapArguments.of(hotswap) else emptyList()
         val launcher = if (enabled && hotswap.jbr.get()) HotswapArguments.jbrLauncher(this, versions) else null
         for ((cell, task) in servers) {
             val agent = layout.projectDirectory.dir(RunFolders.server(cell)).file("mods/${IntegrationArtifacts.universalJarName(versions)}").asFile
             task.configure {
-                jvmArgs("-D${HotswapArguments.DEV_PROPERTY}=${if (cell.loadsAddonJar) jar else folders}")
+                if (cell.loadsAddonJar) {
+                    jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-D${HotswapArguments.DEV_PROPERTY}=${jar.get().asFile.absolutePath}") })
+                } else {
+                    jvmArgs("-D${HotswapArguments.DEV_PROPERTY}=$folders")
+                }
+
                 if (enabled) {
                     jvmArgs("-javaagent:${agent.absolutePath}")
                     jvmArgs(properties)

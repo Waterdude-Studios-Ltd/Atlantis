@@ -1,7 +1,9 @@
 package joincheck
 
+import de.waterdu.atlantis.addon.gradle.RconClient
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
+import org.gradle.api.Project
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.logging.Logger
@@ -11,14 +13,9 @@ import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.JavaExec
 import org.gradle.api.tasks.TaskAction
 import org.gradle.api.tasks.TaskProvider
-import java.io.DataInputStream
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
-import java.net.InetSocketAddress
-import java.net.Socket
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.nio.channels.ClosedByInterruptException
 import java.util.Properties
 import java.util.concurrent.TimeUnit
@@ -67,9 +64,7 @@ abstract class JoinCheck : DefaultTask() {
         cells.convention("")
         timeoutSeconds.convention(DEFAULT_TIMEOUT_SECONDS)
         holdSeconds.convention(DEFAULT_HOLD_SECONDS)
-        val gradleHome = project.gradle.gradleUserHomeDir
-        vanillaCache.convention(project.layout.dir(project.provider { File(gradleHome, "caches/atlantis-joincheck/vanilla-${VanillaFiles.VERSION}") }))
-        reuseAssets.convention(project.layout.dir(project.provider { File(gradleHome, "caches/fabric-loom/assets") }))
+        useGradleHome(project, vanillaCache, reuseAssets)
         dependsOn(fixture)
         dependsOn(cells.map { runDependencies(JoinCell.parse(it)) })
     }
@@ -461,21 +456,10 @@ class GameProcess(
      * @return `true` if the command was sent; the server can close the connection before it answers
      */
     private fun sendStop(port: Int, password: String): Boolean = try {
-        Socket().use { socket ->
-            socket.connect(InetSocketAddress("127.0.0.1", port), RCON_TIMEOUT_MILLIS)
-            socket.soTimeout = RCON_TIMEOUT_MILLIS
-            val input = DataInputStream(socket.getInputStream())
-            val output = socket.getOutputStream()
-            output.write(rconPacket(1, RCON_LOGIN, password))
-            output.flush()
-            if (readRconId(input) != 1) {
-                throw IOException("The server refused the RCON password")
-            }
-
-            output.write(rconPacket(2, RCON_COMMAND, "stop"))
-            output.flush()
+        RconClient("127.0.0.1", port, RCON_TIMEOUT_MILLIS).use { client ->
+            client.login(password)
             try {
-                readRconId(input)
+                client.command("stop")
             } catch (_: IOException) {
             }
 
@@ -495,46 +479,21 @@ class GameProcess(
         const val DESTROY_SECONDS = 15L
 
         private const val RCON_TIMEOUT_MILLIS = 5_000
-        private const val RCON_LOGIN = 3
-        private const val RCON_COMMAND = 2
-
-        /**
-         * Encodes an RCON packet with its length prefix.
-         *
-         * @param id the request ID
-         * @param type the packet type
-         * @param payload the payload
-         * @return the packet
-         */
-        private fun rconPacket(id: Int, type: Int, payload: String): ByteArray {
-            val bytes = payload.toByteArray(Charsets.UTF_8)
-            return ByteBuffer.allocate(4 + 4 + 4 + bytes.size + 2).order(ByteOrder.LITTLE_ENDIAN)
-                .putInt(4 + 4 + bytes.size + 2)
-                .putInt(id)
-                .putInt(type)
-                .put(bytes)
-                .put(0)
-                .put(0)
-                .array()
-        }
-
-        /**
-         * Reads one RCON packet and gives its request ID.
-         *
-         * @param input the input of the connection
-         * @return the request ID, which is -1 for a refused login
-         */
-        private fun readRconId(input: DataInputStream): Int {
-            val header = ByteArray(4).also { input.readFully(it) }
-            val length = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN).int
-            if (length < 10 || length > 1 shl 20) {
-                throw IOException("Invalid RCON packet length $length")
-            }
-
-            val body = ByteArray(length).also { input.readFully(it) }
-            return ByteBuffer.wrap(body).order(ByteOrder.LITTLE_ENDIAN).int
-        }
     }
+}
+
+/**
+ * Sets the default folders of the vanilla files in the Gradle home, which [JoinCheck] reads and [JoinCheckPrepare]
+ * fills.
+ *
+ * @param project the project of the task
+ * @param vanillaCache gets the cache folder of the vanilla server and client files
+ * @param reuseAssets gets the assets folder of Loom
+ */
+private fun useGradleHome(project: Project, vanillaCache: DirectoryProperty, reuseAssets: DirectoryProperty) {
+    val gradleHome = project.gradle.gradleUserHomeDir
+    vanillaCache.convention(project.layout.dir(project.provider { File(gradleHome, "caches/atlantis-joincheck/vanilla-${VanillaFiles.VERSION}") }))
+    reuseAssets.convention(project.layout.dir(project.provider { File(gradleHome, "caches/fabric-loom/assets") }))
 }
 
 /**
@@ -557,9 +516,7 @@ abstract class JoinCheckPrepare : DefaultTask() {
     abstract val scratch: DirectoryProperty
 
     init {
-        val gradleHome = project.gradle.gradleUserHomeDir
-        vanillaCache.convention(project.layout.dir(project.provider { File(gradleHome, "caches/atlantis-joincheck/vanilla-${VanillaFiles.VERSION}") }))
-        reuseAssets.convention(project.layout.dir(project.provider { File(gradleHome, "caches/fabric-loom/assets") }))
+        useGradleHome(project, vanillaCache, reuseAssets)
     }
 
     /**

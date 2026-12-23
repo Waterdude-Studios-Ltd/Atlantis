@@ -27,6 +27,9 @@ val addonRefusedFixture: Configuration = configurations.create("addonRefusedFixt
 val addonClientFixture: Configuration = configurations.create("addonClientFixture") {
     isCanBeResolved = true
 }
+val addonLeftoutFixture: Configuration = configurations.create("addonLeftoutFixture") {
+    isCanBeResolved = true
+}
 val addonFailedFixture: Configuration = configurations.create("addonFailedFixture") {
     isCanBeResolved = true
 }
@@ -62,6 +65,7 @@ dependencies {
     addonEarlyFixture(project(path = commonPath, configuration = "addonEarlyFixture"))
     addonRefusedFixture(project(path = commonPath, configuration = "addonRefusedFixture"))
     addonClientFixture(project(path = commonPath, configuration = "addonClientFixture"))
+    addonLeftoutFixture(project(path = commonPath, configuration = "addonLeftoutFixture"))
     addonFailedFixture(project(path = commonPath, configuration = "addonFailedFixture"))
     addonJoinCheckFixture(project(path = commonPath, configuration = "addonJoinCheckFixture"))
 

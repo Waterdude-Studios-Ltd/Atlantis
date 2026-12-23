@@ -2,6 +2,8 @@ package de.waterdu.atlantis.addon.gradle.runs
 
 import de.waterdu.atlantis.addon.gradle.AddonVersions
 import de.waterdu.atlantis.addon.gradle.remote.ArclightInstaller
+import de.waterdu.atlantis.addon.gradle.remote.RunFile
+import de.waterdu.atlantis.addon.gradle.remote.RunFiles
 import org.gradle.api.artifacts.ModuleDependency
 import java.io.File
 import java.io.Serializable
@@ -73,16 +75,18 @@ sealed interface RunArtifact {
      *
      * @property url the URL of the file
      * @property fileName the name of the file in the cache and in the game folder
-     * @property overrideProperty the Gradle property that sets a local file in place of the download, or `null`
+     * @property overrideProperty the Gradle property that sets a local file in place of the download
+     * @property sha256 the expected SHA-256 of the file, or `null` if the author overrides its version
      */
-    data class Download(val url: String, val fileName: String, val overrideProperty: String?) : RunArtifact
+    data class Download(val url: String, val fileName: String, val overrideProperty: String, val sha256: String?) : RunArtifact
 
     /**
      * A local file, such as the Pixelmon jar of `addon.pixelmon.jar`.
      *
      * @property file the file
+     * @property property the Gradle property that names the file
      */
-    data class Local(val file: File) : RunArtifact
+    data class Local(val file: File, val property: String) : RunArtifact
 
     /**
      * An extra mod or plugin of `addonRuns { }`.
@@ -107,19 +111,21 @@ data class CellArtifacts(val mods: List<RunArtifact>, val plugins: List<RunArtif
  * @property fileName the name of the file in the cache and in the game folder
  * @property side the side whose game folder gets the file
  * @property folder the folder in the game folder, `mods` or `plugins`
- * @property overrideProperty the Gradle property that sets a local file in place of the download, or `null`
+ * @property overrideProperty the Gradle property that sets a local file in place of the download
+ * @property sha256 the expected SHA-256 of the file, or `null` if the author overrides its version
  */
-data class RunDownload(val url: String, val fileName: String, val side: Side, val folder: String, val overrideProperty: String?) : Serializable
+data class RunDownload(val url: String, val fileName: String, val side: Side, val folder: String, val overrideProperty: String, val sha256: String?) : Serializable
 
 /**
  * The Arclight server jar of an Arclight cell, which the prepare task downloads into the plugin's cache. The server
- * run starts it from there.
+ * run starts it from there, or starts the local jar of [IntegrationArtifacts.ARCLIGHT_JAR_PROPERTY].
  *
  * @property url the URL of the jar
  * @property fileName the name of the jar in the cache
  * @property loader the loader of the jar, `neoforge` or `fabric`, for [ArclightInstaller.seed]
+ * @property sha256 the expected SHA-256 of the jar, or `null` if the author overrides its version
  */
-data class ArclightDownload(val url: String, val fileName: String, val loader: String) : Serializable
+data class ArclightDownload(val url: String, val fileName: String, val loader: String, val sha256: String?) : Serializable
 
 /**
  * Gives the mods and plugins that each side of each cell installs:
@@ -146,6 +152,27 @@ object IntegrationArtifacts {
     const val PIXELMON_JAR_PROPERTY = "addon.pixelmon.jar"
 
     /**
+     * The Gradle property that sets a local Arclight server jar in place of the download, for every Arclight cell.
+     */
+    const val ARCLIGHT_JAR_PROPERTY = "addon.arclight.jar"
+
+    /**
+     * The Gradle property that sets a local Vault jar in place of the download.
+     */
+    const val VAULT_JAR_PROPERTY = "addon.vault.jar"
+
+    /**
+     * The Gradle property that sets a local EssentialsX jar in place of the download.
+     */
+    const val ESSENTIALSX_JAR_PROPERTY = "addon.essentialsx.jar"
+
+    /**
+     * The Gradle properties that set a local file in place of a mod or plugin. [ARCLIGHT_JAR_PROPERTY] is not one of
+     * them, because the server jar is no mod or plugin.
+     */
+    val JAR_PROPERTIES: List<String> = listOf(PIXELMON_JAR_PROPERTY, VAULT_JAR_PROPERTY, ESSENTIALSX_JAR_PROPERTY)
+
+    /**
      * Gives the runtime of a side of a cell.
      *
      * @param cell the cell
@@ -167,7 +194,7 @@ object IntegrationArtifacts {
      * @param cell the cell
      * @param side the side
      * @param versions the versions of the runs
-     * @param pixelmonJar the local Pixelmon jar of [PIXELMON_JAR_PROPERTY], or `null` to download Pixelmon
+     * @param localJars the local files that replace downloads, by their Gradle property of [JAR_PROPERTIES]
      * @param extraMods the extra mods of the cell, from [AddonRunsExtension.extraModsOf]
      * @param extraPlugins the extra plugins of the cell, from [AddonRunsExtension.extraPluginsOf]
      * @param classPathModules the modules on the run class path of the side, as `group:name`
@@ -177,7 +204,7 @@ object IntegrationArtifacts {
         cell: Cell,
         side: Side,
         versions: AddonVersions,
-        pixelmonJar: File? = null,
+        localJars: Map<String, File> = emptyMap(),
         extraMods: List<Any> = emptyList(),
         extraPlugins: List<Any> = emptyList(),
         classPathModules: Set<String> = emptySet()
@@ -193,18 +220,14 @@ object IntegrationArtifacts {
             }
         }
 
-        mods += integrationMods(loader, integration, versions, pixelmonJar)
+        mods += integrationMods(loader, integration, versions, localJars)
         mods += extraMods.map { RunArtifact.Extra(it) }
 
         val plugins = mutableListOf<RunArtifact>()
         if (side == Side.SERVER && runtime == RunRuntime.ARCLIGHT) {
             if (integration == Integration.VAULT) {
-                plugins += RunArtifact.Download("https://github.com/MilkBowl/Vault/releases/download/${versions.vault}/Vault.jar", "Vault-${versions.vault}.jar", null)
-                plugins += RunArtifact.Download(
-                    "https://github.com/EssentialsX/Essentials/releases/download/${versions.essentialsx}/EssentialsX-${versions.essentialsx}.jar",
-                    "EssentialsX-${versions.essentialsx}.jar",
-                    null
-                )
+                plugins += localOrDownload(RunFiles.vault(versions.vault), VAULT_JAR_PROPERTY, versions.checksums.vault, localJars)
+                plugins += localOrDownload(RunFiles.essentialsx(versions.essentialsx), ESSENTIALSX_JAR_PROPERTY, versions.checksums.essentialsx, localJars)
             }
 
             plugins += extraPlugins.map { RunArtifact.Extra(it) }
@@ -243,11 +266,9 @@ object IntegrationArtifacts {
         }
 
         val loader = cell.platform.loader.id
-        return ArclightDownload(
-            ArclightInstaller.jarUrl(versions.arclightRelease, loader, versions.minecraft, versions.arclightBuild),
-            ArclightInstaller.jarName(loader, versions.minecraft, versions.arclightBuild),
-            loader
-        )
+        val file = RunFiles.arclight(versions.arclightRelease, versions.arclightBuild, loader, versions.minecraft)
+        val sha256 = if (cell.platform.loader == Platform.FABRIC) versions.checksums.arclightFabric else versions.checksums.arclightNeoforge
+        return ArclightDownload(file.url, file.fileName, loader, sha256)
     }
 
     /**
@@ -267,15 +288,6 @@ object IntegrationArtifacts {
             moduleOfNotation(notation)?.takeIf { it in own }?.let { module -> properties[module]?.let { notation to it } }
         }
     }
-
-    /**
-     * Gives the URL of the Pixelmon jar.
-     *
-     * @param versions the versions of the runs
-     * @return the URL
-     */
-    fun pixelmonUrl(versions: AddonVersions): String =
-        "https://download.nodecdn.net/containers/reforged/universal/release/${pixelmonFileName(versions)}"
 
     /**
      * Whether the server of a cell needs Fabric Loader's dependency override for Cobblemon. Arclight Fabric runs Fabric
@@ -329,11 +341,11 @@ object IntegrationArtifacts {
      * @param loader the loader of the runtime
      * @param integration the integration
      * @param versions the versions of the runs
-     * @param pixelmonJar the local Pixelmon jar, or `null` to download Pixelmon
+     * @param localJars the local files that replace downloads, by their Gradle property
      * @return the mods
      */
-    private fun integrationMods(loader: Platform, integration: Integration, versions: AddonVersions, pixelmonJar: File?): List<RunArtifact> = when (integration) {
-        Integration.PIXELMON -> listOf(pixelmonJar?.let { RunArtifact.Local(it) } ?: RunArtifact.Download(pixelmonUrl(versions), pixelmonFileName(versions), PIXELMON_JAR_PROPERTY))
+    private fun integrationMods(loader: Platform, integration: Integration, versions: AddonVersions, localJars: Map<String, File>): List<RunArtifact> = when (integration) {
+        Integration.PIXELMON -> listOf(localOrDownload(RunFiles.pixelmon(versions.pixelmon, versions.minecraft), PIXELMON_JAR_PROPERTY, versions.checksums.pixelmon, localJars))
         Integration.COBBLEMON -> if (loader == Platform.NEOFORGE) {
             listOf(RunArtifact.Module("com.cobblemon:neoforge:${versions.cobblemon}"), RunArtifact.Module("maven.modrinth:kotlin-for-forge:${versions.kotlinForForge}"))
         } else {
@@ -343,12 +355,16 @@ object IntegrationArtifacts {
     }
 
     /**
-     * Gives the file name of the Pixelmon jar.
+     * Gives the local file of a Gradle property, or the download that it replaces.
      *
-     * @param versions the versions of the runs
-     * @return the file name
+     * @param file the file to download
+     * @param property the Gradle property
+     * @param sha256 the expected SHA-256 of the download, or `null` if it is not known
+     * @param localJars the local files, by their Gradle property
+     * @return the artifact
      */
-    private fun pixelmonFileName(versions: AddonVersions): String = "Pixelmon-${versions.minecraft}-${versions.pixelmon}-universal.jar"
+    private fun localOrDownload(file: RunFile, property: String, sha256: String?, localJars: Map<String, File>): RunArtifact =
+        localJars[property]?.let { RunArtifact.Local(it, property) } ?: RunArtifact.Download(file.url, file.fileName, property, sha256)
 
     /**
      * Drops the artifacts whose module came earlier in the list or is skipped.

@@ -187,6 +187,40 @@ public final class MixinReloadGameTest {
     }
 
     /**
+     * Checks that a load and a hotswap that add a mixin config that Mixin cannot create are refused without a partial
+     * change, and that the addon still loads and changes after them.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest(batch = "trident_mixins_5", timeoutTicks = TridentFixture.TIMEOUT_TICKS)
+    public static void aConfigThatMixinCannotCreateIsRefused(GameTestHelper helper) {
+        var fixture = TridentFixture.create(helper, BROKEN_ID);
+        var sequence = fixture.unloadLeftover(helper.startSequence());
+        fixture.change(sequence, "load of the config that is its own parent", () -> {
+            fixture.install("mixinsloop");
+            return AddonReloader.load(fixture.jar());
+        }, result -> {
+            helper.assertFalse(result.success(), "the load succeeded: " + result.messages());
+            helper.assertTrue(result.messages().getLast().contains("trident_loop.mixins.json"), "the failure does not name the config: " + result.messages());
+            helper.assertFalse(Trident.isLoaded(BROKEN_ID), "the addon is loaded after the failed load");
+        });
+
+        fixture.load(sequence, "mixinsfixed");
+        fixture.change(sequence, "hotswap to the config that is its own parent", () -> {
+            fixture.install("mixinsloop");
+            return AddonReloader.hotswap(BROKEN_ID);
+        }, result -> {
+            helper.assertFalse(result.success(), "the hotswap succeeded: " + result.messages());
+            helper.assertTrue(result.messages().stream().noneMatch(message -> message.contains("needs a restart")), "the rollback failed: " + result.messages());
+            helper.assertTrue(AddonReloader.state(BROKEN_ID) == AddonReloader.State.LOADED, "the addon is " + AddonReloader.state(BROKEN_ID));
+        });
+
+        fixture.unload(sequence);
+        fixture.load(sequence, "mixinsfixed");
+        fixture.unload(sequence).thenExecute(fixture::deleteJar).thenSucceed();
+    }
+
+    /**
      * Checks that the fixture addon {@value #FAILED_ID}, whose setup threw when the game started, is off, and that the
      * level that it registered before still exists and keeps the world stable.
      *

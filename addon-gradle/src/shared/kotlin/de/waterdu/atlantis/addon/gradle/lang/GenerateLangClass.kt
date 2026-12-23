@@ -127,6 +127,7 @@ abstract class GenerateLangClass : DefaultTask() {
  * @param className the simple name of the class
  * @param sourceSetName the name of the source set whose lang file to read
  * @return the task
+ * @throws GradleException if the project already has the task, because it applies two plugins that register it
  */
 fun Project.registerLangClass(
     modId: Provider<String>,
@@ -136,6 +137,10 @@ fun Project.registerLangClass(
 ): TaskProvider<GenerateLangClass> {
     val sourceSet = extensions.getByType(SourceSetContainer::class.java).getByName(sourceSetName)
     val taskName = if (sourceSetName == SourceSet.MAIN_SOURCE_SET_NAME) "generateLangClass" else "generate${sourceSetName.replaceFirstChar { it.uppercase() }}LangClass"
+    if (taskName in tasks.names) {
+        throw GradleException("The project already has the task $taskName. Apply the addon plugin (de.waterdu.atlantis.addon) or the lang plugin (de.waterdu.atlantis.lang), not both: the addon plugin writes the lang class too.")
+    }
+
     val resourceDirs = sourceSet.resources.sourceDirectories
     val task = tasks.register(taskName, GenerateLangClass::class.java) {
         group = "atlantis"

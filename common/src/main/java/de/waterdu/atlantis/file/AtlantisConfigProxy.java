@@ -485,7 +485,8 @@ public final class AtlantisConfigProxy {
         }
 
         /**
-         * Reads configs of the mod again from storage, as one load. Unsaved changes in memory can be lost.
+         * Reads configs of the mod again from storage, as one load. Unsaved changes in memory can be lost. Without
+         * classes, it also reads the lang file of the owner, {@code lang.toml}, again.
          *
          * @param classes the configuration classes to read. With none, reads every config of the mod except player
          *     data that is not force loaded.
@@ -500,7 +501,8 @@ public final class AtlantisConfigProxy {
 
         /**
          * @return the files of all configs of the mod that failed to read in the last full read, relative to the config
-         *     directory of the mod, mapped to the error message
+         *     directory of the mod, mapped to the error message. It has {@code lang.toml} if the lang file of the owner
+         *     failed to read.
          * @see Config#readFailures()
          */
         public Map<String, String> readFailures() {

@@ -24,6 +24,7 @@ class AddonSettingsPluginTest {
 
         assertTrue("PROBE : : loom=true moddev=false" in output, "the addon project applies Loom and not ModDevGradle")
         assertTrue("PROBE :addon-runs-neoforge : loom=false moddev=true" in output, "the hidden project applies ModDevGradle and not Loom")
+        assertTrue(Regex("PROBE moddevgradle=\\S*moddev-gradle-2\\.0\\.107\\.jar") in output, "the artifact brings the ModDevGradle version of Atlantis: $output")
         assertTrue("PROBE neoforge=21.1.265" in output, "ModDevGradle has the NeoForge version of the plugin")
     }
 
@@ -177,6 +178,7 @@ class AddonSettingsPluginTest {
             |        println("PROBE " + path + " : loom=" + pluginManager.hasPlugin("fabric-loom") + " moddev=" + pluginManager.hasPlugin("net.neoforged.moddev"))
             |    }
             |    rootProject.findProject(":addon-runs-neoforge")?.let { hidden ->
+            |        println("PROBE moddevgradle=" + NeoForgeExtension::class.java.protectionDomain.codeSource.location)
             |        println("PROBE neoforge=" + hidden.extensions.getByType(NeoForgeExtension::class.java).version)
             |    }
             |}

@@ -1,0 +1,17 @@
+{
+  "id": "trident_leftout",
+  "version": "1.0.0",
+  "name": "Trident Left Out Mixin Config Fixture",
+  "mixins": [
+    "trident_leftout_missing.mixins.json",
+    "trident_leftout_syntax.mixins.json",
+    "trident_leftout_level.mixins.json",
+    "trident_leftout_version.mixins.json",
+    "trident_leftout_child.mixins.json",
+    "trident_leftout_loop.mixins.json",
+    "trident_leftout_loop_end.mixins.json",
+    "trident_leftout_optional.mixins.json",
+    "trident_leftout_orphan.mixins.json",
+    "trident_leftout_good.mixins.json"
+  ]
+}

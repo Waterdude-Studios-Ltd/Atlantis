@@ -4,6 +4,8 @@ import de.waterdu.atlantis.addon.gradle.AddonVersions
 import de.waterdu.atlantis.addon.gradle.remote.ArclightInstaller
 import de.waterdu.atlantis.addon.gradle.remote.Downloads
 import de.waterdu.atlantis.addon.gradle.remote.ManagedInstall
+import de.waterdu.atlantis.addon.gradle.remote.PrivateFiles
+import de.waterdu.atlantis.addon.gradle.remote.RunFiles
 import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
 import org.gradle.api.DefaultTask
@@ -27,9 +29,6 @@ import org.gradle.api.tasks.TaskAction
 import org.gradle.api.tasks.TaskProvider
 import org.gradle.api.tasks.UntrackedTask
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.Path
-import java.nio.file.attribute.PosixFilePermissions
 import java.security.SecureRandom
 import java.util.HexFormat
 
@@ -123,14 +122,14 @@ abstract class PrepareAddonRun : DefaultTask() {
     abstract val addonRuntime: ConfigurableFileCollection
 
     /**
-     * The files that the task downloads into [downloadCache] and installs.
+     * The files that the task downloads into [downloadCache] and installs. It checks the SHA-256 of each one that has one.
      */
     @get:Input
     abstract val downloads: ListProperty<RunDownload>
 
     /**
      * The local files that Gradle properties set in place of downloads, by the name of the property, such as
-     * `addon.pixelmon.jar`.
+     * `addon.pixelmon.jar`. The file of `addon.arclight.jar` replaces the download of [arclight].
      */
     @get:Internal
     abstract val overrides: MapProperty<String, File>
@@ -183,12 +182,14 @@ abstract class PrepareAddonRun : DefaultTask() {
             if (!file.isFile) {
                 throw GradleException("The Gradle property $property names ${file.path}, which does not exist.")
             }
+
+            logger.lifecycle("Using ${file.path} of the Gradle property $property without a check of its SHA-256.")
         }
 
         val cache = downloadCache.get().asFile
         val linkFrom = if (linkFiles.get()) cache else null
         val downloaded = downloads.get().map { download ->
-            download to Downloads.cached(download.url, cache.resolve(download.fileName), overrideProperty = download.overrideProperty)
+            download to fromCache(download.url, download.fileName, download.sha256, download.overrideProperty)
         }
 
         /**
@@ -209,14 +210,16 @@ abstract class PrepareAddonRun : DefaultTask() {
         ManagedInstall.withLock(server) {
             ManagedInstall.install(server, folders, linkFrom)
             server.resolve("eula.txt").writeText("eula=true\n")
-            writeServerProperties(server.resolve(RunFolders.SERVER_PROPERTIES), serverPort.get(), rconPort.get(), serverIp.get())
+            writeServerProperties(server.resolve(RunFolders.SERVER_PROPERTIES), serverPort.get(), rconPort.get(), serverIp.get(), logger::warn)
 
             if (fabricLoaderOverride.get()) {
                 writeFabricLoaderOverride(server.resolve(FABRIC_LOADER_DEPENDENCIES))
             }
 
             arclight.orNull?.let { jar ->
-                ArclightInstaller.seed(Downloads.cached(jar.url, cache.resolve(jar.fileName)), server, jar.loader)
+                val file = overrides.get()[IntegrationArtifacts.ARCLIGHT_JAR_PROPERTY]
+                    ?: fromCache(jar.url, jar.fileName, jar.sha256, IntegrationArtifacts.ARCLIGHT_JAR_PROPERTY)
+                ArclightInstaller.seed(file, server, jar.loader)
             }
         }
 
@@ -227,6 +230,25 @@ abstract class PrepareAddonRun : DefaultTask() {
         }
 
         logger.info("Prepared the cell ${cellId.get()} in ${server.path} and ${client.path}")
+    }
+
+    /**
+     * Gives a file from [downloadCache], and downloads it first if it is missing or has the wrong SHA-256. A file without
+     * an expected SHA-256 gives one log line, because the author chose its version.
+     *
+     * @param url the URL of the file
+     * @param fileName the name of the file in the cache
+     * @param sha256 the expected SHA-256, or `null` if it is not known
+     * @param property the Gradle property that sets a local file in place of the download
+     * @return the file
+     * @throws GradleException if the download fails
+     */
+    private fun fromCache(url: String, fileName: String, sha256: String?, property: String): File {
+        if (sha256 == null) {
+            logger.lifecycle("Using $fileName without a check of its SHA-256, because Atlantis knows only that of its default version.")
+        }
+
+        return Downloads.cached(url, downloadCache.get().asFile.resolve(fileName), sha256 = sha256, overrideProperty = property)
     }
 
     companion object {
@@ -271,7 +293,7 @@ abstract class PrepareAddonRun : DefaultTask() {
             classPathModules: (Side) -> Provider<Set<String>>,
             addonRuntime: Configuration
         ): TaskProvider<PrepareAddonRun> {
-            val pixelmonJar = project.providers.gradleProperty(IntegrationArtifacts.PIXELMON_JAR_PROPERTY).orNull?.let { project.rootDir.resolve(it) }
+            val localJars = IntegrationArtifacts.JAR_PROPERTIES.mapNotNull { property -> localJar(project, property)?.let { property to it } }.toMap()
             val extraMods = runs?.extraModsOf(cell).orEmpty()
             val extraPlugins = runs?.extraPluginsOf(cell).orEmpty()
             IntegrationArtifacts.ownModules(cell, extraMods, versions).forEach { (notation, property) ->
@@ -285,7 +307,7 @@ abstract class PrepareAddonRun : DefaultTask() {
              * @param modules the modules on the run class path of the side, as `group:name`
              * @return the artifacts
              */
-            fun artifactsOf(side: Side, modules: Set<String>) = IntegrationArtifacts.of(cell, side, versions, pixelmonJar, extraMods, extraPlugins, modules)
+            fun artifactsOf(side: Side, modules: Set<String>) = IntegrationArtifacts.of(cell, side, versions, localJars, extraMods, extraPlugins, modules)
 
             val known = Side.entries.associateWith { artifactsOf(it, emptySet()) }
             val downloads = known.flatMap { (side, artifacts) ->
@@ -334,8 +356,10 @@ abstract class PrepareAddonRun : DefaultTask() {
                 fabricLoaderOverride.set(IntegrationArtifacts.needsFabricLoaderOverride(cell))
                 arclight.set(IntegrationArtifacts.arclight(cell, versions))
 
-                if (pixelmonJar != null && cell.integration == Integration.PIXELMON) {
-                    overrides.put(IntegrationArtifacts.PIXELMON_JAR_PROPERTY, pixelmonJar)
+                known.values.flatMap { it.mods + it.plugins }.filterIsInstance<RunArtifact.Local>().forEach { overrides.put(it.property, it.file) }
+
+                if (cell.platform.isArclight) {
+                    localJar(project, IntegrationArtifacts.ARCLIGHT_JAR_PROPERTY)?.let { overrides.put(IntegrationArtifacts.ARCLIGHT_JAR_PROPERTY, it) }
                 }
             }
         }
@@ -346,7 +370,27 @@ abstract class PrepareAddonRun : DefaultTask() {
          * @param project the addon project
          * @return the folder
          */
-        fun downloadCache(project: Project): File = project.gradle.gradleUserHomeDir.resolve(DOWNLOAD_CACHE)
+        fun downloadCache(project: Project): File = project.gradle.gradleUserHomeDir.resolve(RunFiles.CACHE)
+
+        /**
+         * Gives the local file that a Gradle property sets in place of a download.
+         *
+         * @param project the addon project
+         * @param property the name of the Gradle property, whose value is a path relative to the root project
+         * @return the file, or `null` if the property is not set
+         */
+        private fun localJar(project: Project, property: String): File? = project.providers.gradleProperty(property).orNull?.let { project.rootDir.resolve(it) }
+
+        /**
+         * Gives the Arclight server jar that the runs start: the local file of `addon.arclight.jar`, or the file in the
+         * download cache.
+         *
+         * @param project the addon project
+         * @param download the Arclight jar of the cell
+         * @return the jar, which the prepare task downloads if it is in the cache and missing
+         */
+        fun arclightJar(project: Project, download: ArclightDownload): File =
+            localJar(project, IntegrationArtifacts.ARCLIGHT_JAR_PROPERTY) ?: downloadCache(project).resolve(download.fileName)
 
         /**
          * Writes the first-run options into the `options.txt` of a client folder: [ALWAYS_OPTIONS], and the keys of
@@ -365,14 +409,16 @@ abstract class PrepareAddonRun : DefaultTask() {
 
         /**
          * Sets the server keys of the cell in a `server.properties`, and keeps its other lines and its RCON password.
-         * On a POSIX file system, only the owner can read and write the file, because it holds the RCON password.
+         * On a drive with POSIX permissions, only the owner can read and write the file, because it holds the RCON
+         * password.
          *
          * @param file the file
          * @param port the server port
          * @param rconPort the RCON port
          * @param serverIp the `server-ip` of the server, or an empty string to bind all addresses
+         * @param warn gets a warning if the permissions of the file cannot be set
          */
-        internal fun writeServerProperties(file: File, port: Int, rconPort: Int, serverIp: String = RunNetwork.LOOPBACK) {
+        internal fun writeServerProperties(file: File, port: Int, rconPort: Int, serverIp: String, warn: (String) -> Unit) {
             val existing = if (file.isFile) file.readLines() else emptyList()
             val password = existing.firstOrNull { it.substringBefore('=').trim() == RunTarget.RCON_PASSWORD }
                 ?.substringAfter('=')?.trim()?.takeIf { it.isNotEmpty() } ?: generatePassword()
@@ -385,26 +431,8 @@ abstract class PrepareAddonRun : DefaultTask() {
                 RunTarget.RCON_PASSWORD to password
             )
             file.parentFile.mkdirs()
-            ownerOnly(file.toPath())
+            PrivateFiles.ownerOnly(file.toPath(), warn)
             file.writeText(merge(existing, values, '=').joinToString("\n", postfix = "\n"))
-        }
-
-        /**
-         * Makes a file that only its owner can read and write, or limits an existing file to its owner, before the
-         * file gets a secret. It does nothing on a file system without POSIX permissions.
-         *
-         * @param path the file
-         */
-        private fun ownerOnly(path: Path) {
-            if (!path.fileSystem.supportedFileAttributeViews().contains("posix")) {
-                return
-            }
-
-            if (Files.exists(path)) {
-                Files.setPosixFilePermissions(path, OWNER_ONLY)
-            } else {
-                Files.createFile(path, PosixFilePermissions.asFileAttribute(OWNER_ONLY))
-            }
         }
 
         /**
@@ -459,7 +487,7 @@ abstract class PrepareAddonRun : DefaultTask() {
          * @return the downloads
          */
         private fun List<RunArtifact>.downloads(side: Side, folder: String): List<RunDownload> =
-            filterIsInstance<RunArtifact.Download>().map { RunDownload(it.url, it.fileName, side, folder, it.overrideProperty) }
+            filterIsInstance<RunArtifact.Download>().map { RunDownload(it.url, it.fileName, side, folder, it.overrideProperty, it.sha256) }
 
         /**
          * Gives the dependency of an artifact that Gradle resolves.
@@ -505,8 +533,6 @@ abstract class PrepareAddonRun : DefaultTask() {
         private const val PLUGINS = "plugins"
         private const val TRIDENT = "config/atlantis/trident"
         private const val FABRIC_LOADER_DEPENDENCIES = "config/fabric_loader_dependencies.json"
-        private const val DOWNLOAD_CACHE = "caches/atlantis/addon-runs"
-        private val OWNER_ONLY = PosixFilePermissions.fromString("rw-------")
         private const val PASSWORD_BYTES = 16
     }
 }

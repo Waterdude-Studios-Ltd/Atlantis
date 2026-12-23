@@ -359,8 +359,8 @@ Workflow:
    `--force`. `--cell <cell>`, such as `--cell neoforge-pixelmon`, sends to the server of another cell. If a selected
    cell loads the jar, `addonReload` always builds the jar.
 4. To stop the server, run `./gradlew addonStop`. It sends `stop` over RCON to the server of the active cell (or of
-   `--cell <cell>`) and waits until the server has saved and closed. `--all` stops each running server of the addon. If you cancel a Gradle run, Gradle ends the game
-   JVM, and a Fabric server does not save its world.
+   `--cell <cell>`) and waits until the server has saved and closed. `--all` stops each running server of the addon. If
+   you cancel a Gradle run, Gradle ends the game JVM, and a Fabric server does not save its world.
 
 With more than one selected cell and no active cell, `addonReload` and `addonStop` fail and ask for `--cell`.
 

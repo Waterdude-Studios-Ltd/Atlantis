@@ -110,14 +110,18 @@ object LangClassWriter {
     }
 
     /**
-     * Makes the Javadoc lines of a text: its default, and its placeholders if it has any. An empty default is written
-     * as words, as Javadoc warns about an empty `code` tag.
+     * Makes the Javadoc lines of a text: its default, and its placeholders if it has any. A default without a visible
+     * character is written as words, as Javadoc warns about an empty `code` tag.
      *
      * @param text the text
      * @return the lines, without the comment marks
      */
     private fun entryJavadoc(text: LangText): List<String> {
-        val default = if (text.message.isEmpty()) "Default: an empty text." else "Default: <code>${javadocText(text.message)}</code>"
+        val default = when {
+            text.message.isEmpty() -> "Default: an empty text."
+            text.message.isBlank() -> "Default: a text of only white space."
+            else -> "Default: <code>${javadocText(text.message)}</code>"
+        }
         val lines = mutableListOf(default)
         val placeholders = listOfNotNull(text.message, text.article, text.plural)
             .flatMap { part -> PLACEHOLDER.findAll(part).map { it.groupValues[1] } }
@@ -185,8 +189,9 @@ object LangClassWriter {
 
     /**
      * Makes text safe to show in a Javadoc comment. `&`, `<`, `>`, `@`, `{`, `}` and backslashes become HTML entities,
-     * as does the `/` of `*&#47;`. A control character is shown as its Java escape, and every other character outside
-     * ASCII becomes the entity of its code point.
+     * as does the `/` of `*&#47;`. A control character, also one from U+0080 to U+009F, and a surrogate without its pair
+     * are shown as their Java escape, because Javadoc refuses their entities. Every other character outside ASCII
+     * becomes the entity of its code point.
      *
      * @param value the text
      * @return the safe text
@@ -202,7 +207,7 @@ object LangClassWriter {
                 code == '{'.code -> out.append("&#123;")
                 code == '}'.code -> out.append("&#125;")
                 code == '\\'.code -> out.append("&#92;")
-                code < 0x20 || code == 0x7F -> out.append(literal(Character.toString(code)).removeSurrounding("\"").replace("\\", "&#92;"))
+                code < 0x20 || code in 0x7F..0x9F || code in 0xD800..0xDFFF -> out.append(literal(Character.toString(code)).removeSurrounding("\"").replace("\\", "&#92;"))
                 code > 0x7F -> out.append("&#").append(code).append(';')
                 else -> out.appendCodePoint(code)
             }

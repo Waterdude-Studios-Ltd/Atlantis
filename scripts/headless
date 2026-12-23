@@ -1,14 +1,20 @@
 #!/bin/sh
-# Run ./gradlew with the given arguments in the headless container, on a copy of the working tree in a named volume,
-# and copy build/join-checks/ of this run back to the host. A run that makes none removes the host copy. Exit with the exit code of Gradle. The container runs as linux/amd64
-# (emulated on Apple silicon), because only amd64 has the LWJGL natives of every client; set HEADLESS_PLATFORM to
-# linux/arm64 for a faster run of Fabric and server-only work.
+# Run ./gradlew with the given arguments in the headless container, on a copy of the working tree in a named volume.
+# Then copy build/join-checks/ of this run back to the host. A run that makes none removes the host copy.
+# Exit with the exit code of Gradle.
+#
+# The container runs as linux/amd64 (emulated on Apple silicon), because only amd64 has the LWJGL natives of every
+# client. Set HEADLESS_PLATFORM to linux/arm64 for a faster run of Fabric and server-only work.
+#
+# Only one run at a time can use the volumes, so a second one stops with a message. The lock is on an open file, which the
+# script and its docker commands hold, so it ends with them, also after a kill.
 set -u
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 min_gib=${HEADLESS_MIN_MEMORY_GIB:-8}
 platform=${HEADLESS_PLATFORM:-linux/amd64}
 src_volume=atlantis-headless-src
+lock_file=/tmp/atlantis-headless-$(id -u).lock
 gradle_volume=atlantis-headless-gradle
 name=atlantis-headless-$$
 current=
@@ -18,6 +24,13 @@ on_signal() {
     interrupted=1
     if [ -n "$current" ]; then
         docker kill "$current" >/dev/null 2>&1 || true
+    fi
+}
+
+stop_if_interrupted() {
+    if [ "$interrupted" -eq 1 ]; then
+        echo "headless: stopped" >&2
+        exit 130
     fi
 }
 
@@ -44,7 +57,7 @@ run_container() {
 
 copy_join_checks() {
     copy=$name-copy
-    if ! docker create --name "$copy" -v "$src_volume:/src" "$image" true >/dev/null; then
+    if ! docker create --name "$copy" --label atlantis-headless -v "$src_volume:/src" "$image" true >/dev/null; then
         rm -rf "$root/build/join-checks"
         echo "headless: cannot read the volume $src_volume, so the host has no build/join-checks/ of this run" >&2
         return 0
@@ -63,15 +76,31 @@ copy_join_checks() {
     fi
 
     rm -rf "$root/build/join-checks"
-    if docker cp "$copy:/src/build/join-checks" "$staging/" >/dev/null 2>&1 && [ -d "$staging/join-checks" ]; then
+    if copy_error=$(docker cp "$copy:/src/build/join-checks" "$staging/" 2>&1 >/dev/null) && [ -d "$staging/join-checks" ]; then
         mv "$staging/join-checks" "$root/build/join-checks"
         echo "headless: copied build/join-checks/ to the host"
     else
-        echo "headless: this run made no build/join-checks/, so the host has none"
+        case $copy_error in
+            '' | *'Could not find the file'* | *'No such container:path'*)
+                echo "headless: this run made no build/join-checks/, so the host has none"
+                ;;
+            *)
+                echo "headless: the copy of build/join-checks/ to the host failed, so the host has none: $copy_error" >&2
+                ;;
+        esac
     fi
 
     rm -rf "$staging"
     docker rm -f "$copy" >/dev/null 2>&1 || true
+}
+
+lock_volumes() {
+    exec 9>>"$lock_file"
+    if command -v flock >/dev/null 2>&1; then
+        flock -n 9
+    else
+        perl -e 'use Fcntl ":flock"; open(my $lock, ">>&=", 9) or die "headless: $!\n"; exit(flock($lock, LOCK_EX | LOCK_NB) ? 0 : 1)'
+    fi
 }
 
 trap on_signal INT TERM HUP
@@ -96,7 +125,32 @@ if ! docker info >/dev/null 2>&1; then
     exit 1
 fi
 
+lock_volumes
+locked=$?
+running=$(docker ps -q --filter label=atlantis-headless)
+if [ -n "$running" ]; then
+    echo "headless: another run uses the volumes. Wait for it, or stop its container with: docker rm -f" $running >&2
+    exit 1
+fi
+
+if [ "$locked" -ne 0 ]; then
+    echo "headless: another run prepares its image or its volumes, or $lock_file cannot be locked. Wait for the run, then try again." >&2
+    exit 1
+fi
+
+left=$(docker ps -aq --filter label=atlantis-headless --filter status=created)
+if [ -n "$left" ]; then
+    docker rm $left >/dev/null 2>&1 || true
+fi
+
 mem_bytes=$(docker info --format '{{.MemTotal}}')
+case $mem_bytes in
+    '' | *[!0-9]*)
+        echo "headless: Docker gives no memory size of its host, but '$mem_bytes'" >&2
+        exit 1
+        ;;
+esac
+
 mem_gib=$(((mem_bytes + 536870912) / 1073741824))
 if [ "$mem_gib" -lt "$min_gib" ]; then
     echo "headless: the Docker host has $mem_gib GiB of memory, but at least $min_gib GiB is necessary." >&2
@@ -120,6 +174,8 @@ if [ "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image" 2>/de
     docker build -t "$image" "$root/docker/headless" || exit 1
 fi
 
+stop_if_interrupted
+
 echo "headless: copying the working tree to the volume $src_volume"
 run_container "$name-sync" \
     --mount "type=bind,source=$root,target=/host,readonly" \
@@ -140,6 +196,8 @@ if [ "$sync_status" -ne 0 ]; then
     exit "$sync_status"
 fi
 
+stop_if_interrupted
+
 run_container "$name-clean" \
     -v "$src_volume:/src" \
     --entrypoint rm \
@@ -151,6 +209,8 @@ if [ "$clean_status" -ne 0 ]; then
     exit "$clean_status"
 fi
 
+stop_if_interrupted
+
 run_container "$name" \
     --ulimit core=0 \
     -v "$src_volume:/src" \
@@ -161,9 +221,5 @@ gradle_status=$?
 
 copy_join_checks
 
-if [ "$interrupted" -eq 1 ]; then
-    echo "headless: stopped" >&2
-    exit 130
-fi
-
+stop_if_interrupted
 exit "$gradle_status"

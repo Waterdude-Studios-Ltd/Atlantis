@@ -29,6 +29,18 @@ data class RunNetwork(val basePort: Int, val serverIp: String) : Serializable {
         get() = hostOf(serverIp)
 
     /**
+     * Gives the address of the server of a cell for a quick play of its client, `host:port`. An IPv6 address is in
+     * brackets, because Minecraft takes the text after the first colon as the port otherwise.
+     *
+     * @param cell the cell
+     * @return the address, such as `127.0.0.1:25610` or `[fd00::1]:25610`
+     */
+    fun quickPlayAddress(cell: Cell): String {
+        val host = if (':' in clientHost && !clientHost.startsWith('[')) "[$clientHost]" else clientHost
+        return "$host:${serverPort(cell)}"
+    }
+
+    /**
      * Gives the server port of a cell, `basePort + 10 × p + 2 × i`.
      *
      * @param cell the cell

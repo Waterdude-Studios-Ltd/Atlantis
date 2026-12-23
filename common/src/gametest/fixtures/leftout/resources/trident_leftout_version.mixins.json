@@ -1,0 +1,6 @@
+{
+  "required": true,
+  "minVersion": "99.0",
+  "package": "de.waterdu.tridentleftout.mixin",
+  "mixins": []
+}

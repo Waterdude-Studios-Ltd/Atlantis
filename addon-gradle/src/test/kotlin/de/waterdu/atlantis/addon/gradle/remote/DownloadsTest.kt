@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
@@ -104,6 +105,53 @@ class DownloadsTest {
     }
 
     /**
+     * Checks that a URL that is not valid, for example because of a space in a version, fails with the URL and the
+     * override property, and leaves no part file.
+     */
+    @Test
+    fun aUrlThatIsNotValidNamesTheProperty() {
+        val target = dir.resolve("Vault.jar")
+        listOf("https://example.com/1.7 .3/Vault.jar", "Vault.jar").forEach { url ->
+            val failure = assertThrows(GradleException::class.java) { Downloads.fetch(url, target, overrideProperty = "addon.arclight.jar") }
+            assertTrue(failure.message.orEmpty().startsWith("Could not download $url: the URL is not valid, "), failure.message)
+            assertTrue("addon.arclight.jar" in failure.message.orEmpty(), failure.message)
+            assertEquals(emptyList<String>(), dir.list()?.toList())
+        }
+    }
+
+    /**
+     * Checks that a cache folder that cannot be written fails with the URL of the download.
+     */
+    @Test
+    fun aCacheThatCannotBeWrittenNamesTheUrl() {
+        val cache = dir.resolve("cache").apply { mkdirs() }
+        assumeTrue(cache.setWritable(false) && !cache.canWrite(), "the folder can be made read-only")
+        try {
+            val failure = assertThrows(GradleException::class.java) { Downloads.fetch("http://127.0.0.1:1/Vault.jar", cache.resolve("Vault.jar")) }
+            assertTrue("Could not download http://127.0.0.1:1/Vault.jar" in failure.message.orEmpty(), failure.message)
+        } finally {
+            cache.setWritable(true)
+        }
+    }
+
+    /**
+     * Checks that a download deletes the part files of its own file that are older than a day, and no other file.
+     */
+    @Test
+    fun oldPartFilesAreDeleted() {
+        val old = dir.resolve("Pixelmon.jar.1.part").apply { writeText("old") }
+        val recent = dir.resolve("Pixelmon.jar.2.part").apply { writeText("recent") }
+        val other = dir.resolve("Vault.jar.3.part").apply { writeText("other") }
+        listOf(old, other).forEach { it.setLastModified(System.currentTimeMillis() - 25 * 60 * 60 * 1_000L) }
+
+        serve(listOf(Response(200, jarBytes()))) { url -> Downloads.fetch(url, dir.resolve("Pixelmon.jar")) }
+
+        assertFalse(old.exists(), "the part file of a killed build is deleted")
+        assertTrue(recent.isFile, "a download that can still run keeps its part file")
+        assertTrue(other.isFile, "the part file of another download stays")
+    }
+
+    /**
      * Checks that a file in the cache is used without a connection, and that a cached file with a wrong SHA-1 is
      * downloaded again.
      */
@@ -119,6 +167,101 @@ class DownloadsTest {
             assertArrayEquals(body, target.readBytes())
         }
     }
+
+    /**
+     * Checks that a download with the wrong SHA-256 is tried once more, and that a second wrong file fails with both
+     * hashes and the override property, and leaves no file.
+     */
+    @Test
+    fun aWrongSha256IsDownloadedOnceMore() {
+        val body = jarBytes()
+        val wrong = jarBytes("wrong.txt")
+        val expected = sha256(body)
+        val target = dir.resolve("Pixelmon.jar")
+
+        serve(listOf(Response(200, wrong), Response(200, body))) { url ->
+            assertArrayEquals(body, Downloads.cached(url, target, sha256 = expected).readBytes())
+        }
+
+        target.delete()
+        serve(listOf(Response(200, wrong), Response(200, wrong))) { url ->
+            val failure = assertThrows(GradleException::class.java) { Downloads.cached(url, target, sha256 = expected, overrideProperty = "addon.pixelmon.jar") }
+            listOf(url, "is not the expected one", expected, sha256(wrong), "updateRunChecksums", "addon.pixelmon.jar").forEach { assertTrue(it in failure.message.orEmpty(), failure.message) }
+            assertFalse("tries again" in failure.message.orEmpty(), failure.message)
+            assertFalse(target.exists())
+        }
+    }
+
+    /**
+     * Checks that a cached file with the wrong SHA-256 is deleted and downloaded once, that other files of the cache
+     * stay, and that a failure of that one download leaves no file.
+     */
+    @Test
+    fun aWrongCachedFileIsReplaced() {
+        val body = jarBytes()
+        val target = dir.resolve("Vault.jar").apply { writeBytes(jarBytes("wrong.txt")) }
+        val other = dir.resolve("Pixelmon.jar").apply { writeText("other") }
+
+        serve(listOf(Response(200, body))) { url -> Downloads.cached(url, target, sha256 = sha256(body)) }
+        assertArrayEquals(body, target.readBytes())
+
+        target.writeText("damaged")
+        serve(listOf(Response(200, jarBytes("wrong.txt")), Response(200, body))) { url ->
+            assertThrows(GradleException::class.java) { Downloads.cached(url, target, sha256 = sha256(body)) }
+        }
+        assertFalse(target.exists(), "the damaged file is deleted, and the wrong download is not used")
+        assertTrue(other.isFile)
+    }
+
+    /**
+     * Checks that a cached file is hashed again only if its size, its time stamp or the expected hash changed since the
+     * last check.
+     */
+    @Test
+    fun aCheckedFileIsNotHashedAgain() {
+        val body = jarBytes()
+        val target = dir.resolve("Pixelmon.jar").apply { writeBytes(body) }
+        val noServer = "http://127.0.0.1:1/Pixelmon.jar"
+        Downloads.cached(noServer, target, sha256 = sha256(body))
+        val checked = target.lastModified()
+
+        target.writeBytes(ByteArray(body.size))
+        target.setLastModified(checked)
+        assertEquals(target, Downloads.cached(noServer, target, sha256 = sha256(body)), "the size and the time stamp are those of the last check")
+
+        val other = sha256(jarBytes("other.txt"))
+        assertThrows(GradleException::class.java) { Downloads.cached(noServer, target, sha256 = other) }
+
+        target.writeBytes(ByteArray(body.size))
+        target.setLastModified(checked + 10_000)
+        assertThrows(GradleException::class.java) { Downloads.cached(noServer, target, sha256 = sha256(body)) }
+    }
+
+    /**
+     * Checks that a correct file in a cache that cannot be written is used, although its record cannot be written.
+     */
+    @Test
+    fun aRecordThatCannotBeWrittenIsLeftOut() {
+        val body = jarBytes()
+        val expected = sha256(body)
+        val cache = dir.resolve("cache").apply { mkdirs() }
+        val target = cache.resolve("Vault.jar").apply { writeBytes(body) }
+        assumeTrue(cache.setWritable(false) && !cache.canWrite(), "the folder can be made read-only")
+        try {
+            assertEquals(target, Downloads.cached("http://127.0.0.1:1/Vault.jar", target, sha256 = expected))
+            assertEquals(listOf("Vault.jar"), cache.list()?.toList())
+        } finally {
+            cache.setWritable(true)
+        }
+    }
+
+    /**
+     * Gives the SHA-256 of bytes.
+     *
+     * @param bytes the bytes
+     * @return the SHA-256
+     */
+    private fun sha256(bytes: ByteArray): String = Downloads.sha256(dir.resolve("hashed.bin").apply { writeBytes(bytes) })
 
     /**
      * Runs a test against a local HTTP server that sends the given responses, one for each connection.

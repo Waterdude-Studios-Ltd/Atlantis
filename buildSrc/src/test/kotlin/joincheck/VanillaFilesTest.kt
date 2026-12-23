@@ -193,6 +193,36 @@ class VanillaFilesTest {
         assertEquals(AssetCounts(0, 1, 0), VanillaFiles.downloadAssets(index, File(dir, "assets-copy"), base, reuse))
     }
 
+    /** Checks that an asset with another content than its hash fails with the error of the download itself. */
+    @Test
+    fun aWrongAssetGivesTheErrorOfTheDownload() {
+        val hash = "0000000000000000000000000000000000000000"
+        val assetsBase = File(dir, "remote-assets")
+        File(assetsBase, "00/$hash").apply { parentFile.mkdirs(); writeText("asset") }
+        val index = File(dir, "index.json").apply { writeText(JsonOutput.toJson(mapOf("objects" to mapOf("a" to mapOf("hash" to hash, "size" to 5))))) }
+
+        val error = assertThrows(GradleException::class.java) {
+            VanillaFiles.downloadAssets(index, File(dir, "assets"), assetsBase.toURI().toString().trimEnd('/'), null)
+        }
+        assertTrue(error.message!!.startsWith("SHA-1 mismatch"), error.message)
+    }
+
+    /** Checks that a library whose SHA-1 is not in the metadata needs no connection once it is in the cache. */
+    @Test
+    fun aLibraryWithoutAHashIsCachedWithItsHash() {
+        val remote = File(dir, "remote.jar").apply { writeText("natives") }
+        val hash = File(dir, "remote.jar.sha1").apply { writeText("${VanillaFiles.sha1(remote)}  remote.jar\n") }
+        val library = LibraryFile("org.lwjgl:lwjgl", remote.toURI().toString(), "org/lwjgl/lwjgl.jar", null)
+        val cache = File(dir, "cache")
+
+        val file = VanillaFiles.downloadLibrary(library, cache)
+        remote.delete()
+        hash.delete()
+
+        assertEquals(file, VanillaFiles.downloadLibrary(library, cache))
+        assertEquals("natives", file.readText())
+    }
+
     /** Checks that each connection of a download has a connect and a read timeout. */
     @Test
     fun downloadsHaveTimeouts() {

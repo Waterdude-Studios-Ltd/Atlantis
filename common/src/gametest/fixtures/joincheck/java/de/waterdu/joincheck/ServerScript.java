@@ -38,6 +38,7 @@ import net.minecraft.world.level.dimension.BuiltinDimensionTypes;
 import org.jspecify.annotations.Nullable;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.UUID;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ScheduledFuture;
@@ -217,7 +218,16 @@ final class ServerScript {
 
         if (this.millisSinceLogIn() >= this.properties.holdMillis()) {
             this.cancelPoll();
-            this.verdict.record(Steps.HANDSHAKE, false, "After " + this.properties.holdSeconds() + " s the client info is " + ServerScript.describe(info) + ", and the client cannot get frames");
+            var reasons = new ArrayList<String>();
+            if (!info.hasAddon(JoinCheck.ID)) {
+                reasons.add("the client does not have the addon");
+            }
+
+            if (!Frames.canSend(player.connection)) {
+                reasons.add("the client cannot get frames");
+            }
+
+            this.verdict.record(Steps.HANDSHAKE, false, "After " + this.properties.holdSeconds() + " s " + String.join(" and ", reasons) + ". The client info is " + ServerScript.describe(info));
         }
     }
 

@@ -5,7 +5,9 @@ plugins {
     kotlin("jvm") version "2.2.0"
 }
 
-val loomVersion: String = Properties().apply { file("../gradle.properties").reader().use { load(it) } }.getProperty("build.loom")
+val atlantis = Properties().apply { file("../gradle.properties").reader().use { load(it) } }
+val loomVersion: String = atlantis.getProperty("build.loom")
+val moddevgradleVersion: String = atlantis.getProperty("build.moddevgradle")
 
 repositories {
     mavenCentral()
@@ -19,7 +21,7 @@ repositories {
 dependencies {
     implementation("dev.kikugie:stonecutter:0.7")
     implementation("net.fabricmc:fabric-loom:$loomVersion")
-    implementation("net.neoforged.moddev:net.neoforged.moddev.gradle.plugin:2.0.107")
+    implementation("net.neoforged.moddev:net.neoforged.moddev.gradle.plugin:$moddevgradleVersion")
     implementation("org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.20-Beta1")
     implementation("com.github.mwiede:jsch:0.2.16")
     implementation("org.ow2.asm:asm-tree:9.8")

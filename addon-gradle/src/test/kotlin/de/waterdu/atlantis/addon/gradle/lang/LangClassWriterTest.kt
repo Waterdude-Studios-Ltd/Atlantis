@@ -1,6 +1,7 @@
 package de.waterdu.atlantis.addon.gradle.lang
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -80,7 +81,20 @@ class LangClassWriterTest {
     }
 
     /**
-     * Checks that the generated source compiles as ASCII, with every lint and Javadoc check, against stubs of the
+     * Checks that characters whose entities Javadoc refuses, and a text of only spaces, are written in another way.
+     */
+    @Test
+    fun javadocGetsNoRefusedEntities() {
+        val java = write(withPrefixes("wrong = \"a\u0082b\"\nspaces = \"  \""))
+
+        assertTrue(java.contains("Default: <code>a&#92;u0082b</code>"), java)
+        assertTrue(java.contains("Default: a text of only white space."), java)
+        assertFalse(java.contains("&#130;"), java)
+    }
+
+    /**
+     * Checks that the generated source compiles as ASCII, with every lint and Javadoc check, and that the
+     * Javadoc tool takes it, against stubs of the
      * Atlantis classes that it uses. A group named like a `java.lang` class shows that the qualified names hold.
      */
     @Test
@@ -90,6 +104,8 @@ class LangClassWriterTest {
             top = "Top %player%"
             path = 'C:\users\unknown'
             empty = ""
+            spaces = "  "
+            wrong = "a\u0082b"
             lines = ""${'"'}
             one
             two${"\t"}tab""${'"'}
@@ -122,6 +138,10 @@ class LangClassWriterTest {
 
         assertEquals(0, status, output.toString())
         assertTrue(Files.isRegularFile(classes.resolve("de/waterdu/test/Strings\$String.class")))
+
+        val javadoc = ByteArrayOutputStream()
+        val javadocStatus = ToolProvider.getSystemDocumentationTool().run(null, javadoc, javadoc, "-encoding", "US-ASCII", "-Xdoclint:all,-missing", "-quiet", "-d", directory.resolve("javadoc").toString(), *files.toTypedArray())
+        assertEquals(0, javadocStatus, javadoc.toString())
         assertTrue(Files.isRegularFile(classes.resolve("de/waterdu/test/Strings\$Menu\$Buttons\$Close.class")))
     }
 

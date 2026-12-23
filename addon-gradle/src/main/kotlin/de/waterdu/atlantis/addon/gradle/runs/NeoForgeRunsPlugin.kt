@@ -326,7 +326,7 @@ class NeoForgeRunsPlugin : Plugin<Project> {
             systemProperties.put(HotswapArguments.DEV_PROPERTY, devAddon)
             systemProperties.put(HotswapArguments.WATCH_PROPERTY, "false")
             programArgument(QUICK_PLAY)
-            programArgument("${network.clientHost}:${network.serverPort(cell)}")
+            programArgument(network.quickPlayAddress(cell))
             taskBefore(addonProject.tasks.named(RunNames.prepareTask(cell)))
         }
     }

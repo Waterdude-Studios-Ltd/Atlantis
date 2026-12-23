@@ -191,6 +191,8 @@ public final class LangFile {
             entries.put(path, Message.of(string));
         } else if (value instanceof UnmodifiableConfig table && isMessage(table)) {
             entries.put(path, toMessage(table));
+        } else if (value instanceof UnmodifiableConfig table && !table.isEmpty() && MESSAGE_KEYS.containsAll(table.valueMap().keySet())) {
+            problems.add(brokenMessage(path, table));
         } else if (value instanceof UnmodifiableConfig group) {
             readGroup(path, group, entries, problems);
         } else {
@@ -242,6 +244,25 @@ public final class LangFile {
     }
 
     /**
+     * Describes a table that was skipped, although its keys are only those of a text: a value is not a string, or there
+     * is no {@code message}.
+     *
+     * @param path the path of the table
+     * @param table the table
+     * @return the problem line
+     */
+    private static String brokenMessage(String path, UnmodifiableConfig table) {
+        for (var entry : table.entrySet()) {
+            Object value = entry.getRawValue();
+            if (!(value instanceof String)) {
+                return "Skipped " + path + ": its " + entry.getKey() + " is " + describe(value) + ", not a string.";
+            }
+        }
+
+        return "Skipped " + path + ": it has no message.";
+    }
+
+    /**
      * Makes a message from a table that {@link #isMessage(UnmodifiableConfig)} accepts.
      *
      * @param table the table
@@ -276,7 +297,7 @@ public final class LangFile {
      * @return the problem line
      */
     private static String invalidKey(String path) {
-        return "Skipped " + path + ": a key must be lowercase letters, digits and underscores, and start with a letter.";
+        return "Skipped \"" + path + "\": a key must be lowercase letters, digits and underscores, and start with a letter.";
     }
 
     /**
@@ -305,11 +326,12 @@ public final class LangFile {
         /**
          * Creates the exception.
          *
-         * @param line the line of the file at which the error was found, starting at 1
+         * @param line the line of the file at which the parser stopped, starting at 1. The error can be earlier: for
+         *     a string that is not closed, it is the last line.
          * @param cause the error of the TOML parser
          */
         private ParseException(int line, RuntimeException cause) {
-            super("Line " + line + ": " + cause.getMessage(), cause);
+            super("At or before line " + line + ": " + cause.getMessage(), cause);
         }
     }
 

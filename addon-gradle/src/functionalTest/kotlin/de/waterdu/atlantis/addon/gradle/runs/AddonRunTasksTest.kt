@@ -51,7 +51,7 @@ class AddonRunTasksTest {
         }
 
         val output = build.runAgain("addonStop").output
-        assertTrue("Nothing to stop: the server of the cell Arclight Fabric, None is not running." in output, "a stop without a server passes: $output")
+        assertTrue("Nothing to stop: the server of the cell Arclight Fabric, None does not answer over RCON, so it is not running, or its RCON is off." in output, "a stop without a server passes: $output")
     }
 
     /**
@@ -324,12 +324,40 @@ class AddonRunTasksTest {
     }
 
     private companion object {
+
+        /**
+         * The ID of the first cell of the builds.
+         */
         const val FABRIC = "fabric-none"
+
+        /**
+         * The ID of the second cell of the builds.
+         */
         const val ARCLIGHT = "arclight-fabric-none"
+
+        /**
+         * The `server.properties` of the first cell, by its path in the build.
+         */
         const val FABRIC_PROPERTIES = "run/$FABRIC/server/server.properties"
+
+        /**
+         * The `server.properties` of the second cell, by its path in the build.
+         */
         const val ARCLIGHT_PROPERTIES = "run/$ARCLIGHT/server/server.properties"
+
+        /**
+         * The file that names the active cell, by its path in the build.
+         */
         const val ACTIVE_RUN = "build/addon/active-run"
+
+        /**
+         * The error of a task that finds several cells and no active one.
+         */
         const val NO_ACTIVE_CELL = "No cell is active, and several are selected. Name one with --cell: fabric-none, arclight-fabric-none."
+
+        /**
+         * The imports of the cell model for `settings.gradle.kts`.
+         */
         const val IMPORTS = """
             import de.waterdu.atlantis.addon.gradle.runs.Integration
             import de.waterdu.atlantis.addon.gradle.runs.Platform

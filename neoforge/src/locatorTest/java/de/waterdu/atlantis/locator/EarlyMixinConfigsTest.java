@@ -23,8 +23,11 @@ import org.spongepowered.asm.mixin.MixinEnvironment.CompatibilityLevel;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
@@ -41,6 +44,9 @@ import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -68,10 +74,11 @@ class EarlyMixinConfigsTest {
     Path mods;
 
     /**
-     * Clears the system properties that the tests set.
+     * Clears the system properties that the tests set, and closes the early folders that they opened.
      */
     @AfterEach
-    void clearProperties() {
+    void reset() throws IOException {
+        EarlyMixinConfigs.resetForTesting();
         System.clearProperty(AddonJarLocator.MODS_PROPERTY);
         System.clearProperty(AddonFolders.DEV_PROPERTY);
     }
@@ -110,6 +117,96 @@ class EarlyMixinConfigsTest {
         assertThat(addon).isNotNull();
         assertThat(addon.id()).isEqualTo("dev");
         assertThat(addon.configs()).containsOnlyKeys("dev.mixins.json");
+    }
+
+    /**
+     * Checks that the {@code addon.json} and the configs of a dev addon are also read from a jar among its paths.
+     */
+    @Test
+    void readsADevAddonWithAJarAmongItsPaths() throws IOException {
+        var classes = Files.createDirectories(this.config.resolve("dev/classes"));
+        var jar = jar(this.config.resolve("dev"), "resources.jar", Map.of("addon.json", addon("dev", "dev.mixins.json"), "dev.mixins.json", CONFIG));
+
+        var addon = EarlyMixinConfigs.read(List.of(classes, jar));
+
+        assertThat(addon).isNotNull();
+        assertThat(addon.id()).isEqualTo("dev");
+        assertThat(addon.configs()).containsOnlyKeys("dev.mixins.json");
+    }
+
+    /**
+     * Checks that a config whose name leaves the folder of the addon, or is no valid path, is left out with a warning
+     * that gives this reason.
+     */
+    @Test
+    void anUnsafeConfigNameIsLeftOut() throws IOException {
+        var jar = jar(this.tridentFolder(), "c.jar", Map.of("addon.json", addon("c", "../c.mixins.json", "c\\u0000.mixins.json")));
+
+        try (var log = LogCapture.open()) {
+            var addon = EarlyMixinConfigs.read(List.of(jar));
+
+            assertThat(addon).isNotNull();
+            assertThat(addon.configs()).isEmpty();
+            assertThat(log.messages(Level.WARN)).hasSize(2).allSatisfy(message -> assertThat(message).endsWith("because its name is not a safe path"));
+        }
+    }
+
+    /**
+     * Checks that nothing is registered if FML does not add the early folder.
+     */
+    @Test
+    void nothingIsRegisteredIfFmlDoesNotAddTheFolder() throws IOException {
+        jar(this.tridentFolder(), "a.jar", Map.of("addon.json", addon("a", "a.mixins.json"), "a.mixins.json", CONFIG));
+        var configs = new LinkedHashMap<String, String>();
+
+        try (var log = LogCapture.open()) {
+            assertThat(EarlyMixinConfigs.register(this.config, this.mods, Map.of(), MIXIN, folder -> false, configs::put)).isEmpty();
+            assertThat(log.messages(Level.WARN)).singleElement().asString().startsWith("FML did not add ");
+        }
+
+        assertThat(configs).isEmpty();
+    }
+
+    /**
+     * Checks that nothing is registered if the early folder cannot be written, here because a file is in its place.
+     */
+    @Test
+    void nothingIsRegisteredIfTheFolderCannotBeWritten() throws IOException {
+        jar(this.tridentFolder(), "a.jar", Map.of("addon.json", addon("a", "a.mixins.json"), "a.mixins.json", CONFIG));
+        var early = this.config.resolve(EarlyMixinConfigs.EARLY);
+        Files.createDirectories(early.getParent());
+        Files.createFile(early);
+        var calls = new Calls();
+
+        try (var log = LogCapture.open()) {
+            assertThat(calls.register(this.config, this.mods)).isEmpty();
+            assertThat(log.messages(Level.WARN)).singleElement().asString().startsWith("Failed to write the early addon mixin configs to ");
+        }
+
+        assertThat(calls.folders).isEmpty();
+        assertThat(calls.configs).isEmpty();
+    }
+
+    /**
+     * Checks that a session whose folder cannot be emptied releases its lock, so that it can open again.
+     */
+    @Test
+    void aSessionThatFailsReleasesItsLock() throws IOException {
+        assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+        var locked = Files.createDirectories(this.config.resolve(EarlyMixinConfigs.EARLY).resolve("first/locked"));
+        Files.createFile(locked.resolve("a.mixins.json"));
+        Files.setPosixFilePermissions(locked, PosixFilePermissions.fromString("r-xr-xr-x"));
+        assumeFalse(Files.isWritable(locked));
+
+        try {
+            assertThatThrownBy(() -> EarlyMixinConfigs.open(this.config, "first")).isInstanceOf(AccessDeniedException.class);
+        } finally {
+            Files.setPosixFilePermissions(locked, PosixFilePermissions.fromString("rwxr-xr-x"));
+        }
+
+        try (var session = EarlyMixinConfigs.open(this.config, "first")) {
+            assertThat(session.folder()).isEmptyDirectory();
+        }
     }
 
     /**

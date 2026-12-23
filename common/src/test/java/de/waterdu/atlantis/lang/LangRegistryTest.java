@@ -17,6 +17,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
@@ -25,6 +28,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
@@ -120,7 +124,7 @@ class LangRegistryTest {
         var file = this.read(LangFile.OWNER_FILE);
         assertThat(this.text(GYM)).isEqualTo("x");
         assertThat(this.text(VENUE)).isEqualTo("%facility% has no data.");
-        assertThat(file).contains("# Default: %facility% Gym does not exist!\ndoesnt_exist = \"x\"");
+        assertThat(file).contains("# Default: \"%facility% Gym does not exist!\"\ndoesnt_exist = \"x\"");
         assertThat(file).contains("no_data = \"%facility% has no data.\"");
     }
 
@@ -136,7 +140,7 @@ class LangRegistryTest {
 
         assertThat(this.text(GYM)).isEqualTo("%facility% Arena does not exist!");
         assertThat(this.text(VENUE)).isEqualTo("mine");
-        assertThat(this.read(LangFile.OWNER_FILE)).contains("# Default: %facility% has no data yet.\nno_data = \"mine\"");
+        assertThat(this.read(LangFile.OWNER_FILE)).contains("# Default: \"%facility% has no data yet.\"\nno_data = \"mine\"");
     }
 
     /**
@@ -173,7 +177,7 @@ class LangRegistryTest {
         this.write(LangFile.OWNER_FILE, broken);
         try (var log = LogCapture.atlantis()) {
             assertThat(LangRegistry.reload(this.owner)).isFalse();
-            assertThat(messages(log.events(Level.ERROR))).singleElement().asString().contains(LangFile.OWNER_FILE, "Line 2");
+            assertThat(messages(log.events(Level.ERROR))).singleElement().asString().contains(LangFile.OWNER_FILE, "line 2");
         }
 
         assertThat(this.text(GYM)).isEqualTo("x");
@@ -327,7 +331,7 @@ class LangRegistryTest {
 
         assertThat(this.text(VENUE)).isEqualTo("mine");
         assertThat(LangRegistry.save(this.owner)).isTrue();
-        assertThat(this.read(LangFile.OWNER_FILE)).contains("# Default: %facility% has no data.\nno_data = \"mine\"");
+        assertThat(this.read(LangFile.OWNER_FILE)).contains("# Default: \"%facility% has no data.\"\nno_data = \"mine\"");
         assertThat(LangRegistry.reload(this.owner)).isTrue();
         assertThat(this.text(VENUE)).isEqualTo("mine");
     }
@@ -387,7 +391,7 @@ class LangRegistryTest {
 
         assertThat(await(AtlantisConfig.reload(this.owner, List.of()))).isFalse();
         assertThat(AtlantisConfig.readFailures(this.owner)).containsOnlyKeys(LangFile.OWNER_FILE);
-        assertThat(AtlantisConfig.readFailures(this.owner).get(LangFile.OWNER_FILE)).contains("Line 2");
+        assertThat(AtlantisConfig.readFailures(this.owner).get(LangFile.OWNER_FILE)).contains("line 2");
 
         this.write(LangFile.OWNER_FILE, "[gym]\ndoesnt_exist = \"x\"\n");
 
@@ -435,6 +439,61 @@ class LangRegistryTest {
      */
     private static <T> T await(CompletableFuture<T> future) throws Exception {
         return future.get(60, TimeUnit.SECONDS);
+    }
+
+    /**
+     * Checks that a load that changes no text leaves the files alone, and that no temporary file stays.
+     */
+    @Test
+    void anUnchangedFileIsNotWrittenAgain() throws IOException {
+        LangRegistry.load(this.owner, bytes(DEFAULTS));
+        var old = FileTime.fromMillis(1_000_000);
+        for (var name : List.of(LangFile.OWNER_FILE, LangFile.DEFAULTS_RECORD)) {
+            Files.setLastModifiedTime(this.directory.resolve(name), old);
+        }
+
+        LangRegistry.load(this.owner, bytes(DEFAULTS));
+
+        try (var files = Files.list(this.directory)) {
+            assertThat(files).hasSize(2).allSatisfy(file -> assertThat(Files.getLastModifiedTime(file)).isEqualTo(old));
+        }
+    }
+
+    /**
+     * Checks that a load deletes the temporary files of both files that are older than a day, and no other file.
+     */
+    @Test
+    void oldTemporaryFilesAreDeleted() throws IOException {
+        var old = FileTime.from(Instant.now().minus(Duration.ofHours(25)));
+        for (var name : List.of("lang.toml.1.tmp", ".lang.defaults.json.1.tmp", "other.toml.1.tmp")) {
+            this.write(name, "old");
+            Files.setLastModifiedTime(this.directory.resolve(name), old);
+        }
+
+        this.write("lang.toml.2.tmp", "recent");
+
+        LangRegistry.load(this.owner, bytes(DEFAULTS));
+
+        try (var files = Files.list(this.directory)) {
+            assertThat(files.map(path -> path.getFileName().toString())).containsExactlyInAnyOrder(LangFile.OWNER_FILE, LangFile.DEFAULTS_RECORD, "other.toml.1.tmp", "lang.toml.2.tmp");
+        }
+    }
+
+    /**
+     * Checks that a directory whose files cannot be reached counts as a file that failed to read, not as a missing one.
+     */
+    @Test
+    void aFileThatCannotBeReachedIsNotMissing() throws IOException {
+        this.write(LangFile.OWNER_FILE, "[venue]\nno_data = \"mine\"");
+        assumeTrue(this.directory.toFile().setExecutable(false, false) && !Files.isExecutable(this.directory));
+
+        try {
+            LangRegistry.load(this.owner, bytes(DEFAULTS));
+
+            assertThat(LangRegistry.readError(this.owner)).contains("AccessDenied");
+        } finally {
+            this.directory.toFile().setExecutable(true);
+        }
     }
 
     /**

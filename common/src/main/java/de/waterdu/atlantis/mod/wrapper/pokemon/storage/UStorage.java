@@ -45,7 +45,12 @@ public interface UStorage<P extends UPokemon<?>> {
     boolean hasSpace();
 
     /**
-     * Puts the Pokémon in the first free slot. If the party is full, the Pokémon goes to the PC instead.
+     * Puts the Pokémon in the first free slot. If the party is full, the Pokémon goes to the PC instead. This does not
+     * take the Pokémon out of a storage that holds it already. To move a Pokémon, call {@link #remove} on its old storage
+     * first, or it is saved in both.
+     *
+     * @param pokemon the Pokémon to add
+     * @return {@code true} if the Pokémon was added
      */
     boolean add(UPokemon<?> pokemon);
 

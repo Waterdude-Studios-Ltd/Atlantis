@@ -188,10 +188,8 @@ public final class AddonMixinReloader {
             removal = access.remove(oldConfig);
         }
 
-        var added = false;
         try {
             var info = AddonMixinReloader.add(access, addonId, newConfigResourceName);
-            added = true;
             var targets = new LinkedHashSet<>(removal.targets());
             targets.addAll(info.getTargets());
             var bytes = AddonMixinReloader.build(targets, retransformTarget);
@@ -203,10 +201,7 @@ public final class AddonMixinReloader {
             });
         } catch (Throwable e) {
             synchronized (access.processor()) {
-                if (added) {
-                    AddonMixinReloader.removeQuietly(access, newConfigResourceName);
-                }
-
+                AddonMixinReloader.removeQuietly(access, newConfigResourceName);
                 removal.restore();
             }
 
@@ -465,7 +460,9 @@ public final class AddonMixinReloader {
     }
 
     /**
-     * Adds a config to Mixin, decorates it and makes Mixin select it.
+     * Adds a config to Mixin, decorates it and makes Mixin select it. It holds the monitor of the processor of Mixin
+     * until the config is selected, so that no class that loads on another thread iterates the configs while they
+     * change, or selects the config with the normal class tracker.
      * <p>
      * Mixin refuses to prepare a mixin whose target is loaded already ("loaded too early"). While Mixin selects the
      * config, the config uses a service whose class tracker reports no class as loaded, so that Trident can build
@@ -487,26 +484,28 @@ public final class AddonMixinReloader {
         thread.setContextClassLoader(AddonMixinReloader.class.getClassLoader());
         try {
             AddonMixinReloader.registered(List.of(config));
-            Mixins.addConfiguration(config);
-            AddonMixins.decorate(Map.of(config, addonId));
-            var loaded = AddonMixinReloader.loadedConfig(config);
-            if (loaded == null) {
-                throw new IllegalStateException("Mixin could not read mixin config " + config + ", see the Mixin errors in the log");
-            }
-
-            var taken = access.declaredMixins(loaded);
+            Object loaded;
+            Set<String> taken;
             synchronized (access.processor()) {
-                taken.retainAll(access.globalMixins());
-            }
+                AddonMixins.create(config);
+                AddonMixins.decorate(Map.of(config, addonId));
+                loaded = AddonMixinReloader.loadedConfig(config);
+                if (loaded == null) {
+                    throw new IllegalStateException("Mixin could not read mixin config " + config + ", see the Mixin errors in the log");
+                }
 
-            var service = access.service(loaded);
-            access.setService(loaded, AddonMixinReloader.untracked(service));
-            PREPARING.set(true);
-            try {
-                AddonMixins.select(access.processor());
-            } finally {
-                PREPARING.set(false);
-                access.setService(loaded, service);
+                taken = access.declaredMixins(loaded);
+                taken.retainAll(access.globalMixins());
+
+                var service = access.service(loaded);
+                access.setService(loaded, AddonMixinReloader.untracked(service));
+                PREPARING.set(true);
+                try {
+                    AddonMixins.select(access.processor());
+                } finally {
+                    PREPARING.set(false);
+                    access.setService(loaded, service);
+                }
             }
 
             var selected = access.findConfig(config);
@@ -594,13 +593,14 @@ public final class AddonMixinReloader {
     }
 
     /**
-     * Removes a config from Mixin if it is there, and logs instead of throwing.
+     * Removes a config from Mixin if it is there, also if Mixin has not selected it, and logs instead of throwing.
      *
      * @param access the access to the internals of Mixin
      * @param config the name of the config
      */
     private static void removeQuietly(Access access, String config) {
         synchronized (access.processor()) {
+            Mixins.getConfigs().removeIf(handle -> handle.getName().equals(config));
             if (access.findConfig(config) == null) {
                 return;
             }
@@ -770,9 +770,7 @@ public final class AddonMixinReloader {
      * @return the exception to throw
      */
     private static IllegalStateException failure(String message, Throwable cause) {
-        if (cause instanceof VirtualMachineError error) {
-            throw error;
-        }
+        AddonMixins.rethrowVirtualMachineError(cause);
         return new IllegalStateException(message + ", " + RESTART_REQUIRED + ": " + cause, cause);
     }
 

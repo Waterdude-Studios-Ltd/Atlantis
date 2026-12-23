@@ -40,8 +40,9 @@ public final class LangWriter {
 
     /**
      * Writes the lang file of an owner. Each text gets a {@code Placeholders:} comment if its default has placeholders,
-     * and a {@code Default:} comment if the owner changed it. A prefix gets a comment that tells what it is put in
-     * front of. A text without a default gets no comments.
+     * and a {@code Default:} comment if the owner changed it. This comment has the whole default as a TOML value, with
+     * its article and plural, so that the owner can copy it behind the {@code =}. A prefix gets a comment that tells
+     * what it is put in front of. A text without a default gets no comments.
      *
      * @param mod the ID of the mod that owns the texts
      * @param texts the text of each path, in the order to write them
@@ -95,7 +96,7 @@ public final class LangWriter {
         }
 
         if (fallback != null && changed) {
-            builder.append("# Default: ").append(comment(fallback.text())).append('\n');
+            builder.append("# Default: ").append(inline(fallback)).append('\n');
         }
 
         builder.append(key).append(" = ").append(value(text)).append('\n');
@@ -120,14 +121,27 @@ public final class LangWriter {
     }
 
     /**
-     * Writes a message as a TOML value: a string if it has no article and no plural, or else an inline table.
+     * Writes a message as a TOML value: a multi-line string if it has a line break and no article and no plural, or
+     * else a value on one line.
      *
      * @param message the message
      * @return the TOML value
      */
     private static String value(Message message) {
+        var multiLine = message.article().isEmpty() && message.plural().isEmpty() && message.text().indexOf('\n') >= 0;
+        return multiLine ? multiLine(message.text()) : inline(message);
+    }
+
+    /**
+     * Writes a message as a TOML value on one line: a string if it has no article and no plural, or else an inline
+     * table.
+     *
+     * @param message the message
+     * @return the TOML value
+     */
+    private static String inline(Message message) {
         if (message.article().isEmpty() && message.plural().isEmpty()) {
-            return message.text().indexOf('\n') < 0 ? basic(message.text()) : multiLine(message.text());
+            return basic(message.text());
         }
 
         var table = new StringBuilder("{ message = ").append(basic(message.text()));
@@ -182,23 +196,6 @@ public final class LangWriter {
         }
 
         return builder.append(MULTI_LINE_QUOTES).toString();
-    }
-
-    /**
-     * Writes a text for a comment line. Control characters are escaped as in a basic string, so that the comment stays
-     * on one line.
-     *
-     * @param text the text
-     * @return the text for the comment
-     */
-    private static String comment(String text) {
-        var builder = new StringBuilder();
-        for (var i = 0; i < text.length(); i++) {
-            var character = text.charAt(i);
-            builder.append(isControl(character) ? escape(character) : String.valueOf(character));
-        }
-
-        return builder.toString();
     }
 
     /**

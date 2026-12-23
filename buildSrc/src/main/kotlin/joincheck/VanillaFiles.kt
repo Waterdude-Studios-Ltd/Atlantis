@@ -10,6 +10,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -132,10 +133,7 @@ object VanillaFiles {
         val client = map(map(version["downloads"])["client"])
         val clientJar = download(client["url"] as String, File(cacheDir, "client.jar"), client["sha1"] as String)
 
-        val classpath = selectLibraries(version, "linux", arch, sources.mavenBase).map { library ->
-            val sha1 = library.sha1 ?: readText(library.url + ".sha1").trim().split(Regex("\\s+")).first()
-            download(library.url, File(cacheDir, "libraries/${library.path}"), sha1)
-        } + clientJar
+        val classpath = selectLibraries(version, "linux", arch, sources.mavenBase).map { downloadLibrary(it, cacheDir) } + clientJar
 
         val assetsDir = File(cacheDir, "assets")
         val index = map(version["assetIndex"])
@@ -178,6 +176,29 @@ object VanillaFiles {
                 "--versionType", "release",
             ),
         )
+    }
+
+    /**
+     * Downloads a library. A library without a SHA-1 in the metadata gets it from `<url>.sha1`, which stays next to the
+     * library in the cache, so that a later run needs no connection.
+     *
+     * @param library the library
+     * @param cacheDir the cache folder
+     * @return the file of the library
+     * @throws GradleException if the download does not match its SHA-1
+     */
+    internal fun downloadLibrary(library: LibraryFile, cacheDir: File): File {
+        val dest = File(cacheDir, "libraries/${library.path}")
+        if (library.sha1 != null) {
+            return download(library.url, dest, library.sha1)
+        }
+
+        val saved = File(dest.path + ".sha1")
+        val sha1 = (if (dest.isFile && saved.isFile) saved.readText() else readText(library.url + ".sha1")).trim().split(Regex("\\s+")).first()
+        download(library.url, dest, sha1)
+        saved.writeText(sha1)
+
+        return dest
     }
 
     /**
@@ -324,6 +345,7 @@ object VanillaFiles {
      * @param assetsBase the address of the asset objects
      * @param reuseAssets a folder with asset objects to reuse, or `null`
      * @return the counts of the objects that were present, copied and downloaded
+     * @throws GradleException if a download does not match its hash
      */
     internal fun downloadAssets(indexFile: File, assetsDir: File, assetsBase: String, reuseAssets: File?): AssetCounts {
         val objects = map(map(JsonSlurper().parse(indexFile))["objects"])
@@ -357,7 +379,13 @@ object VanillaFiles {
                     }
                 }
             }
-            pool.invokeAll(tasks).forEach { it.get() }
+            pool.invokeAll(tasks).forEach { task ->
+                try {
+                    task.get()
+                } catch (e: ExecutionException) {
+                    throw e.cause ?: e
+                }
+            }
         } finally {
             pool.shutdownNow()
         }

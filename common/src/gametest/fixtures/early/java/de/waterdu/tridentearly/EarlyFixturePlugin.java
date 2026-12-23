@@ -32,15 +32,15 @@ public final class EarlyFixturePlugin implements IMixinConfigPlugin {
     }
 
     /**
-     * Applies every mixin.
+     * Applies every mixin but {@code DeclinedMixin}.
      *
      * @param targetClassName the name of the target class
      * @param mixinClassName the name of the mixin class
-     * @return {@code true}
+     * @return {@code false} for {@code DeclinedMixin}
      */
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
-        return true;
+        return !mixinClassName.endsWith(".DeclinedMixin");
     }
 
     /**

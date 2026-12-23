@@ -1,6 +1,11 @@
 package joincheck
 
+import org.gradle.api.GradleException
+import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.JavaExec
+import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import java.io.File
 
@@ -87,5 +92,23 @@ class LaunchSpecTest {
             listOf("/jdk/bin/java", "@/argfile", "-Dfabric.dli.env=client", "net.fabricmc.devlaunchinjector.Main", "nogui"),
             loom.command(),
         )
+    }
+
+    /** Checks that a run task whose class path provider is not a file collection fails with the name of the task. */
+    @Test
+    fun aClasspathProviderOfAnotherTypeFails() {
+        val task = ProjectBuilder.builder().build().tasks.register("runWrong", WrongRun::class.java).get()
+
+        val error = assertThrows(GradleException::class.java) { task.launchSpec() }
+
+        assertEquals("classpathProvider of ':runWrong' is a java.lang.String, not a FileCollection", error.message)
+    }
+
+    /** A run task whose class path provider has a type that the join check cannot read. */
+    abstract class WrongRun : JavaExec() {
+
+        /** Gives a text in place of a file collection. */
+        @Internal
+        fun getClasspathProvider(): Any = "libraries"
     }
 }
