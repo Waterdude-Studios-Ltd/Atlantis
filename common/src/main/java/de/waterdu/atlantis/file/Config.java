@@ -457,7 +457,7 @@ public class Config<T extends Configuration> {
             return true;
         }
 
-        AtlantisLogger.warn("Did not put new data of {} for the player {}, who joins now, because the stored data was read. The stored data stays", this.name(), uuid);
+        AtlantisLogger.warn("Did not put new data of {} for the player {}, who joins now, because the stored data was read. The stored data stays, and saves of the new data are refused until code puts it again", this.name(), uuid);
         return false;
     }
 
@@ -945,10 +945,7 @@ public class Config<T extends Configuration> {
     public CompletableFuture<T> remove(UUID uuid) {
         return this.storage.deleteFromUUID(this, uuid).whenComplete((data, err) -> {
             Mods.modLoader().event(UEvent.DELETE_CONFIG).emit(new ConfigEventPayload.Delete(this, data));
-
-            if (data != null) {
-                this.evict(((Data) data).uuid());
-            }
+            this.evict(data);
         });
     }
 
@@ -961,10 +958,7 @@ public class Config<T extends Configuration> {
     public CompletableFuture<T> remove(Player player) {
         return this.storage.deleteFromPlayer(this, player).whenComplete((data, err) -> {
             Mods.modLoader().event(UEvent.DELETE_CONFIG).emit(new ConfigEventPayload.Delete(this, data));
-
-            if (data != null) {
-                this.evict(((Data) data).uuid());
-            }
+            this.evict(data);
         });
     }
 
@@ -977,10 +971,7 @@ public class Config<T extends Configuration> {
     public CompletableFuture<T> remove(String name) {
         return this.storage.deleteFromName(this, name).whenComplete((data, err) -> {
             Mods.modLoader().event(UEvent.DELETE_CONFIG).emit(new ConfigEventPayload.Delete(this, data));
-
-            if (data != null) {
-                this.evict(((Data) data).uuid());
-            }
+            this.evict(data);
         });
     }
 

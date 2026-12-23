@@ -5,11 +5,14 @@ import de.waterdu.atlantis.file.Config;
 import de.waterdu.atlantis.file.ConfigFixtures.SampleData;
 import de.waterdu.atlantis.file.ConfigFixtures.SamplePlayerData;
 import de.waterdu.atlantis.file.StorageTestConfigs;
+import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.test.TestModLoader;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionResult;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -204,6 +207,50 @@ class FlatfileReloadTest {
 
         assertThat(await(write)).isTrue();
         assertThat(await(read)).isSameAs(created);
+    }
+
+    /**
+     * Checks that callbacks on a save and on a delete can wait for another thread that reads the same player.
+     */
+    @Test
+    void aCallbackCanWaitForAReadOfThePlayer() {
+        var config = players();
+        var created = new SamplePlayerData(UUID.randomUUID());
+        config.put(created);
+        var lock = Flatfile.lockOf(file("players", created.uuid()).toFile());
+
+        lock.lock();
+        var saved = config.write(created, true).thenApply(written -> readElsewhere(config, created.uuid()));
+        lock.unlock();
+        assertThat(await(saved)).isSameAs(created);
+
+        lock.lock();
+        var deleted = config.remove(created.uuid()).thenApply(removed -> readElsewhere(config, created.uuid()));
+        lock.unlock();
+        assertThat(await(deleted)).isNull();
+    }
+
+    /**
+     * Checks that new data that a listener of {@link UEvent#DELETE_CONFIG} puts stays in memory and is saved.
+     *
+     * @throws IOException if a file cannot be read or written
+     */
+    @Test
+    void newDataOfADeleteListenerStays() throws IOException {
+        var config = players();
+        var held = join(config, stored("players", 5));
+        var created = new SamplePlayerData(held.uuid());
+        created.value = 6;
+        Mods.modLoader().event(UEvent.DELETE_CONFIG).listen(payload -> {
+            config.put(created);
+            return InteractionResult.PASS;
+        });
+
+        assertThat(await(config.remove(held.uuid()))).isSameAs(held);
+
+        assertThat(config.uuidDataMap().get(held.uuid())).isSameAs(created);
+        assertThat(await(config.write(created, true))).isTrue();
+        assertThat(value("players", held.uuid())).isEqualTo(6);
     }
 
     /**
@@ -501,6 +548,17 @@ class FlatfileReloadTest {
      */
     private static void write(String folder, UUID uuid, int value) throws IOException {
         Files.writeString(file(folder, uuid), "{\"uuid\": \"" + uuid + "\", \"value\": " + value + "}");
+    }
+
+    /**
+     * Reads the data of a player from its file on another thread and waits for it.
+     *
+     * @param config the config of the data
+     * @param uuid the UUID of the player
+     * @return the instance in memory, or {@code null} if there is no file
+     */
+    private static SamplePlayerData readElsewhere(Config<SamplePlayerData> config, UUID uuid) {
+        return await(CompletableFuture.supplyAsync(() -> await(config.readPlayerData(uuid))));
     }
 
     /**

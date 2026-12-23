@@ -607,13 +607,11 @@ public class Database implements Storage {
     private <T extends Configuration> void submitWrite(Config<T> config, T data, List<@Nullable String> values, long ticket, CompletableFuture<Boolean> result, boolean insertOnly, boolean retry) {
         var uuid = data.uuid();
         var key = Database.rowKey(config, uuid);
-        Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "save an instance of " + config.name(), () -> {
-            var lock = this.sequencer.lockOf(key);
-            lock.lock();
+        Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "save an instance of " + config.name(), () -> this.sequencer.change(key, result, outcome -> {
             try (var connection = this.connection()) {
                 if (this.sequencer.isStale(key, ticket)) {
                     AtlantisLogger.debug("Skipped an old snapshot of {} for row {}, a newer one or a delete came first", config.name(), uuid);
-                    result.complete(true);
+                    outcome.complete(true);
                     return;
                 }
 
@@ -626,14 +624,14 @@ public class Database implements Storage {
                     }
 
                     StorageTasks.logRefused(config, uuid, "row " + this.schema.table() + "/" + uuid, first);
-                    result.complete(false);
+                    outcome.complete(false);
                     return;
                 }
 
                 this.rows.stored(uuid, data, () -> config.uuidDataMap().get(uuid) == data);
                 config.clearReadFailure(this.schema.table() + "/" + uuid);
                 this.sequencer.record(key, ticket);
-                result.complete(true);
+                outcome.complete(true);
             } catch (SQLException | IllegalArgumentException e) {
                 var running = List.copyOf(this.deletes);
                 if (retry && Database.isDuplicateKey(e) && !running.isEmpty()) {
@@ -643,11 +641,9 @@ public class Database implements Storage {
                 }
 
                 AtlantisLogger.error("Did not save {} to row {}: {}", config.name(), uuid, e.getMessage());
-                result.complete(false);
-            } finally {
-                lock.unlock();
+                outcome.complete(false);
             }
-        }));
+        })));
     }
 
     /**
@@ -1245,24 +1241,20 @@ public class Database implements Storage {
         });
 
         var key = Database.rowKey(config, uuid);
-        Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "delete an instance of " + config.name(), () -> {
-            var lock = this.sequencer.lockOf(key);
-            lock.lock();
+        Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "delete an instance of " + config.name(), () -> this.sequencer.change(key, result, outcome -> {
             try (var connection = this.connection()) {
                 try (var stmt = this.prepareStatement(connection, this.queries.deleteElementUUID, List.of(uuid.toString()))) {
                     stmt.execute();
                     this.sequencer.record(key, StorageTasks.Sequencer.ticket());
                     this.markKnown(config, uuid);
                     T removed = config.evict(uuid);
-                    result.complete(removed);
+                    outcome.complete(removed);
                 }
             } catch (SQLException e) {
                 AtlantisLogger.error("SQL error in deleteFromUUID on {}: {}", config.name(), e.getMessage());
-                result.complete(null);
-            } finally {
-                lock.unlock();
+                outcome.complete(null);
             }
-        }));
+        })));
 
         return ended;
     }
