@@ -44,8 +44,8 @@ public interface Peer {
      * Sends frames to the peer as one unit. It never throws for a peer without the channel.
      *
      * @param frames the data of the frames, in the order to send them
-     * @return {@code true} if the frames were sent, {@code false} if the peer does not have the channel or the
-     *     connection closed
+     * @return {@code true} if the frames were sent, {@code false} if the peer does not have the channel, the
+     *     connection closed, or the frames would go above the rate of this client
      */
     boolean send(List<byte[]> frames);
 

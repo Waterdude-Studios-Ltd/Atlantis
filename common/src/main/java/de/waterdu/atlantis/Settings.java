@@ -163,8 +163,17 @@ public class Settings implements Configuration {
     @AonComment({"How many seconds must pass before a player can be reconfigured again for a runtime dimension type.", "Default: 10"})
     private int runtimeDimensionTypesCooldownSeconds = 10;
 
-    @AonComment({"How many seconds Atlantis waits for a reconfigured player to finish configuration before it forgets the target level.", "Default: 30"})
+    @AonComment({"How many seconds Atlantis waits for a reconfigured player to finish configuration before it forgets the target level. If such a player logs in again while the game still handles the end of the old connection, the login waits for at most this time too.", "Default: 30"})
     private int runtimeDimensionTypesConfigurationTimeoutSeconds = 30;
+
+    @AonComment({"How many milliseconds of each second the server can use to decode the messages that one player sends to addons, after the burst.", "Atlantis drops the messages above it, and logs a line for each player and minute.", "Minimum: 5. Maximum: 500. Default: 30"})
+    private int networkDecodeMillisPerSecond = 30;
+
+    @AonComment({"How many milliseconds the server can use at once to decode the messages that one player sends to addons.", "Minimum: 100. Maximum: 10000. Default: 300"})
+    private int networkDecodeBurstMillis = 300;
+
+    @AonComment({"How many milliseconds the server can use to decode one message that a player sends to an addon.", "Raise it if an addon sends messages with very many item stacks. The longer it is, the longer one message can hold up a tick.", "Minimum: 20. Maximum: network_decode_burst_millis. Default: 50"})
+    private int networkDecodeMessageMillis = 50;
 
     @AonComment({"How many milliseconds to wait for Redis acknowledgements before proceeding with syncing.", "Default: 2000"})
     private long redisAckMilliseconds = 2000;
@@ -1050,6 +1059,57 @@ public class Settings implements Configuration {
      */
     public int getRuntimeDimensionTypesConfigurationTimeoutSeconds() {
         return this.runtimeDimensionTypesConfigurationTimeoutSeconds;
+    }
+
+    /**
+     * Changes the time of each second that the server can use to decode the messages that one player sends to addons.
+     *
+     * @param networkDecodeMillisPerSecond the time in milliseconds
+     */
+    public void setNetworkDecodeMillisPerSecond(int networkDecodeMillisPerSecond) {
+        this.networkDecodeMillisPerSecond = networkDecodeMillisPerSecond;
+    }
+
+    /**
+     * @return the time of each second that the server can use to decode the messages that one player sends to addons, in
+     *     milliseconds, from 5 to 500
+     */
+    public int getNetworkDecodeMillisPerSecond() {
+        return Math.clamp(this.networkDecodeMillisPerSecond, 5, 500);
+    }
+
+    /**
+     * Changes the time that the server can use at once to decode the messages that one player sends to addons.
+     *
+     * @param networkDecodeBurstMillis the time in milliseconds
+     */
+    public void setNetworkDecodeBurstMillis(int networkDecodeBurstMillis) {
+        this.networkDecodeBurstMillis = networkDecodeBurstMillis;
+    }
+
+    /**
+     * @return the time that the server can use at once to decode the messages that one player sends to addons, in
+     *     milliseconds, from 100 to 10000
+     */
+    public int getNetworkDecodeBurstMillis() {
+        return Math.clamp(this.networkDecodeBurstMillis, 100, 10_000);
+    }
+
+    /**
+     * Changes the time that the server can use to decode one message that a player sends to an addon.
+     *
+     * @param networkDecodeMessageMillis the time in milliseconds
+     */
+    public void setNetworkDecodeMessageMillis(int networkDecodeMessageMillis) {
+        this.networkDecodeMessageMillis = networkDecodeMessageMillis;
+    }
+
+    /**
+     * @return the time that the server can use to decode one message that a player sends to an addon, in milliseconds,
+     *     from 20 to {@link #getNetworkDecodeBurstMillis()}
+     */
+    public int getNetworkDecodeMessageMillis() {
+        return Math.clamp(this.networkDecodeMessageMillis, 20, this.getNetworkDecodeBurstMillis());
     }
 
     /**

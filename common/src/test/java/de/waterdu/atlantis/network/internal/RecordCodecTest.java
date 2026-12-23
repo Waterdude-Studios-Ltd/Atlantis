@@ -1,5 +1,7 @@
 package de.waterdu.atlantis.network.internal;
 
+import com.google.common.util.concurrent.ExecutionError;
+import com.google.gson.reflect.TypeToken;
 import com.mojang.serialization.Lifecycle;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.LogCapture;
@@ -72,7 +74,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 /**
@@ -111,6 +115,31 @@ class RecordCodecTest {
     }
 
     /**
+     * Checks that a stack overflow makes a bad frame also when a cache of vanilla wraps it, as the cache of encoded
+     * components does, and that another error in a cache is no bad frame.
+     */
+    @Test
+    void aWrappedStackOverflowIsABadFrame() {
+        var overflow = new ExecutionError(new ExecutionError(new StackOverflowError()));
+        var other = new ExecutionError(new AssertionError());
+
+        for (var error : List.of(overflow, other)) {
+            Throwing.error = error;
+            try {
+                var thrown = catchThrowable(() -> RecordCodec.of(Throwing.class).decode(buffer(), PacketFlow.SERVERBOUND));
+
+                if (error == overflow) {
+                    assertThat(thrown).isInstanceOf(DecoderException.class).hasMessageContaining("nests deeper than the stack allows");
+                } else {
+                    assertThat(thrown).isSameAs(error);
+                }
+            } finally {
+                Throwing.error = null;
+            }
+        }
+    }
+
+    /**
      * Checks that a record of each supported type comes back equal, with the values at their limits.
      */
     @Test
@@ -127,7 +156,8 @@ class RecordCodecTest {
             new Enums(Reason.LOW, Reason.HIGH),
             new Uuids(new UUID(Long.MIN_VALUE, Long.MIN_VALUE), new UUID(Long.MAX_VALUE, -1L)),
             new Locations(ResourceLocation.withDefaultNamespace("stone"), ResourceLocation.fromNamespaceAndPath("skills", "a/b.c-d_e")),
-            new Positions(new BlockPos(-33_554_432, -2048, -33_554_432), new BlockPos(33_554_431, 2047, 33_554_431))
+            new Positions(new BlockPos(-33_554_432, -2048, -33_554_432), new BlockPos(33_554_431, 2047, 33_554_431)),
+            new Empty()
         );
 
         for (var value : values) {
@@ -171,14 +201,14 @@ class RecordCodecTest {
         var stack = new ItemStack(Items.DIAMOND_SWORD, 3);
         stack.set(DataComponents.CUSTOM_NAME, Component.literal("Blade").withStyle(ChatFormatting.RED));
         stack.set(DataComponents.LORE, new ItemLore(List.of(Component.literal("Sharp"))));
-        stack.enchant(registries.registryOrThrow(Registries.ENCHANTMENT).getHolderOrThrow(Enchantments.SHARPNESS), 5);
+        var sharpness = registries.registryOrThrow(Registries.ENCHANTMENT).getHolderOrThrow(Enchantments.SHARPNESS);
+        stack.enchant(sharpness, 5);
 
         var decoded = roundTrip(new Stacks(stack, Optional.of(stack.copy())));
 
         assertThat(ItemStack.matches(decoded.stack(), stack)).isTrue();
         assertThat(decoded.maybe()).hasValueSatisfying(other -> assertThat(ItemStack.matches(other, stack)).isTrue());
-        assertThat(decoded.stack().getEnchantments().getLevel(registries.registryOrThrow(Registries.ENCHANTMENT)
-            .getHolderOrThrow(Enchantments.SHARPNESS))).isEqualTo(5);
+        assertThat(decoded.stack().getEnchantments().getLevel(sharpness)).isEqualTo(5);
         var single = stack.copyWithCount(1);
         assertThat(ItemStack.matches(roundTrip(new Stacks(single, Optional.empty()), PacketFlow.SERVERBOUND).stack(), single)).isTrue();
     }
@@ -276,8 +306,8 @@ class RecordCodecTest {
 
         assertThat(roundTrip(value, PacketFlow.CLIENTBOUND).stack().getCount()).isEqualTo(5);
         assertThatThrownBy(() -> roundTrip(value, PacketFlow.SERVERBOUND)).isInstanceOf(DecoderException.class);
-        assertThat(roundTrip(new Stacks(new ItemStack(Items.DIAMOND_SWORD), Optional.empty()), PacketFlow.SERVERBOUND)
-            .stack().getCount()).isEqualTo(1);
+        var single = roundTrip(new Stacks(new ItemStack(Items.DIAMOND_SWORD), Optional.empty()), PacketFlow.SERVERBOUND);
+        assertThat(single.stack().getCount()).isEqualTo(1);
     }
 
     /**
@@ -290,10 +320,10 @@ class RecordCodecTest {
         for (var leaf : bombLeaves()) {
             var bomb = bomb(UntrustedContent.MAX_TRANSLATION_DEPTH - 1, leaf, FOUR_USES);
 
-            assertTimeoutPreemptively(Duration.ofSeconds(30), () -> assertThatThrownBy(() -> decodeTexts(bomb, PacketFlow.SERVERBOUND))
+            assertTimeoutPreemptively(Duration.ofSeconds(30), () -> assertThatExceptionOfType(DecoderException.class)
                 .as("bomb of %s", leaf)
-                .isInstanceOf(DecoderException.class)
-                .hasMessageContaining("expand")
+                .isThrownBy(() -> decodeTexts(bomb, PacketFlow.SERVERBOUND))
+                .withMessageContaining("expand")
             );
         }
 
@@ -469,10 +499,10 @@ class RecordCodecTest {
             VarInt.write(buffer, 1);
             ItemStack.OPTIONAL_STREAM_CODEC.encode(buffer, stack);
 
-            assertTimeoutPreemptively(Duration.ofSeconds(30), () -> assertThatThrownBy(() -> RecordCodec.of(StackList.class).decode(buffer, PacketFlow.SERVERBOUND))
+            assertTimeoutPreemptively(Duration.ofSeconds(30), () -> assertThatExceptionOfType(DecoderException.class)
                 .as("bomb of %s", leaf)
-                .isInstanceOf(DecoderException.class)
-                .hasMessageContaining("expand")
+                .isThrownBy(() -> RecordCodec.of(StackList.class).decode(buffer, PacketFlow.SERVERBOUND))
+                .withMessageContaining("expand")
             );
         }
     }
@@ -608,6 +638,84 @@ class RecordCodecTest {
     }
 
     /**
+     * Checks that a value of {@link RecordCodec#MAX_DEPTH} nested levels passes, and that one more level is refused at
+     * the encode, and at the decode of a hand-written value.
+     */
+    @Test
+    void valueDeeperThanTheLimitIsRefused() {
+        assertThat(roundTrip(nodes(RecordCodec.MAX_DEPTH / 2), PacketFlow.SERVERBOUND)).isEqualTo(nodes(RecordCodec.MAX_DEPTH / 2));
+
+        var message = "deeper than " + RecordCodec.MAX_DEPTH + " levels";
+        assertThatThrownBy(() -> encode(nodes(RecordCodec.MAX_DEPTH / 2 + 1))).isInstanceOf(IllegalArgumentException.class).hasMessageContaining(message);
+
+        var buffer = buffer();
+        for (var i = 0; i < RecordCodec.MAX_DEPTH; i++) {
+            VarInt.write(buffer, 0);
+            VarInt.write(buffer, 1);
+        }
+
+        VarInt.write(buffer, 0);
+        VarInt.write(buffer, 0);
+        assertThatThrownBy(() -> RecordCodec.of(Node.class).decode(buffer, PacketFlow.SERVERBOUND)).isInstanceOf(DecoderException.class).hasMessageContaining(message);
+    }
+
+    /**
+     * Checks that a duplicate set element counts once, and that the last value of a duplicate map key wins.
+     */
+    @Test
+    void duplicateElementsAndKeysAreJoined() {
+        var buffer = buffer();
+        VarInt.write(buffer, 3);
+        for (var name : List.of("a", "b", "a")) {
+            buffer.writeUtf(name);
+        }
+
+        VarInt.write(buffer, 2);
+        for (var value : List.of(1, 2)) {
+            buffer.writeUtf("key");
+            VarInt.write(buffer, value);
+        }
+
+        var decoded = RecordCodec.of(Duplicates.class).decode(buffer, PacketFlow.SERVERBOUND);
+
+        assertThat(decoded.names()).containsExactly("a", "b");
+        assertThat(decoded.numbers()).containsExactly(Map.entry("key", 2));
+        assertThat(buffer.isReadable()).isFalse();
+    }
+
+    /**
+     * Checks that a nested record that Atlantis cannot reach is refused when the codec is built, and not at each
+     * decode, where it would count against the client. The JDK does not open the package of the record.
+     *
+     * @throws ClassNotFoundException if the JDK does not have the record
+     */
+    @Test
+    void nestedRecordOutOfReachIsRefusedAtOnce() throws ClassNotFoundException {
+        var closed = Class.forName("java.lang.constant.ModuleDescImpl");
+        var type = TypeToken.getParameterized(List.class, closed).getType();
+
+        assertThatThrownBy(() -> RecordCodec.ofValue(type))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("cannot reach")
+            .hasMessageContaining(closed.getName());
+    }
+
+    /**
+     * Checks that an exception of an accessor names the component, also when it is an
+     * {@link IndexOutOfBoundsException}, which the writer of a frame reports as a value above the cap.
+     */
+    @Test
+    void exceptionOfAnAccessorNamesTheComponent() {
+        assertThatThrownBy(() -> encode(new Broken(1)))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("Component number of record " + Broken.class.getName())
+            .hasCauseInstanceOf(IndexOutOfBoundsException.class);
+        assertThatThrownBy(() -> FrameWriter.write(FrameKind.MESSAGE, buffer -> RecordCodec.of(Broken.class).encode(buffer, new Broken(1)), registries, PacketFlow.SERVERBOUND))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("cannot be read");
+    }
+
+    /**
      * Checks that a {@code null} component, element or map value is refused with a message that names
      * {@link Optional}.
      */
@@ -728,6 +836,29 @@ class RecordCodecTest {
     }
 
     /**
+     * Checks that a codec that is still in use after the unload of its addon does not put a nested record class back
+     * into the cache, where no teardown would remove it.
+     *
+     * @throws ReflectiveOperationException if the cache cannot be read
+     */
+    @Test
+    void aLateDecodeKeepsNoNestedRecord() throws ReflectiveOperationException {
+        AddonOwnership.register("nested_addon", List.of(OwnedOuter.class.getName(), OwnedInner.class.getName()));
+        var codec = RecordCodec.of(OwnedOuter.class);
+        AddonContext.of("nested_addon").teardown();
+        AddonOwnership.unregister("nested_addon");
+
+        var value = new OwnedOuter(new OwnedInner(1));
+        var buffer = buffer();
+        codec.encode(buffer, value);
+
+        assertThat(codec.decode(buffer, PacketFlow.SERVERBOUND)).isEqualTo(value);
+        var field = RecordCodec.class.getDeclaredField("CACHE");
+        field.setAccessible(true);
+        assertThat(((Map<?, ?>) field.get(null)).keySet().stream().map(Object::toString)).doesNotContain(OwnedOuter.class.toString(), OwnedInner.class.toString());
+    }
+
+    /**
      * Checks that the codec of a record class is built once, and that the teardown of the addon that owns the class
      * drops it from the cache.
      */
@@ -806,6 +937,21 @@ class RecordCodecTest {
         }
 
         return found;
+    }
+
+    /**
+     * Makes a tree of records that each hold the next one in a list, which are two levels.
+     *
+     * @param depth the number of records
+     * @return the outermost record
+     */
+    private static Node nodes(int depth) {
+        var node = new Node(0, List.of());
+        for (var i = 1; i < depth; i++) {
+            node = new Node(0, List.of(node));
+        }
+
+        return node;
     }
 
     /**
@@ -1229,9 +1375,64 @@ class RecordCodecTest {
     record WithRawList(List names) {}
 
     /**
+     * Holds a set and a map.
+     *
+     * @param names a set
+     * @param numbers a map
+     */
+    record Duplicates(Set<String> names, Map<String, Integer> numbers) {}
+
+    /**
+     * A record whose accessor throws.
+     *
+     * @param number a number that cannot be read
+     */
+    record Broken(int number) {
+
+        /**
+         * @return never
+         */
+        @Override
+        public int number() {
+            throw new IndexOutOfBoundsException("broken");
+        }
+    }
+
+    /**
+     * A record that an addon owns in {@link #aLateDecodeKeepsNoNestedRecord()}.
+     *
+     * @param inner a nested record of the addon
+     */
+    record OwnedOuter(OwnedInner inner) {}
+
+    /**
+     * A record in {@link OwnedOuter}.
+     *
+     * @param number a number
+     */
+    record OwnedInner(int number) {}
+
+    /**
      * A record that an addon owns in {@link #codecIsCachedUntilTheOwnerTearsDown()}.
      *
      * @param number a number
      */
     record Owned(int number) {}
+
+    /**
+     * A record that can throw an error when it is made.
+     */
+    record Throwing() {
+
+        private static @Nullable Error error;
+
+        /**
+         * Throws the error, if there is one.
+         */
+        Throwing {
+            if (error != null) {
+                throw error;
+            }
+        }
+    }
 }

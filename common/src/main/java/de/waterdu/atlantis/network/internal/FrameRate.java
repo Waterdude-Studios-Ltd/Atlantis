@@ -2,9 +2,8 @@ package de.waterdu.atlantis.network.internal;
 
 /**
  * Limits the rate of the frames of one side of a connection, and the rate of their bytes. The server decodes each
- * message of a client on its thread. A valid message can cost up to the text budget of {@link RecordCodec#decode},
- * and a large message with many item stacks costs about 100 ms for each MiB, so a client that sends many small
- * messages or some large ones could keep the server thread busy. Each limit is a token bucket:
+ * message of a client on its thread, so a client that sends many small messages or some large ones could keep the server
+ * thread busy. {@link WorkRate} limits the time of the decode too, because the bytes do not show it. Each limit is a token bucket:
  * {@link #FRAMES_PER_SECOND} frames and {@link #BYTES_PER_SECOND} bytes each second, after a burst. A frame must be
  * within both limits, and takes nothing from either if it is above one.
  * <p>

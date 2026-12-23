@@ -1,13 +1,18 @@
 package de.waterdu.atlantis.network.internal;
 
 import com.sun.management.ThreadMXBean;
+import de.waterdu.atlantis.network.TestConnections;
+import de.waterdu.atlantis.network.TestMainThread;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import io.netty.buffer.Unpooled;
 import io.netty.handler.codec.EncoderException;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.PacketListener;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.network.ServerConnectionListener;
 import org.junit.jupiter.api.Test;
 
 import java.lang.management.ManagementFactory;
@@ -15,9 +20,14 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * Tests {@link AtlantisFrame}, {@link FrameWriter} and {@link FrameReader}.
@@ -26,6 +36,65 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class FramesTest {
 
     private static final RegistryAccess ACCESS = RegistryAccess.EMPTY;
+
+    /**
+     * Checks that a frame of the server is handled before the vanilla packets that came after it, for each way that a
+     * loader delivers it. Fabric gives a frame of the game to Atlantis in a task of the main thread, behind which the
+     * later packets already wait. NeoForge, and Fabric in the configuration phase, give it on the network thread.
+     */
+    @Test
+    void theClientKeepsTheOrderOfFramesAndVanillaPackets() {
+        var calls = new ArrayList<String>();
+        var mainThread = new TestMainThread();
+        var state = new ConnectionFrames(PacketFlow.CLIENTBOUND);
+        var listener = mock(PacketListener.class);
+        var before = Frames.handleOnClient(FrameKind.REPLY, (receiver, connection, frame) -> calls.add(frame.body().readUtf()));
+        try {
+            FramesTest.onNetworkThread(() -> {
+                mainThread.execute(() -> calls.add("packet 1"));
+                mainThread.execute(() -> Frames.acceptOnClient(listener, state, ACCESS, FramesTest.reply("frame in a task"), mainThread));
+                mainThread.execute(() -> calls.add("packet 2"));
+                Frames.acceptOnClient(listener, state, ACCESS, FramesTest.reply("frame on the network thread"), mainThread);
+                mainThread.execute(() -> calls.add("start of a configuration"));
+            });
+
+            assertThat(calls).isEmpty();
+
+            mainThread.runTasks();
+        } finally {
+            Frames.handleOnClient(FrameKind.REPLY, before);
+        }
+
+        assertThat(calls).containsExactly("packet 1", "frame in a task", "packet 2", "frame on the network thread", "start of a configuration");
+    }
+
+    /**
+     * Checks that a fault of a client handler that runs at once does not reach the loader, and that a frame that comes
+     * after the connection closed is not handled.
+     */
+    @Test
+    void aFrameOnTheMainThreadIsHandledSafely() {
+        var calls = new ArrayList<String>();
+        var state = new ConnectionFrames(PacketFlow.CLIENTBOUND);
+        var before = Frames.handleOnClient(FrameKind.REPLY, (receiver, connection, frame) -> {
+            calls.add("handled");
+            throw new IllegalStateException("fault of the handler");
+        });
+        try {
+            var mainThread = new TestMainThread();
+            Frames.acceptOnClient(mock(PacketListener.class), state, ACCESS, FramesTest.reply("a"), mainThread);
+
+            assertThat(calls).containsExactly("handled");
+            assertThat(state.badFrames().count()).isZero();
+
+            state.close();
+            Frames.acceptOnClient(mock(PacketListener.class), state, ACCESS, FramesTest.reply("b"), mainThread);
+        } finally {
+            Frames.handleOnClient(FrameKind.REPLY, before);
+        }
+
+        assertThat(calls).hasSize(1);
+    }
 
     /**
      * Checks that a frame of each kind, in each direction, comes back with its kind, its direction and its body.
@@ -287,6 +356,40 @@ class FramesTest {
     }
 
     /**
+     * Checks that the server tick drops a message whose parts stopped to come, on each connection of the server, and
+     * keeps one that is new. It looks once a second.
+     *
+     * @throws ReflectiveOperationException if the clock of the assembler cannot be set
+     */
+    @Test
+    void theServerTickDropsOldParts() throws ReflectiveOperationException {
+        var now = new AtomicLong();
+        var state = new ConnectionFrames(PacketFlow.SERVERBOUND);
+        var field = PartAssembler.class.getDeclaredField("clock");
+        field.setAccessible(true);
+        field.set(state.parts(), (LongSupplier) now::get);
+        var connections = List.of(TestConnections.of(state));
+        var server = mock(MinecraftServer.class);
+        var listener = mock(ServerConnectionListener.class);
+        when(server.getConnection()).thenReturn(listener);
+        when(listener.getConnections()).thenReturn(connections);
+        var parts = FrameWriter.write(FrameKind.MESSAGE, buffer -> buffer.writeBytes(new byte[AtlantisFrame.MAX_SERVERBOUND_FRAME_SIZE]), ACCESS, PacketFlow.SERVERBOUND);
+        assertThat(FrameReader.read(parts.getFirst(), ACCESS, state.parts())).isNull();
+
+        Frames.tick(server);
+        assertThat(state.parts().pending()).isEqualTo(1);
+
+        now.set(PartAssembler.TIMEOUT_MILLIS + 1);
+        when(server.getTickCount()).thenReturn(1);
+        Frames.tick(server);
+        assertThat(state.parts().pending()).isEqualTo(1);
+
+        when(server.getTickCount()).thenReturn(20);
+        Frames.tick(server);
+        assertThat(state.parts().pending()).isZero();
+    }
+
+    /**
      * Checks that the payload codec reads a length that is negative, above the cap, above the bytes left or malformed
      * as an empty frame, without an exception and without an allocation of the declared length, and skips the rest of
      * the buffer. An empty frame is a bad frame.
@@ -304,6 +407,7 @@ class FramesTest {
         aboveTheBytesLeft.writeBytes(new byte[3]);
         var malformed = new FriendlyByteBuf(Unpooled.wrappedBuffer(new byte[] {(byte) 0x80, (byte) 0x80}));
         var threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+        assertThat(threads.isThreadAllocatedMemorySupported() && threads.isThreadAllocatedMemoryEnabled()).as("the JVM measures allocations").isTrue();
         for (var buffer : List.of(negative, aboveTheCap, aboveTheBytesLeft, malformed)) {
             var before = threads.getCurrentThreadAllocatedBytes();
             var frame = AtlantisFrame.STREAM_CODEC.decode(buffer);
@@ -357,5 +461,22 @@ class FramesTest {
         var bytes = new byte[size];
         new Random(size).nextBytes(bytes);
         return bytes;
+    }
+
+    /**
+     * @param text the body of the reply
+     * @return the data of a reply frame of the server
+     */
+    private static byte[] reply(String text) {
+        return FrameWriter.write(FrameKind.REPLY, buffer -> buffer.writeUtf(text), ACCESS, PacketFlow.CLIENTBOUND).getFirst();
+    }
+
+    /**
+     * Runs a task on another thread, and waits for it.
+     *
+     * @param task the task
+     */
+    private static void onNetworkThread(Runnable task) {
+        CompletableFuture.runAsync(task, command -> new Thread(command, "Network").start()).join();
     }
 }

@@ -15,6 +15,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -136,13 +137,29 @@ public final class AddonSchemas {
      *     messages and synced values are off
      */
     public static @Nullable Long hashOf(AddonContainer container) {
+        return AddonSchemas.generation(container).hash();
+    }
+
+    /**
+     * Gives the schema hash of one generation of an addon as {@link #hashOf(AddonContainer)} does, with the problems
+     * of its messages and synced values. It logs nothing, because a generation that is not loaded can still be
+     * refused. The problems of a loaded generation are logged when it loads.
+     *
+     * @param container the generation
+     * @return the hash and the problems
+     */
+    public static Generation generation(AddonContainer container) {
+        Schema schema;
         if (Trident.container(container.id()) == container) {
-            return AddonSchemas.current().get(container.id());
+            var current = snapshot;
+            schema = (current.matches(Trident.addons()) ? current : AddonSchemas.update()).schemas().get(container.id());
+        } else {
+            var source = container.source().snapshot();
+            var loader = new GenerationLoader(container.classNames(), source, Trident.classLoader());
+            schema = AddonSchemas.compute(container, name -> Class.forName(name, false, loader));
         }
 
-        var source = container.source().snapshot();
-        var loader = new GenerationLoader(container.classNames(), source, Trident.classLoader());
-        return AddonSchemas.compute(container, name -> Class.forName(name, false, loader)).hash();
+        return schema == null ? new Generation(null, List.of()) : new Generation(schema.hash(), schema.problems().stream().map(Problem::message).toList());
     }
 
     /**
@@ -169,7 +186,14 @@ public final class AddonSchemas {
             var schemas = new LinkedHashMap<String, Schema>();
             for (var container : addons) {
                 var known = current.schemas().get(container.id());
-                schemas.put(container.id(), known != null && known.container() == container ? known : AddonSchemas.compute(container, AddonSchemas::loadedClass));
+                if (known != null && known.container() == container) {
+                    schemas.put(container.id(), known);
+                    continue;
+                }
+
+                var schema = AddonSchemas.compute(container, AddonSchemas::loadedClass);
+                schema.problems().forEach(problem -> problem.log(container.id()));
+                schemas.put(container.id(), schema);
             }
 
             var next = Snapshot.of(schemas);
@@ -204,16 +228,17 @@ public final class AddonSchemas {
      *
      * @param container the generation of the addon
      * @param classes gives the classes of the generation
-     * @return the schema. Its hash is {@code null} if the addon has no message records and no synced values, or its
-     *     messages and synced values are off.
+     * @return the schema with its problems, which are not logged. Its hash is {@code null} if the addon has no message
+     *     records and no synced values, or its messages and synced values are off.
      */
     private static Schema compute(AddonContainer container, ClassSource classes) {
         var addonId = container.id();
         var classNames = container.sharedClassNames();
         var messageTypes = new TreeSet<String>();
+        var problems = new ArrayList<Problem>();
         for (var name : container.messageTypes()) {
             if (container.clientClassNames().contains(name)) {
-                TridentLogger.warn("Addon {} has the message record {} in a client class, so it is not in the schema of the addon and cannot be sent", addonId, name);
+                problems.add(Problem.warning("Addon " + addonId + " has the message record " + name + " in a client class, so it is not in the schema of the addon and cannot be sent"));
             } else {
                 messageTypes.add(name);
             }
@@ -223,27 +248,27 @@ public final class AddonSchemas {
         try {
             var scan = SyncedScan.scan(container.source().snapshot(), classNames);
             for (var skipped : scan.skipped()) {
-                TridentLogger.warn("Addon {} has a synced value that its schema does not have, so the declaration fails when it runs: {}. {}.", addonId, skipped,
-                        SyncedScan.RULE);
+                problems.add(Problem.warning("Addon " + addonId + " has a synced value that its schema does not have, so the declaration fails when it runs: " + skipped
+                        + ". " + SyncedScan.RULE + "."));
             }
 
             synced = scan.declarations();
         } catch (SyncedScan.ScanException e) {
-            AddonSchemas.off(addonId, "the scan of its synced values failed: " + e.getMessage(), null);
-            return new Schema(container, null, Set.of(), null);
+            problems.add(Problem.off(addonId, "the scan of its synced values failed: " + e.getMessage(), null));
+            return new Schema(container, null, Set.of(), null, problems);
         } catch (RuntimeException e) {
-            AddonSchemas.off(addonId, "the scan of its synced values failed: " + e, e);
-            return new Schema(container, null, Set.of(), null);
+            problems.add(Problem.off(addonId, "the scan of its synced values failed: " + e, e));
+            return new Schema(container, null, Set.of(), null, problems);
         }
 
         if (messageTypes.isEmpty() && synced.isEmpty()) {
-            return new Schema(container, null, Set.of(), synced);
+            return new Schema(container, null, Set.of(), synced, problems);
         }
 
         if (!Hello.isValidAddonId(addonId) || !Hello.isValidVersion(container.metadata().version())) {
-            AddonSchemas.off(addonId, "the handshake cannot send its ID or its version " + container.metadata().version() + ": each has at most "
-                    + Hello.MAX_ID_LENGTH + " characters, and a version has only letters, digits, '.', '+', '-' and '_'", null);
-            return new Schema(container, null, Set.of(), synced);
+            problems.add(Problem.off(addonId, "the handshake cannot send its ID or its version " + container.metadata().version() + ": each has at most "
+                    + Hello.MAX_ID_LENGTH + " characters, and a version has only letters, digits, '.', '+', '-' and '_'", null));
+            return new Schema(container, null, Set.of(), synced, problems);
         }
 
         var types = new HashMap<String, Class<?>>();
@@ -252,15 +277,15 @@ public final class AddonSchemas {
             for (var name : messageTypes) {
                 var type = classes.load(name);
                 if (!type.isRecord() || !AddonMessage.class.isAssignableFrom(type)) {
-                    AddonSchemas.off(addonId, "the scan found " + name + ", which is not a record that implements AddonMessage", null);
-                    return new Schema(container, null, Set.of(), synced);
+                    problems.add(Problem.off(addonId, "the scan found " + name + ", which is not a record that implements AddonMessage", null));
+                    return new Schema(container, null, Set.of(), synced, problems);
                 }
 
                 var id = MessageSchema.id(addonId, type.asSubclass(AddonMessage.class));
                 var other = types.putIfAbsent(id, type);
                 if (other != null) {
-                    AddonSchemas.off(addonId, "the message records " + other.getName() + " and " + type.getName() + " both have the ID " + id, null);
-                    return new Schema(container, null, Set.of(), synced);
+                    problems.add(Problem.off(addonId, "the message records " + other.getName() + " and " + type.getName() + " both have the ID " + id, null));
+                    return new Schema(container, null, Set.of(), synced, problems);
                 }
 
                 lines.add(id + " " + MessageSchema.describe(classNames, type));
@@ -271,26 +296,66 @@ public final class AddonSchemas {
                 lines.add("synced " + declaration.kind() + " " + addonId + ":" + declaration.name() + " " + MessageSchema.describe(classNames, type));
             }
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
-            AddonSchemas.off(addonId, "its message records or synced values cannot be read: " + e, e);
-            return new Schema(container, null, Set.of(), synced);
+            problems.add(Problem.off(addonId, "its message records or synced values cannot be read: " + e, e));
+            return new Schema(container, null, Set.of(), synced, problems);
         }
 
-        return new Schema(container, MessageSchema.hash(lines), Set.copyOf(types.keySet()), synced);
+        return new Schema(container, MessageSchema.hash(lines), Set.copyOf(types.keySet()), synced, problems);
     }
 
     /**
-     * Logs that the messages and synced values of an addon are off.
+     * The schema hash of one generation of an addon and what is wrong with it.
      *
-     * @param addonId the ID of the addon
-     * @param reason why they are off
-     * @param error the error that turned them off, or {@code null} if there is none
+     * @param hash the schema hash, or {@code null} if the generation has no message records and no synced values, or
+     *     its messages and synced values are off
+     * @param problems the problems of its messages and synced values, each as a line for the log
      */
-    private static void off(String addonId, String reason, @Nullable Throwable error) {
-        var message = "The messages and synced values of addon " + addonId + " are off, because " + reason;
-        if (error == null) {
-            TridentLogger.error(message);
-        } else {
-            TridentLogger.logFor(addonId, Severity.ERROR, message, error);
+    public record Generation(@Nullable Long hash, List<String> problems) {}
+
+    /**
+     * A problem of the messages and synced values of a generation of an addon.
+     *
+     * @param severity the level of the log line
+     * @param message what is wrong
+     * @param error the error, or {@code null} if there is none
+     */
+    private record Problem(Severity severity, String message, @Nullable Throwable error) {
+
+        /**
+         * Makes the problem of a declaration that is left out.
+         *
+         * @param message what is wrong
+         * @return the problem
+         */
+        static Problem warning(String message) {
+            return new Problem(Severity.WARN, message, null);
+        }
+
+        /**
+         * Makes the problem that the messages and synced values of an addon are off.
+         *
+         * @param addonId the ID of the addon
+         * @param reason why they are off
+         * @param error the error that turned them off, or {@code null} if there is none
+         * @return the problem
+         */
+        static Problem off(String addonId, String reason, @Nullable Throwable error) {
+            return new Problem(Severity.ERROR, "The messages and synced values of addon " + addonId + " are off, because " + reason, error);
+        }
+
+        /**
+         * Logs the problem.
+         *
+         * @param addonId the ID of the addon
+         */
+        void log(String addonId) {
+            if (this.error != null) {
+                TridentLogger.logFor(addonId, this.severity, this.message, this.error);
+            } else if (this.severity == Severity.ERROR) {
+                TridentLogger.error("{}", this.message);
+            } else {
+                TridentLogger.warn("{}", this.message);
+            }
         }
     }
 
@@ -318,8 +383,9 @@ public final class AddonSchemas {
      *     messages and synced values are off
      * @param ids the IDs of the message records, or none if the addon has no message records or its messages are off
      * @param synced the synced values that the scan found, by name, or {@code null} if the scan failed
+     * @param problems what is wrong with the messages and synced values
      */
-    private record Schema(AddonContainer container, @Nullable Long hash, Set<String> ids, @Nullable Map<String, SyncedScan.Declaration> synced) {}
+    private record Schema(AddonContainer container, @Nullable Long hash, Set<String> ids, @Nullable Map<String, SyncedScan.Declaration> synced, List<Problem> problems) {}
 
     /**
      * Defines the classes of one generation of an addon from its source, for {@link #hashOf(AddonContainer)}. It

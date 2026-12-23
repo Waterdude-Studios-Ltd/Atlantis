@@ -100,10 +100,9 @@ public final class Network {
      *
      * @param message the message, which is not an {@link AddonRequest}
      * @return {@code true} if the message was sent, which does not say that the server handled it, {@code false} if
-     *     this client is not in the game, the server does
-     *     not have the channel or the addon with the same messages, the message would go above the rate of the client
-     *     (see the class Javadoc), and always on a dedicated server. {@link #serverHasAddon(String)} tells if a later
-     *     try can work.
+     *     this client is not in the game, the server does not have the channel or the addon with the same messages, the
+     *     message would go above the rate of the client (see the class Javadoc), and always on a dedicated server.
+     *     {@link #serverHasAddon(String)} tells if a later try can work.
      * @throws IllegalArgumentException if the message is not a record of a loaded addon, is a request, or is larger
      *     than 1 MiB
      */
@@ -182,10 +181,10 @@ public final class Network {
      *
      * @param request the request
      * @param <R> the type of the reply
-     * @return the future of the reply, which completes on the client main thread. It fails with
-     *     {@link AddonRequestException} at once if this client is not in the game, the server does not have the addon
-     *     with the same messages, the request would go above the rate of the client (see the class Javadoc), or on a
-     *     dedicated server.
+     * @return the future of the reply. It completes on the client main thread, or on the calling thread if the request
+     *     cannot be sent. It fails with {@link AddonRequestException} at once if this client is not in the game, the
+     *     server does not have the addon with the same messages, the request would go above the rate of the client
+     *     (see the class Javadoc), or on a dedicated server.
      * @throws IllegalArgumentException if the request is not a record of a loaded addon, or is larger than 1 MiB
      */
     @SuppressWarnings("unchecked")

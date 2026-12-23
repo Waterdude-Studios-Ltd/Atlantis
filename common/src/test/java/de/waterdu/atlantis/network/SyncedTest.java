@@ -2,9 +2,11 @@ package de.waterdu.atlantis.network;
 
 import com.mojang.serialization.Lifecycle;
 import de.waterdu.atlantis.client.network.ClientNetwork;
+import de.waterdu.atlantis.network.internal.AtlantisFrame;
 import de.waterdu.atlantis.network.internal.ConnectionFrames;
 import de.waterdu.atlantis.network.internal.FrameKind;
 import de.waterdu.atlantis.network.internal.FrameReader;
+import de.waterdu.atlantis.network.internal.FrameSlot;
 import de.waterdu.atlantis.network.internal.FrameWriter;
 import de.waterdu.atlantis.network.internal.Frames;
 import de.waterdu.atlantis.network.internal.SyncedValues;
@@ -12,8 +14,10 @@ import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.LogCapture;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.test.AddonClasses;
+import de.waterdu.atlantis.test.TestModLoader;
 import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.trident.AddonRegistries;
+import de.waterdu.atlantis.trident.AddonReloader;
 import de.waterdu.atlantis.trident.Trident;
 import io.netty.buffer.Unpooled;
 import net.minecraft.core.MappedRegistry;
@@ -28,11 +32,14 @@ import net.minecraft.network.PacketListener;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.VarInt;
 import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.Enchantments;
 import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.config.Configurator;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -41,10 +48,9 @@ import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -488,7 +494,7 @@ class SyncedTest {
                 .hasMessageContaining("java.lang.Thread");
         assertThatThrownBy(() -> AddonOwnership.runAs(POINTS, () -> Synced.global(POINTS, "bytes", byte[].class, new byte[0])))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("arrays are not supported: use a List in a record");
+                .hasMessageContaining("Arrays are not supported. Use a List in a record.");
 
         var name = String.valueOf("elsewhere");
         assertThatThrownBy(() -> AddonOwnership.runAs(POINTS, () -> Synced.global(POINTS, name, Integer.class, 0)))
@@ -542,6 +548,179 @@ class SyncedTest {
     }
 
     /**
+     * Checks that the warning for a value that the client did not declare yet comes again after a teardown, and not
+     * while a change of the addon runs, because the setup method did not run again then.
+     *
+     * @throws ReflectiveOperationException if the state of the addon cannot be set
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aLateDeclarationWarnsOnceForEachGeneration() throws ReflectiveOperationException {
+        var field = AddonReloader.class.getDeclaredField("STATES");
+        field.setAccessible(true);
+        var states = (Map<String, AddonReloader.State>) field.get(null);
+        try (var log = LogCapture.atlantis()) {
+            states.put(POINTS, AddonReloader.State.TORN_DOWN);
+            this.viewer.client(SyncedTest.sync(POINTS + ":points", 1));
+            assertThat(log.events(Level.WARN)).isEmpty();
+
+            states.remove(POINTS);
+            this.viewer.client(SyncedTest.sync(POINTS + ":points", 2));
+            assertThat(log.events(Level.WARN)).hasSize(1);
+
+            SyncedValues.removeAddon(POINTS);
+            this.viewer.client(SyncedTest.sync(POINTS + ":points", 3));
+            assertThat(log.events(Level.WARN)).hasSize(2);
+        } finally {
+            states.remove(POINTS);
+        }
+    }
+
+    /**
+     * Checks that a kept value with bytes left after it is dropped at the declaration with a debug line, as a value
+     * that comes after the declaration is.
+     */
+    @Test
+    void aKeptValueWithBytesLeftIsDropped() {
+        var level = LogManager.getLogger("Atlantis").getLevel();
+        Configurator.setLevel("Atlantis", Level.DEBUG);
+        try (var log = LogCapture.atlantis()) {
+            this.viewer.client(FrameWriter.write(FrameKind.SYNC, buffer -> {
+                VarInt.write(buffer, 1);
+                buffer.writeUtf(POINTS + ":points");
+                VarInt.write(buffer, 2);
+                buffer.writeBytes(new byte[] {5, 5});
+            }, access(), PacketFlow.CLIENTBOUND));
+            var points = AddonOwnership.runAs(POINTS, PointsAddon::points);
+
+            assertThat(points.get()).isZero();
+            assertThat(log.events(Level.DEBUG)).anyMatch(event -> event.getMessage().getFormattedMessage().contains("points:points: 1 bytes are left"));
+        } finally {
+            Configurator.setLevel("Atlantis", level);
+        }
+    }
+
+    /**
+     * Checks that a flush does not ask the loader for the channel of a client without Atlantis, and that the client
+     * gets the full state when its hello comes later.
+     */
+    @Test
+    void aClientWithoutAtlantisIsNotAskedForItsChannel() {
+        AddonOwnership.runAs(POINTS, PointsAddon::points);
+        this.viewer.hasAtlantis = false;
+
+        SyncedValues.flush(List.of(this.viewer));
+        SyncedValues.flush(List.of(this.viewer));
+
+        assertThat(this.viewer.asked).isZero();
+        assertThat(this.viewer.sent).isEmpty();
+
+        this.viewer.hasAtlantis = true;
+        SyncedValues.flush(List.of(this.viewer));
+
+        assertThat(this.viewer.sent).hasSize(1);
+    }
+
+    /**
+     * Checks that a connection whose send failed gets every value again later, also a value that did not change since.
+     */
+    @Test
+    void aFailedSendGivesTheFullStateLater() {
+        var points = AddonOwnership.runAs(POINTS, PointsAddon::points);
+        this.listen(points);
+        SyncedValues.flush(List.of(this.viewer));
+        points.set(this.player, 4);
+
+        this.viewer.sends = false;
+        SyncedValues.flush(List.of(this.viewer));
+        assertThat(this.calls).containsExactly("points 0");
+
+        this.viewer.sends = true;
+        SyncedValues.flush(List.of(this.viewer));
+        assertThat(this.calls).containsExactly("points 0", "points 4");
+    }
+
+    /**
+     * Checks that values that together are above the clientbound message cap go in more than one message.
+     */
+    @Test
+    void valuesAboveTheCapGoInMoreMessages() {
+        var motd = AddonOwnership.runAs(POINTS, PointsAddon::motd);
+        var score = AddonOwnership.runAs(POINTS, PointsAddon::score);
+        var text = "x".repeat(AtlantisFrame.MAX_CLIENTBOUND_MESSAGE_SIZE * 2 / 3);
+        motd.set(text);
+        score.set(this.player, new Score(text, 1));
+
+        SyncedValues.flush(List.of(this.viewer));
+
+        assertThat(this.viewer.sent).hasSize(2);
+        assertThat(motd.get()).hasSameSizeAs(text);
+        assertThat(score.get().name()).hasSameSizeAs(text);
+    }
+
+    /**
+     * Checks that the close of an old connection keeps the values of a player whose new connection owns them, and that
+     * the close of the new one removes them.
+     */
+    @Test
+    void theCloseOfAnOldConnectionKeepsTheValues() {
+        var points = AddonOwnership.runAs(POINTS, PointsAddon::points);
+        var first = new FrameSlot();
+        var second = new FrameSlot();
+        SyncedValues.login(first.get(PacketFlow.SERVERBOUND), this.player.getUUID());
+        points.set(this.player, 7);
+        SyncedValues.login(second.get(PacketFlow.SERVERBOUND), this.player.getUUID());
+
+        first.drop();
+        assertThat(points.get(this.player)).isEqualTo(7);
+
+        second.drop();
+        assertThat(points.get(this.player)).isZero();
+    }
+
+    /**
+     * Checks that a server stop forgets each connection, also one that never handled its disconnection.
+     *
+     * @throws ReflectiveOperationException if the open connections cannot be read
+     */
+    @Test
+    void aServerStopForgetsTheConnections() throws ReflectiveOperationException {
+        AddonOwnership.runAs(POINTS, PointsAddon::points);
+        SyncedValues.flush(List.of(this.viewer));
+        var field = Class.forName(SyncedValues.class.getName() + "$Session").getDeclaredField("OPEN");
+        field.setAccessible(true);
+        assertThat((Set<?>) field.get(null)).isNotEmpty();
+
+        SyncedValues.onServerStopped();
+
+        assertThat((Set<?>) field.get(null)).isEmpty();
+    }
+
+    /**
+     * Checks that a global value gives the value of the server on the server thread, also in a game that is a client,
+     * and that a per-player value refuses the call there.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void theServerThreadReadsTheServerValue(TestModLoader loader) {
+        var motd = AddonOwnership.runAs(POINTS, PointsAddon::motd);
+        var points = AddonOwnership.runAs(POINTS, PointsAddon::points);
+        motd.set("server");
+        var server = mock(MinecraftServer.class);
+        loader.server(server);
+        try {
+            assertThat(motd.get()).isEqualTo("hi");
+
+            when(server.isSameThread()).thenReturn(true);
+            assertThat(motd.get()).isEqualTo("server");
+            assertThatThrownBy(points::get).isInstanceOf(IllegalStateException.class).hasMessageContaining("per player");
+        } finally {
+            loader.server(null);
+        }
+    }
+
+    /**
      * Checks that the handle of a listener removes only that listener.
      */
     @Test
@@ -570,17 +749,20 @@ class SyncedTest {
         var points = AddonOwnership.runAs(POINTS, PointsAddon::points);
         AddonOwnership.runAs(POINTS, () -> points.onChange(value -> this.calls.add(Thread.currentThread().getName() + " " + AddonOwnership.callerAddon() + " " + value)));
         Frames.handleOnClient(FrameKind.SYNC, (listener, connection, frame) -> SyncedValues.receiveOnClient(connection, frame, addon -> true));
-        var mainThread = Executors.newSingleThreadExecutor(task -> new Thread(task, "Client main"));
-        try {
+        var mainThread = new TestMainThread();
+        var network = new Thread(() -> {
             for (var data : SyncedTest.sync(POINTS + ":points", 8)) {
                 Frames.acceptOnClient(mock(PacketListener.class), this.viewer.client, access(), data, mainThread);
             }
-        } finally {
-            mainThread.shutdown();
-            assertThat(mainThread.awaitTermination(60, TimeUnit.SECONDS)).isTrue();
-        }
+        }, "Network");
+        network.start();
+        network.join();
 
-        assertThat(this.calls).containsExactly("Client main points 8");
+        assertThat(this.calls).isEmpty();
+
+        mainThread.runTasks();
+
+        assertThat(this.calls).containsExactly(Thread.currentThread().getName() + " points 8");
         assertThat(points.get()).isEqualTo(8);
     }
 
@@ -781,7 +963,10 @@ class SyncedTest {
         private final List<List<byte[]>> sent = new ArrayList<>();
         private RegistryAccess serverAccess = SyncedTest.access();
         private RegistryAccess clientAccess = SyncedTest.access();
+        private boolean hasAtlantis = true;
         private boolean canSend = true;
+        private boolean sends = true;
+        private int asked;
         private Set<String> enabled = Set.of(POINTS, OTHER);
 
         /**
@@ -817,10 +1002,21 @@ class SyncedTest {
         }
 
         /**
+         * @return {@code true} if the client has Atlantis
+         */
+        @Override
+        public boolean hasAtlantis() {
+            return this.hasAtlantis;
+        }
+
+        /**
+         * Counts the call.
+         *
          * @return {@code true} if the client has the channel
          */
         @Override
         public boolean canSend() {
+            this.asked++;
             return this.canSend;
         }
 
@@ -853,10 +1049,14 @@ class SyncedTest {
          * Records the frames and passes them to the client side.
          *
          * @param frames the data of the frames
-         * @return {@code true}
+         * @return {@code true}, or {@code false} without a send if the connection refuses it
          */
         @Override
         public boolean send(List<byte[]> frames) {
+            if (!this.sends) {
+                return false;
+            }
+
             this.sent.add(frames);
             this.client(frames);
             return true;

@@ -166,6 +166,34 @@ class AddonSchemasTest {
     }
 
     /**
+     * Checks that the schema of a generation that is not loaded gives its problems and logs nothing, because the
+     * generation can still be refused.
+     */
+    @Test
+    void aGenerationThatIsNotLoadedLogsNothing() {
+        try (var log = LogCapture.atlantis()) {
+            var generation = AddonSchemas.generation(AddonClasses.container("mixed", Set.of(), MixedPoints.class, DynamicName.class));
+
+            assertThat(generation.hash()).isNotNull();
+            assertThat(generation.problems()).hasSize(1).first().asString().contains("is not a string constant");
+            assertThat(log.events(Level.WARN)).isEmpty();
+        }
+    }
+
+    /**
+     * Checks that the scan reads the declarations in code of the Kotlin compiler.
+     */
+    @Test
+    void theScanReadsKotlinCode() {
+        Trident.add(AddonClasses.container("kotlin", Set.of(), KotlinPoints.class));
+
+        assertThat(AddonSchemas.syncedValues("kotlin")).containsOnly(
+                Map.entry("points", new SyncedScan.Declaration("points", true, Integer.class.getName())),
+                Map.entry("motd", new SyncedScan.Declaration("motd", false, String.class.getName()))
+        );
+    }
+
+    /**
      * Checks that a call that the scan cannot read, such as a name that is a parameter or a type that is an array, is
      * left out of the schema with a warning that gives the rule, and leaves the messages and the other synced values
      * of the addon on.
@@ -186,7 +214,7 @@ class AddonSchemasTest {
             var warnings = log.events(Level.WARN).stream().map(event -> event.getMessage().getFormattedMessage()).toList();
             assertThat(warnings).hasSize(2);
             assertThat(warnings).anyMatch(line -> line.contains("DynamicName.declare declares a synced value whose name is not a string constant"));
-            assertThat(warnings).anyMatch(line -> line.contains("arrays are not supported: use a List in a record"));
+            assertThat(warnings).anyMatch(line -> line.contains("an array type, which is not supported. Use a List in a record"));
             assertThat(warnings).allMatch(line -> line.contains(SyncedScan.RULE));
         }
     }

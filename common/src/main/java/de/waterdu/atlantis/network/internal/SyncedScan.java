@@ -163,7 +163,7 @@ public final class SyncedScan {
 
             var type = SyncedScan.resolve(frame.getStack(top - 2), frames, method);
             if (type instanceof LdcInsnNode ldc && ldc.cst instanceof Type array && array.getSort() == Type.ARRAY) {
-                skipped.add(where + " declares the synced value " + name + " with an array type: arrays are not supported: use a List in a record");
+                skipped.add(where + " declares the synced value " + name + " with an array type, which is not supported. Use a List in a record");
                 continue;
             }
 

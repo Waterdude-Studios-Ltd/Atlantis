@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -68,6 +69,44 @@ class ReceiveRateTest {
         assertThat(ReceiveRate.of(first, this.player)).isSameAs(rate);
         assertThat(ReceiveRate.of(second, this.player)).isSameAs(rate);
         assertThat(ReceiveRate.of(this.connection(), UUID.randomUUID())).isNotSameAs(rate);
+    }
+
+    /**
+     * Checks that the limit of the decode time is shared like the rate: two open connections of one account use the same one, a used
+     * one stays after the last connection closed, and it is forgotten when it is full again.
+     */
+    @Test
+    void theWorkLimitIsSharedToo() {
+        var first = this.connection();
+        var second = this.connection();
+        var work = ReceiveRate.workOf(first, this.player);
+
+        assertThat(ReceiveRate.workOf(second, this.player)).isSameAs(work);
+        assertThat(ReceiveRate.workOf(this.connection(), UUID.randomUUID())).isNotSameAs(work);
+
+        work.run(0, System.nanoTime(), decode -> {
+            decode.charge(TimeUnit.MILLISECONDS.toNanos(40));
+            return null;
+        });
+        first.close();
+        second.close();
+        ReceiveRate.expire(System.nanoTime());
+
+        assertThat(ReceiveRate.workOf(this.connection(), this.player)).isSameAs(work);
+
+        Handshake.onServerStopped();
+        var third = this.connection();
+        ReceiveRate.workOf(third, this.player).run(0, System.nanoTime(), decode -> {
+            decode.charge(TimeUnit.MILLISECONDS.toNanos(40));
+            return null;
+        });
+        third.close();
+
+        assertThat(ReceiveRate.knows(this.player)).isTrue();
+
+        ReceiveRate.expire(ReceiveRateTest.whenFull());
+
+        assertThat(ReceiveRate.knows(this.player)).isFalse();
     }
 
     /**
@@ -198,6 +237,6 @@ class ReceiveRateTest {
      * @return a time when each rate that is used now is full again
      */
     private static long whenFull() {
-        return System.nanoTime() + Duration.ofSeconds(9).toNanos();
+        return System.nanoTime() + Duration.ofSeconds(13).toNanos();
     }
 }

@@ -12,12 +12,12 @@ import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerCommonPacketListenerImpl;
+import net.minecraft.util.thread.BlockableEventLoop;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executor;
 
 /**
  * The send and receive entry points of the {@code atlantis:main} channel, and its handler tables.
@@ -44,7 +44,9 @@ import java.util.concurrent.Executor;
  * payload codec already copied the bytes out of the Netty buffer into an array that Atlantis owns, and the body is a
  * buffer over that array or over the joined parts, so another thread can read it. Frames then runs the handler on the
  * server thread, or on the client main thread, and the handler decodes the body there. Thus a decode never races a
- * change of the addons, which also happens on that thread.
+ * change of the addons, which also happens on that thread. A caller that is on that thread already runs the handler at
+ * once. The loader then runs in a task of the thread, behind the vanilla packets that came before the frame. A new task
+ * would run after the vanilla packets that came later, such as the start of a configuration.
  *
  * <h2>Registries</h2>
  * The server reads and writes bodies with {@code server.registryAccess()} in both phases. The client uses the registries
@@ -62,7 +64,7 @@ import java.util.concurrent.Executor;
  * exceptions and errors included, is a fault of the handler: it does not count against the peer, and it is logged at
  * the warn level with its stack, at most once each {@link HandlerFaults#LOG_INTERVAL_MILLIS} per connection. Only a
  * {@link VirtualMachineError} other than a {@link StackOverflowError} goes on. No other throwable of a frame reaches
- * the loader, no error of a decode stops the main thread, and no peer can flood the log.
+ * the loader, no error of a decode stops the main thread, and no client can flood the log.
  * <p>
  * A frame above the frame rate or the byte rate of {@link FrameRate} is dropped, with the message that it is a part of.
  * At most one such frame each second counts as a bad frame, so only a client that stays above the rate is disconnected.
@@ -70,7 +72,9 @@ import java.util.concurrent.Executor;
  *
  * <h2>Sends</h2>
  * Each send asks the loader first if the peer has the channel, and sends nothing if not. All frames of one
- * {@link FrameWriter#write} result go out as one unit per connection, so the parts of two messages never mix.
+ * {@link FrameWriter#write} result go out as one unit per connection, so no other unit goes between them. A loader can
+ * still put a frame that is sent on the network thread between frames that wait for that thread. Then the parts of two
+ * messages mix, and {@link PartAssembler} joins them by their sequence ID.
  */
 public final class Frames {
 
@@ -154,7 +158,8 @@ public final class Frames {
      * Sends frames to the client of a connection as one unit, such as all the frames of one {@link FrameWriter#write}
      * result. It never throws for a client without the channel. On NeoForge the client can remove the channel between
      * the check and the send, or between two frames of the unit, and NeoForge then refuses the send: the frames that
-     * are left are not sent, and the client drops the parts that it got when they expire.
+     * are left are not sent, and the client drops the parts that it got when they expire. The loader can encode the
+     * frames later on the network thread, so do not change the arrays after the call.
      *
      * @param listener the server listener of the connection
      * @param frames the data of the frames, in the order to send them
@@ -264,16 +269,17 @@ public final class Frames {
     }
 
     /**
-     * Reads a frame that came to the client, and runs its handler on the client main thread. The client receiver calls
-     * it on the thread that the loader delivers the frame on.
+     * Reads a frame that came to the client, and runs its handler on the client main thread: at once if the caller is on
+     * it, otherwise as a task of it, so that the handler runs between the vanilla packets that came before and after the
+     * frame. The client receiver calls it on the thread that the loader delivers the frame on.
      *
      * @param listener the client listener of the connection
      * @param state the frame state of the connection
      * @param access the registries of the connection
      * @param data the bytes of the frame
-     * @param mainThread runs a task on the client main thread
+     * @param mainThread the client main thread
      */
-    public static void acceptOnClient(PacketListener listener, ConnectionFrames state, RegistryAccess access, byte[] data, Executor mainThread) {
+    public static void acceptOnClient(PacketListener listener, ConnectionFrames state, RegistryAccess access, byte[] data, BlockableEventLoop<?> mainThread) {
         FrameReader.Frame frame;
         try {
             frame = FrameReader.read(data, access, state.parts());
@@ -292,22 +298,11 @@ public final class Frames {
             return;
         }
 
-        mainThread.execute(() -> {
-            if (state.closed()) {
-                return;
-            }
-
-            try {
-                handler.handle(listener, state, frame);
-            } catch (Throwable e) {
-                Frames.rethrowIfFatal(e);
-                if (Frames.isBadFrame(e)) {
-                    Frames.badOnClient(state, e);
-                } else {
-                    Frames.handlerFailed(state, "The client handler of " + frame.kind() + " frames failed", e);
-                }
-            }
-        });
+        if (mainThread.isSameThread()) {
+            Frames.dispatchOnClient(listener, state, handler, frame);
+        } else {
+            mainThread.execute(() -> Frames.dispatchOnClient(listener, state, handler, frame));
+        }
     }
 
     /**
@@ -387,6 +382,32 @@ public final class Frames {
                 Frames.badOnServer(listener, server, state, e);
             } else {
                 Frames.handlerFailed(state, "The server handler of " + frame.kind() + " frames failed for " + listener.getOwner().getName(), e);
+            }
+        }
+    }
+
+    /**
+     * Runs the handler of a frame on the client main thread. A frame, read or decode error of the handler makes the frame
+     * bad. Any other exception of the handler is a fault of the handler.
+     *
+     * @param listener the client listener of the connection
+     * @param state the frame state of the connection
+     * @param handler the handler of the kind of the frame
+     * @param frame the frame
+     */
+    private static void dispatchOnClient(PacketListener listener, ConnectionFrames state, ClientFrameHandler handler, FrameReader.Frame frame) {
+        if (state.closed()) {
+            return;
+        }
+
+        try {
+            handler.handle(listener, state, frame);
+        } catch (Throwable e) {
+            Frames.rethrowIfFatal(e);
+            if (Frames.isBadFrame(e)) {
+                Frames.badOnClient(state, e);
+            } else {
+                Frames.handlerFailed(state, "The client handler of " + frame.kind() + " frames failed", e);
             }
         }
     }
@@ -480,7 +501,7 @@ public final class Frames {
      */
     private static void badOnClient(ConnectionFrames state, Throwable problem) {
         state.badFrames().record(Frames.nowMillis());
-        AtlantisLogger.debug("Dropped a bad frame from the server: {}", problem.toString());
+        AtlantisLogger.debug("Dropped a bad frame from the server: {}", HandlerFaults.describe(problem));
     }
 
     /**

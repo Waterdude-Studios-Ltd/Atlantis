@@ -4,8 +4,8 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.MapCodec;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import io.netty.buffer.Unpooled;
-import net.minecraft.ChatFormatting;
 import io.netty.handler.codec.DecoderException;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.locale.Language;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -168,7 +168,7 @@ class UntrustedContentTest {
      */
     @Test
     void translationTextCountsItsPartsAndArguments() {
-        var content = new UntrustedContent(BUDGET, HOOKS);
+        var content = new UntrustedContent(BUDGET, DecodeWork.unlimited(0), HOOKS);
         var decoded = content.readText(encode(Component.translatable(PERCENT_BEFORE, Component.literal("ab").withStyle(ChatFormatting.RED))));
 
         assertThat(content.size(decoded)).isEqualTo(12L);
@@ -180,7 +180,7 @@ class UntrustedContentTest {
      */
     @Test
     void keybindCountsTheTextOfItsName() {
-        var content = new UntrustedContent(BUDGET, HOOKS);
+        var content = new UntrustedContent(BUDGET, DecodeWork.unlimited(0), HOOKS);
         var decoded = content.readText(encode(Component.keybind("key.jump")));
 
         assertThat(content.size(decoded)).isEqualTo(11L);
@@ -196,7 +196,7 @@ class UntrustedContentTest {
     private static void assertRefused(Component text, UntrustedContent.Translations hooks) {
         var buffer = encode(text);
 
-        assertTimeoutPreemptively(Duration.ofSeconds(30), () -> assertThatThrownBy(() -> new UntrustedContent(BUDGET, hooks).readText(buffer))
+        assertTimeoutPreemptively(Duration.ofSeconds(30), () -> assertThatThrownBy(() -> new UntrustedContent(BUDGET, DecodeWork.unlimited(0), hooks).readText(buffer))
             .isInstanceOf(DecoderException.class)
             .hasMessageContaining("expand")
         );

@@ -5,6 +5,7 @@ import de.waterdu.atlantis.Strings;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.GameTestConnections;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
+import de.waterdu.atlantis.gametest.GameTestWaits;
 import de.waterdu.atlantis.gametest.trident.EarlyMixinGameTest;
 import de.waterdu.atlantis.mixin.network.MixinServerCommonPacketListenerImpl;
 import de.waterdu.atlantis.network.ClientInfo;
@@ -134,6 +135,40 @@ public final class MessagesGameTest {
     }
 
     /**
+     * Checks that a message to all clients goes to the player whose client has the channel and the addon and not to the
+     * player whose client does not have the addon, and that the result is the number of players that it went to. Other
+     * tests can have players with the addon at the same time.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void toClientsGoesToEachPlayerWithTheAddon(GameTestHelper helper) {
+        var with = GameTestPlayers.mock(helper);
+        var without = GameTestPlayers.mock(helper);
+        for (var player : List.of(with, without)) {
+            GameTestConnections.registerChannel(player.connection, AtlantisFrame.ID);
+        }
+
+        MessagesGameTest.enable(with, MessagesGameTest.earlyAddon());
+        MessagesGameTest.enable(without, Map.of());
+
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(Frames.canSend(with.connection) && Frames.canSend(without.connection), "a mock player does not have the channel"))
+                .thenExecute(() -> {
+                    GameTestConnections.sent(with);
+                    GameTestConnections.sent(without);
+                    var expected = helper.getLevel().getServer().getPlayerList().getPlayers().stream()
+                            .filter(player -> Handshake.isEnabled(player.getUUID(), EarlyMixinGameTest.EARLY_ID) && Frames.canSend(player.connection))
+                            .count();
+
+                    helper.assertValueEqual((long) Network.toClients(MessagesGameTest.ping(8, "all")), expected, "players that the message went to");
+                    helper.assertValueEqual(MessagesGameTest.frames(with).size(), 1, "frames to the client with the addon");
+                    helper.assertValueEqual(MessagesGameTest.frames(without).size(), 0, "frames to the client without the addon");
+                })
+                .thenSucceed();
+    }
+
+    /**
      * Checks that the server handler of a message runs on the server thread, as its addon, with the player and the
      * message, when the frame comes on another thread, as NeoForge delivers it.
      *
@@ -148,6 +183,7 @@ public final class MessagesGameTest {
         var ping = MessagesGameTest.ping(3, "thread");
         var type = (Class<AddonMessage>) ping.getClass();
         var calls = new CopyOnWriteArrayList<String>();
+        GameTestWaits.atTheEnd(helper, () -> MessageRegistry.removeServerHandler(type));
         AddonOwnership.runAs(EarlyMixinGameTest.EARLY_ID, () -> Network.onServer(type, (sender, message) ->
                 calls.add(server.isSameThread() + " " + AddonOwnership.callerAddon() + " " + (sender == player) + " " + message.equals(ping))));
         var frames = MessageRegistry.write(FrameKind.MESSAGE, 0, MessageRegistry.type(type), ping, server.registryAccess(), PacketFlow.SERVERBOUND);
@@ -156,7 +192,6 @@ public final class MessagesGameTest {
 
         helper.startSequence()
                 .thenWaitUntil(() -> helper.assertValueEqual(List.copyOf(calls), List.of("true " + EarlyMixinGameTest.EARLY_ID + " true true"), "handler calls"))
-                .thenExecute(() -> MessageRegistry.removeServerHandler(type))
                 .thenSucceed();
     }
 

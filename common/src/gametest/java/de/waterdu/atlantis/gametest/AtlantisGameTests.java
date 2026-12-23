@@ -24,6 +24,7 @@ import de.waterdu.atlantis.gametest.network.HandshakeGameTest;
 import de.waterdu.atlantis.gametest.network.MessagesGameTest;
 import de.waterdu.atlantis.gametest.network.SyncedGameTest;
 import de.waterdu.atlantis.gametest.network.UntrustedTextGameTest;
+import de.waterdu.atlantis.gametest.network.UntrustedWorkGameTest;
 import de.waterdu.atlantis.gametest.occasion.OccasionGameTest;
 import de.waterdu.atlantis.gametest.occasion.OccasionRecoveryGameTest;
 import de.waterdu.atlantis.gametest.permission.PermissionsGameTest;
@@ -108,6 +109,7 @@ public final class AtlantisGameTests {
             ClientCompatibilityGameTest.class,
             FramesGameTest.class,
             UntrustedTextGameTest.class,
+            UntrustedWorkGameTest.class,
             HandshakeGameTest.class,
             MessagesGameTest.class,
             SyncedGameTest.class

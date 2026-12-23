@@ -2114,8 +2114,8 @@ static void setup() {
 }
 ```
 
-Send with `Network.toClient(player, message)`, `Network.toClients(message)` or, on a client,
-`Network.toServer(message)`.
+Send with `Network.toClient(player, message)`, `Network.toClients(message)`, which returns the number of players that
+the message went to, or, on a client, `Network.toServer(message)`.
 
 - **A message is a record that implements `AddonMessage`.** Its components are `boolean`, number types and their
   boxes, `String`, enums, `UUID`, `Text`, `ItemStack`, `ResourceLocation`, `BlockPos`, records, and `Optional`, `List`,
@@ -2126,13 +2126,26 @@ Send with `Network.toClient(player, message)`, `Network.toClients(message)` or, 
 - **Set the handlers in the setup method.** A server handler runs on the server thread, and a client handler on the
   client main thread. The teardown removes them. An exception of a handler is logged, and the message is dropped.
 - **Do not trust a message from a client.** Check that the player can do what the message asks, as for a click
-  ([§6](#clicks)). The server removes the click and hover events from each `Text` of a client, and validates each
-  `ItemStack`.
+  ([§6](#clicks)). The server removes the click events, hover events and insertions from each `Text` of a client, and
+  makes its selector, score and NBT contents literal text. It validates each `ItemStack`, and applies the same rule to
+  its texts.
+- **Do not store a `Text` of a message in a file as it is.** Gson saves only its plain text, without colors and
+  translatable parts.
 - **Keep messages small.** A message to the server is at most 1 MiB, and a message to a client at most 8 MiB.
 - **Stay below the rate of a client.** All addons of a client share it: at most 1.25 MiB at once and 256 KiB each second
   after that, and at most 200 frames at once and 100 each second after that (a message takes one frame for each
   32 KiB). One message of 1 MiB can go right after the join, and the next one about 4 seconds later. A new connection
   does not reset the rate. Sends of the server have no rate.
+- **Send few item stacks.** The server also limits the time to decode the messages of one client: 300 ms at once, and
+  then 30 ms each second (`network_decode_burst_millis` and `network_decode_millis_per_second` in `atlantis.aon`). One
+  message gets at most 50 ms (`network_decode_message_millis`). A full shulker box of items with names and lore takes
+  about 2 ms on a fast machine, and messages without texts and stacks take almost nothing. Keep the stacks of one
+  message below about 300 KB: a larger one can never go on a slow server with the default setting. To name an item that
+  the server knows, send its slot or its ID. The server drops a message above a limit, and logs one line for each player
+  and minute. A codec of your own item component counts too.
+- **After such a drop, wait some seconds.** The reason of a failed request tells how many, with the default settings 1 to
+  12. Tries in the meantime cost nothing and do not make the wait longer. If the reason says that the message takes too
+  long, send less in one message.
 - **`false` from `toServer` means that nothing went.** Then `Network.serverHasAddon(id)` tells if a later try can work:
   with `true`, the client is above its rate or the channel is not ready yet, so send again later. With `false`, the
   server does not have the addon with the same messages, and nothing goes until the next join.
@@ -2162,7 +2175,7 @@ Network.request(new Balance(account)).thenAccept(balance -> ...);
   | Reason | When | What to do |
   |---|---|---|
   | `REFUSED` | The handler refused the request. | Show the message to the player. |
-  | `NOT_HANDLED` | Nothing happened: above the rate, no channel, the addon is off, the server has no handler, or the handler said so. | Send again later if `Network.serverHasAddon(id)` is `true`. If it is `false`, wait for the next `JOIN_SERVER`, and send again if it is `true` then. |
+  | `NOT_HANDLED` | Nothing happened: above the rate or the decode time, no channel, the addon is off, the server has no handler, 64 requests of this client still wait for their replies, or the handler said so. | Send again after some seconds if `Network.serverHasAddon(id)` is `true`. If it is `false`, wait for the next `JOIN_SERVER`, and send again if it is `true` then. |
   | `UNKNOWN` | The handler possibly ran: 30 seconds without a reply, a closed connection, a reconfiguration of the player (such as for a runtime dimension type), a teardown of the addon, or a fault of the handler. | A request that only reads can go again. For one that changes something, see below. |
 
 - To give the player a reason, throw `AddonRequestException` in the handler. Its message goes to the client, so it must
@@ -2240,6 +2253,8 @@ The server calls `points.set(player, 10)` and `points.get(player)`. A client cal
   for each value, also for one that did not change.
 - **Draw from `get()`, not from a copy that `onChange` keeps.** The listeners do not run when the client forgets its
   values, so a copy stays old, for ever on a server without the addon. If you need a copy, reset it at `LEAVE_SERVER`.
+- **An unload of the addon on the server does not tell the clients.** A client that is online keeps the last values, and
+  `get()` gives them, until it joins again or the server reconfigures the player.
 - **Remove a listener that ends before the addon,** such as the listener of a screen: `onChange` returns a
   `Synced.Listener` with `remove()`. The teardown removes the others.
 

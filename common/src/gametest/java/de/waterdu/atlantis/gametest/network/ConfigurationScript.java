@@ -69,6 +69,7 @@ final class ConfigurationScript implements AutoCloseable {
     private final GameProfile profile;
     private final List<Packet<?>> sent = new ArrayList<>();
     private @Nullable ServerPlayer placed;
+    private boolean closed;
 
     /**
      * Creates a script over a new connection in the configuration phase.
@@ -301,11 +302,24 @@ final class ConfigurationScript implements AutoCloseable {
     }
 
     /**
+     * Closes the connection without handling its disconnection, as the network thread does. The server handles it later,
+     * in {@link #close()}.
+     */
+    void closeChannel() {
+        this.connection.disconnect(Component.literal("GameTest"));
+    }
+
+    /**
      * Disconnects the client: logs the player out if it was placed, or closes the connection in the configuration
-     * phase.
+     * phase. A second close does nothing.
      */
     @Override
     public void close() {
+        if (this.closed) {
+            return;
+        }
+
+        this.closed = true;
         if (this.placed != null) {
             GameTestPlayers.logOut(this.placed);
             return;

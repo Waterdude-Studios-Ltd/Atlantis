@@ -11,6 +11,7 @@ import de.waterdu.atlantis.network.internal.FrameWriter;
 import de.waterdu.atlantis.network.internal.MessageRegistry;
 import de.waterdu.atlantis.network.internal.Peer;
 import de.waterdu.atlantis.network.internal.Requests;
+import de.waterdu.atlantis.network.internal.TestWorkRates;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.LogCapture;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
@@ -42,6 +43,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.ServiceConfigurationError;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -51,6 +53,7 @@ import java.util.stream.Collectors;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * Tests {@link Network} and its dispatcher, {@link MessageRegistry}, fed with frames directly: a client side and a
@@ -77,6 +80,7 @@ class NetworkTest {
         NetworkTest.load(POINTS, Ping.class, Score.class, Ask.class, Slow.class, Raw.class);
         NetworkTest.load(SKILLS, Skill.class);
         this.player = mock(ServerPlayer.class);
+        when(this.player.getUUID()).thenReturn(UUID.randomUUID());
         this.server = new TestPeer("player", new ConnectionFrames(PacketFlow.SERVERBOUND));
         this.client = new TestPeer("the server", new FrameSlot().get(PacketFlow.CLIENTBOUND));
         this.client.onSend = frame -> MessageRegistry.receiveOnServer(this.player, this.server.connection, frame, this.server);
@@ -330,6 +334,67 @@ class NetworkTest {
     }
 
     /**
+     * Checks that an exception of a client handler is a fault of its addon: the dispatch does not throw, it is logged,
+     * and it does not count against the server.
+     */
+    @Test
+    void exceptionOfAClientHandlerIsAFault() {
+        AddonOwnership.runAs(POINTS, () -> Network.onClient(Ping.class, ping -> {
+            throw new IllegalStateException("client " + ping.number());
+        }));
+
+        try (var log = LogCapture.atlantis()) {
+            this.server.send(MessageRegistry.write(FrameKind.MESSAGE, 0, MessageRegistry.type(Ping.class), new Ping(2, ""), access(), PacketFlow.CLIENTBOUND));
+
+            assertThat(log.events(Level.WARN)).hasSize(1);
+            assertThat(log.events(Level.WARN).getFirst().getThrown()).hasMessage("client 2");
+        }
+
+        assertThat(this.client.connection.handlerFaults().logged()).isEqualTo(1);
+        assertThat(this.client.connection.badFrames().count()).isZero();
+    }
+
+    /**
+     * Checks that an {@link AddonRequestException} is a reason only in a request handler. A message handler has nobody
+     * to give a reason to, so there it is a fault that is logged.
+     */
+    @Test
+    void requestExceptionOfAMessageHandlerIsLogged() {
+        AddonOwnership.runAs(POINTS, () -> {
+            Network.onServer(Ping.class, (player, ping) -> {
+                throw new AddonRequestException("not a request");
+            });
+            Network.onRequest(Score.class, (player, score) -> {
+                throw new AddonRequestException("You have no points yet.");
+            });
+        });
+
+        Network.request(new Score("Water"));
+        assertThat(this.server.connection.handlerFaults().logged()).isZero();
+
+        Network.toServer(new Ping(1, ""));
+        assertThat(this.server.connection.handlerFaults().logged()).isEqualTo(1);
+    }
+
+    /**
+     * Checks that a request that a handler did not answer within the timeout is forgotten, so that its late answer
+     * sends nothing.
+     */
+    @Test
+    void anAnswerAfterTheTimeoutSendsNothing() {
+        var later = new CompletableFuture<Integer>();
+        AddonOwnership.runAs(POINTS, () -> Network.onRequest(Slow.class, (player, slow) -> later));
+        var replies = new AtomicInteger();
+        this.server.onSend = frame -> replies.incrementAndGet();
+        Network.request(new Slow());
+
+        MessageRegistry.expireWaiting(System.nanoTime() + Requests.TIMEOUT.plusSeconds(1).toNanos());
+        later.complete(1);
+
+        assertThat(replies).hasValue(0);
+    }
+
+    /**
      * Checks that a checked exception that a handler throws without declaring it, as Kotlin code can, and an error
      * other than a {@link VirtualMachineError}, are faults of the handler: the dispatch does not throw, the request
      * fails at once, and nothing counts against the client.
@@ -473,24 +538,68 @@ class NetworkTest {
     }
 
     /**
-     * Checks that a client gets a failed reply at once for a request past {@link MessageRegistry#MAX_WAITING} requests
-     * that a handler answers later.
+     * Checks that a request past {@link MessageRegistry#MAX_WAITING} requests that a handler answers later gets a
+     * failed reply at once and runs no handler, so that the client can send it again, and that a later request runs
+     * when the others got their replies.
      */
     @Test
     void waitingRequestsHaveACap() {
         var later = new CompletableFuture<Integer>();
-        AddonOwnership.runAs(POINTS, () -> Network.onRequest(Slow.class, (player, slow) -> later));
+        AddonOwnership.runAs(POINTS, () -> {
+            Network.onRequest(Slow.class, (player, slow) -> {
+                this.calls.add("slow");
+                return later;
+            });
+            Network.onRequest(Score.class, (player, score) -> {
+                this.calls.add("score");
+                return 1;
+            });
+        });
         var replies = new ArrayList<CompletableFuture<Integer>>();
         for (var i = 0; i <= MessageRegistry.MAX_WAITING; i++) {
             replies.add(Network.request(new Slow()));
         }
 
         assertThat(replies.subList(0, MessageRegistry.MAX_WAITING)).allMatch(reply -> !reply.isDone());
-        assertThatThrownBy(replies.getLast()::get).cause().isInstanceOf(AddonRequestException.class).hasMessageContaining("too many requests");
+        assertThat(NetworkTest.reason(replies.getLast())).isEqualTo(Reason.NOT_HANDLED);
+        assertThat(replies.getLast().exceptionNow()).hasMessageContaining("too many requests");
+        assertThat(NetworkTest.reason(Network.request(new Score("Water")))).isEqualTo(Reason.NOT_HANDLED);
+        assertThat(this.calls).hasSize(MessageRegistry.MAX_WAITING).containsOnly("slow");
 
         later.complete(5);
 
         assertThat(replies.getFirst()).isCompletedWithValue(5);
+        assertThat(Network.request(new Score("Water"))).isCompletedWithValue(1);
+    }
+
+    /**
+     * Checks that a request of a player who used its decode time gets {@link Reason#NOT_HANDLED} with the wait, runs no
+     * handler and is no bad frame, and that the log gets one line with the player, the message and the settings for it and
+     * a message after it.
+     */
+    @Test
+    void aRequestAboveTheDecodeTimeIsNotHandled() {
+        AddonOwnership.runAs(POINTS, () -> {
+            Network.onRequest(Score.class, (player, score) -> {
+                this.calls.add("score");
+                return 1;
+            });
+            Network.onServer(Ping.class, (player, ping) -> this.calls.add("ping"));
+        });
+        TestWorkRates.useUp(this.server.connection, this.player.getUUID());
+
+        try (var log = LogCapture.atlantis()) {
+            var reply = Network.request(new Score("Water"));
+            Network.toServer(new Ping(1, "a"));
+
+            assertThat(NetworkTest.reason(reply)).isEqualTo(Reason.NOT_HANDLED);
+            assertThat(reply.exceptionNow()).hasMessageContaining("takes the next one in").hasMessageContaining("seconds");
+            assertThat(this.calls).isEmpty();
+            assertThat(this.server.connection.badFrames().count()).isZero();
+            assertThat(log.events(Level.WARN)).hasSize(1);
+            assertThat(log.events(Level.WARN).getFirst().getMessage().getFormattedMessage())
+                .contains("points:score", "from player", "network_decode_millis_per_second", "network_decode_burst_millis");
+        }
     }
 
     /**

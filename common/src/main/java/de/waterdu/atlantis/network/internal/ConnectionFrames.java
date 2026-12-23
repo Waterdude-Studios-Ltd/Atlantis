@@ -91,9 +91,9 @@ public final class ConnectionFrames {
     }
 
     /**
-     * Sends frames as one unit: no frame of another unit of this connection goes between them. Each loader sends the
-     * packets of one connection in the order of the calls, so the parts of one message never mix with the parts of
-     * another. Each frame adds one to {@link #sentFrames()}.
+     * Sends frames as one unit: no other unit of this connection goes to its sender between them. A frame that is sent
+     * on the network thread can still pass frames that wait for that thread, so the parts of two messages can mix. The
+     * other side joins them by their sequence ID. Each frame adds one to {@link #sentFrames()}.
      *
      * @param frames the data of the frames, in the order to send them
      * @param send sends the data of one frame

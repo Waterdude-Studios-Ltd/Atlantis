@@ -62,12 +62,11 @@ import java.util.function.Supplier;
  * connection, when the addon has no message with the ID, when its body cannot be read, or when a message comes as a
  * request or a request as a message. A message of an advertised addon whose messages are off for the connection, such
  * as after a hello that came too late or an unload of the addon, is dropped without counting, and such a request gets
- * a failed reply at once. A message
- * whose addon has no handler for it, such as while the addon reloads, is dropped without counting, and such a request
- * gets a failed reply. On the server, a message or request that comes while the game listener of the player does not
- * accept messages, such as between {@code switchToConfig} and the acknowledgement of the client, is dropped without
- * counting and without a reply. The client fails its requests itself when its configuration starts
- * ({@link Requests#onConfigurationStart()}), and drops a reply that comes later.
+ * a failed reply at once. A message whose addon has no handler for it, such as while the addon reloads, is dropped
+ * without counting, and such a request gets a failed reply. On the server, a message or request that comes while the
+ * game listener of the player does not accept messages, such as between {@code switchToConfig} and the
+ * acknowledgement of the client, is dropped without counting and without a reply. The client fails its requests
+ * itself when its configuration starts ({@link Requests#onConfigurationStart()}), and drops a reply that comes later.
  *
  * <h2>Threads and owners</h2>
  * {@link Frames} runs the dispatch on the server thread or the client main thread. Each handler runs there as its
@@ -116,8 +115,9 @@ public final class MessageRegistry {
     public static final byte REPLY_UNKNOWN = 3;
 
     /**
-     * The most requests of one connection that server handlers answer later at one time. A request past it gets a
-     * failed reply at once.
+     * The most requests of one connection that server handlers answer later at one time. While that many wait, each
+     * request gets a failed reply with {@link Reason#NOT_HANDLED}, and no handler runs for it, also not a handler
+     * that would reply at once.
      */
     public static final int MAX_WAITING = 64;
 
@@ -424,9 +424,12 @@ public final class MessageRegistry {
     /**
      * Dispatches a message or request that a client sent, on the server thread. It runs the handler of the message as
      * its addon. For a request it sends the reply, at once or when the {@link CompletionStage} of the handler
-     * completes. A frame that comes while the connection does not accept messages of the game, such as between
-     * {@code switchToConfig} and the acknowledgement of the client, is dropped without a reply and without counting,
-     * as vanilla drops the packets of the game then.
+     * completes. While {@link #MAX_WAITING} requests of the connection wait, it runs no request handler and answers
+     * {@link Reason#NOT_HANDLED}, so that the client can send the request again. A frame that comes while the
+     * connection does not accept messages of the game, such as between {@code switchToConfig} and the acknowledgement
+     * of the client, is dropped without a reply and without counting, as vanilla drops the packets of the game then. A
+     * message that the {@link WorkRate} of the player refuses, or whose decode takes too long, is dropped without
+     * counting too, and a request gets {@link Reason#NOT_HANDLED}.
      *
      * @param player the player of the connection
      * @param connection the frame state of the connection
@@ -473,7 +476,24 @@ public final class MessageRegistry {
             throw new BadFrameException(peer.name() + " sent " + id + " as a " + frame.kind() + " frame");
         }
 
-        var message = type.codec().decode(frame.body(), frame.flow());
+        var waiting = request ? connection.attached(Waiting.class) : null;
+        if (waiting != null && waiting.isFull()) {
+            MessageRegistry.sendFailure(peer, number, Reason.NOT_HANDLED, "The server has too many requests of this client that wait");
+            return;
+        }
+
+        Object message;
+        try {
+            message = type.codec().decode(frame.body(), ReceiveRate.workOf(connection, player.getUUID()), System.nanoTime());
+        } catch (OverworkException e) {
+            MessageRegistry.dropped(peer, id, ReceiveRate.workOf(connection, player.getUUID()), e);
+            if (request) {
+                MessageRegistry.sendFailure(peer, number, Reason.NOT_HANDLED, e.getMessage());
+            }
+
+            return;
+        }
+
         frame.requireFullyRead();
 
         Object result;
@@ -481,9 +501,10 @@ public final class MessageRegistry {
             result = AddonOwnership.runAs(addonId, () -> handler.function().apply(player, message));
         } catch (Throwable e) {
             Frames.rethrowIfFatal(e);
-            MessageRegistry.handlerFailed(connection, addonId, "The server handler of " + id + " failed for " + peer.name(), e);
             if (request) {
-                MessageRegistry.sendFailure(peer, number, MessageRegistry.failureReason(e), MessageRegistry.failureMessage(id, e));
+                MessageRegistry.requestFailed(peer, connection, type, number, e);
+            } else {
+                MessageRegistry.handlerFailed(connection, addonId, "The server handler of " + id + " failed for " + peer.name(), e);
             }
 
             return;
@@ -498,6 +519,26 @@ public final class MessageRegistry {
         } else {
             MessageRegistry.reply(peer, connection, type, number, result);
         }
+    }
+
+    /**
+     * Logs a message that was dropped because of the limits of its decode: one warn line for each player and minute, and
+     * otherwise at the debug level.
+     *
+     * @param peer the client
+     * @param id the ID of the message, whose namespace is the addon
+     * @param rate the time limit of the player
+     * @param problem why the message was dropped
+     */
+    private static void dropped(Peer peer, String id, WorkRate rate, OverworkException problem) {
+        var before = rate.recordDrop(System.nanoTime());
+        if (before < 0) {
+            AtlantisLogger.debug("Dropped the message {} from {}: {}", id, peer.name(), problem.getMessage());
+            return;
+        }
+
+        AtlantisLogger.warn("Dropped the message {} from {}: {} {} Messages dropped since the last such line: {}.", id, peer.name(),
+            problem.getMessage(), problem.advice(), before);
     }
 
     /**
@@ -599,8 +640,19 @@ public final class MessageRegistry {
      */
     public static void tick(MinecraftServer server) {
         if (server.getTickCount() % EXPIRE_INTERVAL_TICKS == 0) {
-            Waiting.expireAll(System.nanoTime());
+            MessageRegistry.expireWaiting(System.nanoTime());
         }
+    }
+
+    /**
+     * Forgets the requests that server handlers did not answer within {@link Requests#TIMEOUT}, as
+     * {@link #tick(MinecraftServer)} does.
+     *
+     * @param nowNanos the time in nanoseconds, from the origin of {@link System#nanoTime()}
+     */
+    @VisibleForTesting
+    public static void expireWaiting(long nowNanos) {
+        Waiting.expireAll(nowNanos);
     }
 
     /**
@@ -689,9 +741,8 @@ public final class MessageRegistry {
 
     /**
      * Sends the reply to a request when the stage of its handler completes, on the thread of the handlers. Until then
-     * the request waits in the {@link Waiting} of the connection, so that the teardown of its addon can fail it. A
-     * connection with {@link #MAX_WAITING} requests that wait gets a failed reply at once. The stage keeps only the
-     * {@link Answer}, which drops the connection when it is claimed or closed.
+     * the request waits in the {@link Waiting} of the connection, so that the teardown of its addon can fail it. The
+     * stage keeps only the {@link Answer}, which drops the connection when it is claimed or closed.
      *
      * @param peer the client
      * @param connection the frame state of the connection
@@ -701,11 +752,6 @@ public final class MessageRegistry {
      */
     private static void replyLater(Peer peer, ConnectionFrames connection, MessageType type, int number, CompletionStage<?> stage) {
         var waiting = connection.attachment(Waiting.class, Waiting::new);
-        if (waiting.isFull()) {
-            MessageRegistry.sendFailure(peer, number, Reason.UNKNOWN, "The server has too many requests of this client that wait");
-            return;
-        }
-
         var answer = new Answer(new Target(peer, connection, waiting, type, number), System.nanoTime());
         if (!waiting.add(answer)) {
             return;
@@ -735,8 +781,7 @@ public final class MessageRegistry {
             }
 
             var cause = error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
-            MessageRegistry.handlerFailed(target.connection(), target.type().addonId(), "The server handler of " + target.type().id() + " failed for " + target.peer().name(), cause);
-            MessageRegistry.sendFailure(target.peer(), target.number(), MessageRegistry.failureReason(cause), MessageRegistry.failureMessage(target.type().id(), cause));
+            MessageRegistry.requestFailed(target.peer(), target.connection(), target.type(), target.number(), cause);
         });
     }
 
@@ -796,6 +841,27 @@ public final class MessageRegistry {
     }
 
     /**
+     * Sends the failed reply of a request whose handler or stage failed, and logs the failure. An
+     * {@link AddonRequestException} is the reason of the addon, not a fault, so it is logged at the debug level.
+     *
+     * @param peer the client
+     * @param connection the frame state of the connection
+     * @param type the request type
+     * @param number the number of the request
+     * @param error the error of the handler
+     */
+    private static void requestFailed(Peer peer, ConnectionFrames connection, MessageType type, int number, Throwable error) {
+        var message = "The server handler of " + type.id() + " failed for " + peer.name();
+        if (error instanceof AddonRequestException) {
+            AtlantisLogger.debug("{}: {}", message, HandlerFaults.describe(error));
+        } else {
+            MessageRegistry.handlerFailed(connection, type.addonId(), message, error);
+        }
+
+        MessageRegistry.sendFailure(peer, number, MessageRegistry.failureReason(error), MessageRegistry.failureMessage(type.id(), error));
+    }
+
+    /**
      * Gives the reason of a failed reply. Only an {@link AddonRequestException} tells that a handler did not do its work.
      *
      * @param error the error of the handler
@@ -823,8 +889,7 @@ public final class MessageRegistry {
 
     /**
      * Logs a fault of the handler of an addon at the warn level, through {@link TridentLogger#logFor}, if the
-     * {@link HandlerFaults} of the connection allow it, and otherwise at the debug level without its stack. A
-     * {@link AddonRequestException} is the reason of the addon, not a fault, so it is logged at the debug level.
+     * {@link HandlerFaults} of the connection allow it, and otherwise at the debug level without its stack.
      *
      * @param connection the frame state of the connection
      * @param addonId the ID of the addon
@@ -832,11 +897,6 @@ public final class MessageRegistry {
      * @param error the error of the handler
      */
     static void handlerFailed(ConnectionFrames connection, String addonId, String message, Throwable error) {
-        if (error instanceof AddonRequestException) {
-            AtlantisLogger.debug("{}: {}", message, error.getMessage());
-            return;
-        }
-
         var skipped = connection.handlerFaults().record(System.nanoTime() / 1_000_000);
         if (skipped < 0) {
             TridentLogger.debug("[{}] {}: {}", addonId, message, HandlerFaults.describe(error));
@@ -1007,8 +1067,8 @@ public final class MessageRegistry {
 
         /**
          * @param addonId the ID of the addon
-         * @return {@code true} if the client of the player has the addon with the schema hash of this server, and a
-         *     hello request of the connection advertised the addon
+         * @return {@code true} if the client of the player has the addon with the schema hash of this server, and the
+         *     latest hello request of the connection advertised the addon
          */
         @Override
         public boolean isEnabled(String addonId) {

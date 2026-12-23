@@ -1,5 +1,8 @@
 package de.waterdu.atlantis.network.internal;
 
+import com.google.common.base.Throwables;
+import com.google.common.util.concurrent.ExecutionError;
+import com.google.common.util.concurrent.UncheckedExecutionException;
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.trident.AddonContext;
 import de.waterdu.atlantis.util.text.Text;
@@ -14,6 +17,7 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
+import org.jetbrains.annotations.VisibleForTesting;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
@@ -21,9 +25,11 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.RecordComponent;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -68,7 +74,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * map entries, and at most {@link #MAX_ZERO_SIZE_ELEMENTS} more than the bytes it reads. The texts of one serverbound
  * decode, also those in item stacks, expand to a total size of at most {@link #MIN_TEXT_SIZE} plus
  * {@link #TEXT_SIZE_PER_BYTE} for each byte it reads, where the size is the parts that a visit of the texts gives
- * plus their characters. A value that nests deeper than the stack of the decoding thread allows fails as a bad
+ * plus their characters. {@link DecodeWork} limits the time of a serverbound decode of a player. A value that nests deeper than the stack of the decoding thread allows fails as a bad
  * value. The codec of each record class is cached until the teardown of the addon that owns the class.
  *
  * @param <T> the type of the value
@@ -168,7 +174,7 @@ public final class RecordCodec<T> {
         }
 
         requireSupported(type);
-        return new RecordCodec<>(type, build(type, "the value"));
+        return new RecordCodec<>(type, build(type, "the value", new HashMap<>()));
     }
 
     /**
@@ -207,6 +213,14 @@ public final class RecordCodec<T> {
     }
 
     /**
+     * @return the leaf types, which are the types with a codec of their own
+     */
+    @VisibleForTesting
+    static Set<Class<?>> leafTypes() {
+        return LEAVES.keySet();
+    }
+
+    /**
      * @return the type of the value
      */
     public Type type() {
@@ -220,6 +234,7 @@ public final class RecordCodec<T> {
      * @param value the value to write
      * @throws IllegalArgumentException if the value or a part of it is {@code null}, or it nests deeper than
      *     {@link #MAX_DEPTH}
+     * @throws IllegalStateException if an accessor of a record throws an exception
      */
     public void encode(RegistryFriendlyByteBuf buffer, T value) {
         encodeNonNull(this.codec, buffer, value, "The value", 0);
@@ -229,8 +244,9 @@ public final class RecordCodec<T> {
      * Reads a value from the buffer. A serverbound value came from a client, so it is not trusted: each {@link Text},
      * and each text in an {@link ItemStack}, gets the text rule of {@link UntrustedContent}, which removes events,
      * makes selector, score and NBT contents literal text and refuses a text that expands past the text budget or
-     * nests translatable texts too deep. Each
-     * {@link ItemStack} is validated. A clientbound value came from the server and is read as it was sent.
+     * nests translatable texts too deep. Each {@link ItemStack} is validated. A clientbound value came from the server
+     * and is read as it was sent. The time of the decode has no limit here. Atlantis reads the messages of players with
+     * {@link #decode(RegistryFriendlyByteBuf, WorkRate, long)}.
      *
      * @param buffer the buffer to read from
      * @param flow the direction of the frame that holds the value
@@ -238,21 +254,83 @@ public final class RecordCodec<T> {
      * @throws DecoderException if the bytes do not hold a valid value, also if the value nests deeper than the stack
      *     of the thread allows. Then the debug log shows the top frames of the {@link StackOverflowError}.
      */
-    @SuppressWarnings("unchecked")
     public T decode(RegistryFriendlyByteBuf buffer, PacketFlow flow) {
+        return this.decode(buffer, flow == PacketFlow.SERVERBOUND ? DecodeWork.unlimited(buffer.readableBytes()) : null);
+    }
+
+    /**
+     * Reads a value that a player sent, as {@link #decode(RegistryFriendlyByteBuf, PacketFlow)} does for a serverbound
+     * value, in the time that the player has.
+     *
+     * @param buffer the buffer to read from
+     * @param rate the time limit of the player
+     * @param nowNanos the time in nanoseconds, from the origin of the other calls with the limit
+     * @return the value
+     * @throws OverworkException if the player has too little time left, or the decode takes too long
+     * @throws DecoderException if the bytes do not hold a valid value
+     */
+    T decode(RegistryFriendlyByteBuf buffer, WorkRate rate, long nowNanos) {
+        return rate.run(buffer.readableBytes(), nowNanos, work -> this.decode(buffer, work));
+    }
+
+    /**
+     * Reads a value as the first message of a player, with the CPU time and the settings of the server.
+     *
+     * @param buffer the buffer to read from
+     * @return the value
+     * @throws DecoderException if the bytes do not hold a valid value, or the decode takes too long
+     */
+    @VisibleForTesting
+    public T decodeAsPlayer(RegistryFriendlyByteBuf buffer) {
+        return this.decode(buffer, new WorkRate(), System.nanoTime());
+    }
+
+    /**
+     * Reads a value from the buffer.
+     *
+     * @param buffer the buffer to read from
+     * @param work the time of the decode if the value came from a client, or {@code null} if it came from the server
+     * @return the value
+     * @throws DecoderException if the bytes do not hold a valid value, or the decode takes too long
+     */
+    @SuppressWarnings("unchecked")
+    private T decode(RegistryFriendlyByteBuf buffer, @Nullable DecodeWork work) {
         var readable = buffer.readableBytes();
-        var untrusted = flow == PacketFlow.SERVERBOUND ? new UntrustedContent(MIN_TEXT_SIZE + (long) TEXT_SIZE_PER_BYTE * readable) : null;
-        var decoding = new Decoding(untrusted, elementBudget(readable));
+        var untrusted = work == null ? null : new UntrustedContent(MIN_TEXT_SIZE + (long) TEXT_SIZE_PER_BYTE * readable, work);
+        var decoding = new Decoding(untrusted, work, elementBudget(readable));
         try {
             return (T) this.codec.decode(buffer, decoding, 0);
         } catch (DecoderException e) {
             throw e;
+        } catch (UncheckedExecutionException e) {
+            throw Throwables.getRootCause(e) instanceof DecoderException cause ? cause
+                : new DecoderException("Cannot decode " + this.type.getTypeName() + ": " + e.getMessage(), e);
         } catch (RuntimeException e) {
             throw new DecoderException("Cannot decode " + this.type.getTypeName() + ": " + e.getMessage(), e);
         } catch (StackOverflowError e) {
-            logOverflow(this.type.getTypeName(), e);
-            throw new DecoderException("Cannot decode " + this.type.getTypeName() + ": the value nests deeper than the stack allows.");
+            throw this.overflowed(e);
+        } catch (ExecutionError e) {
+            if (Throwables.getRootCause(e) instanceof StackOverflowError overflow) {
+                throw this.overflowed(overflow);
+            }
+
+            throw e;
+        } finally {
+            if (work != null) {
+                work.finish();
+            }
         }
+    }
+
+    /**
+     * Logs a stack overflow of the decode, and makes the exception for it.
+     *
+     * @param error the stack overflow. The cache of vanilla that keeps encoded components wraps it.
+     * @return the exception
+     */
+    private DecoderException overflowed(StackOverflowError error) {
+        logOverflow(this.type.getTypeName(), error);
+        return new DecoderException("Cannot decode " + this.type.getTypeName() + ": the value nests deeper than the stack allows.");
     }
 
     /**
@@ -294,7 +372,7 @@ public final class RecordCodec<T> {
         }
 
         requireSupported(type);
-        var created = new RecordCodec<>(type, new RecordValueCodec(type));
+        var created = new RecordCodec<>(type, RecordValueCodec.of(type, new HashMap<>()));
         var existing = CACHE.putIfAbsent(type, created);
         if (existing != null) {
             return existing;
@@ -365,29 +443,33 @@ public final class RecordCodec<T> {
     }
 
     /**
-     * Builds the codec of a type that {@link #requireSupported(Type)} accepted.
+     * Builds the codec of a type that {@link #requireSupported(Type)} accepted, with the codecs of all types that it
+     * holds. Thus, a record that Atlantis cannot reach fails here and not in a decode, and no codec looks up another
+     * one after the teardown of the addon.
      *
      * @param type the type
      * @param where the component or value of the type, for messages
+     * @param records the codecs of the records that are built or being built, by class
      * @return the codec
+     * @throws IllegalArgumentException if Atlantis cannot reach a record
      */
-    private static ValueCodec build(Type type, String where) {
+    private static ValueCodec build(Type type, String where, Map<Class<?>, RecordValueCodec> records) {
         if (type instanceof ParameterizedType parameterized) {
             var raw = parameterized.getRawType();
             var arguments = parameterized.getActualTypeArguments();
             if (raw == Optional.class) {
-                return new OptionalCodec(build(arguments[0], "the value of " + where), "the value of " + where);
+                return new OptionalCodec(build(arguments[0], "the value of " + where, records), "the value of " + where);
             }
 
             if (raw == List.class) {
-                return new ListCodec(build(arguments[0], "an element of " + where), "an element of " + where);
+                return new ListCodec(build(arguments[0], "an element of " + where, records), "an element of " + where);
             }
 
             if (raw == Set.class) {
-                return new SetCodec(build(arguments[0], "an element of " + where), "an element of " + where);
+                return new SetCodec(build(arguments[0], "an element of " + where, records), "an element of " + where);
             }
 
-            return new MapCodec(build(arguments[0], "a key of " + where), build(arguments[1], "a value of " + where), where);
+            return new MapCodec(build(arguments[0], "a key of " + where, records), build(arguments[1], "a value of " + where, records), where);
         }
 
         var clazz = (Class<?>) type;
@@ -397,10 +479,10 @@ public final class RecordCodec<T> {
         }
 
         if (clazz.isEnum()) {
-            return new EnumCodec(clazz);
+            return new EnumCodec(clazz, clazz.getEnumConstants());
         }
 
-        return new NestedRecordCodec(clazz);
+        return new NestedRecordCodec(RecordValueCodec.of(clazz, records));
     }
 
     /**
@@ -483,22 +565,6 @@ public final class RecordCodec<T> {
     }
 
     /**
-     * @param throwable the exception of a method handle call
-     * @return a runtime exception to throw
-     */
-    private static RuntimeException unchecked(Throwable throwable) {
-        if (throwable instanceof RuntimeException runtime) {
-            return runtime;
-        }
-
-        if (throwable instanceof Error error) {
-            throw error;
-        }
-
-        return new IllegalStateException(throwable);
-    }
-
-    /**
      * @return the codecs of the leaf types, by class
      */
     private static Map<Class<?>, Leaf> leaves() {
@@ -521,16 +587,14 @@ public final class RecordCodec<T> {
     }
 
     /**
-     * Gives the reader of a serverbound item stack: {@link ItemStack#validatedStreamCodec}, which checks that the
-     * stack encodes with {@link ItemStack#CODEC}, then the checks of a strict stack, which are that the count is not
-     * more than the maximum stack size and that the components are valid, and then the text rule of
-     * {@link UntrustedContent}.
+     * Gives the reader of a serverbound item stack: {@link UntrustedContent#readStack}, which checks that the stack
+     * encodes, then the checks of a strict stack, which are that the count is not more than the maximum stack size and
+     * that the components are valid, and then the text rule of {@link UntrustedContent}.
      *
      * @return the reader
      */
     private static ServerboundReader serverboundStacks() {
-        var validated = ItemStack.validatedStreamCodec(ItemStack.OPTIONAL_STREAM_CODEC);
-        return (buffer, untrusted) -> untrusted.stack(validateStack(validated.decode(buffer)));
+        return (buffer, untrusted) -> untrusted.stack(validateStack(untrusted.readStack(buffer)));
     }
 
     /**
@@ -658,6 +722,7 @@ public final class RecordCodec<T> {
     private static final class Decoding {
 
         private final @Nullable UntrustedContent untrusted;
+        private final @Nullable DecodeWork work;
         private int budget;
 
         /**
@@ -665,10 +730,13 @@ public final class RecordCodec<T> {
          *
          * @param untrusted the state for texts and item stacks if the value came from a client, or {@code null} if
          *     it came from the server
+         * @param work the time of the decode if the value came from a client, or {@code null} if it came from the
+         *     server
          * @param budget the most collection elements and map entries that the decode can read
          */
-        Decoding(@Nullable UntrustedContent untrusted, int budget) {
+        Decoding(@Nullable UntrustedContent untrusted, @Nullable DecodeWork work, int budget) {
             this.untrusted = untrusted;
+            this.work = work;
             this.budget = budget;
         }
 
@@ -692,7 +760,17 @@ public final class RecordCodec<T> {
                 throw new DecoderException("The length " + count + " of " + where + " is more than the element budget "
                     + "that the decode has left (" + this.budget + ").");
             }
+
             this.budget -= count;
+        }
+
+        /**
+         * Counts one element that the decode reads.
+         */
+        void step() {
+            if (this.work != null) {
+                this.work.step(1L);
+            }
         }
     }
 
@@ -747,8 +825,9 @@ public final class RecordCodec<T> {
      * Encodes an enum constant as its ordinal.
      *
      * @param type the enum class
+     * @param constants the constants, kept because the class makes a new array for each call
      */
-    private record EnumCodec(Class<?> type) implements ValueCodec {
+    private record EnumCodec(Class<?> type, Object[] constants) implements ValueCodec {
 
         /**
          * Writes the ordinal of the constant.
@@ -773,12 +852,11 @@ public final class RecordCodec<T> {
          */
         @Override
         public Object decode(RegistryFriendlyByteBuf buffer, Decoding decoding, int depth) {
-            var constants = this.type.getEnumConstants();
             var ordinal = VarInt.read(buffer);
-            if (ordinal < 0 || ordinal >= constants.length) {
+            if (ordinal < 0 || ordinal >= this.constants.length) {
                 throw new DecoderException(this.type.getName() + " has no constant with the ordinal " + ordinal + ".");
             }
-            return constants[ordinal];
+            return this.constants[ordinal];
         }
 
         /**
@@ -791,11 +869,11 @@ public final class RecordCodec<T> {
     }
 
     /**
-     * Encodes a record inside another value with the cached codec of its class.
+     * Encodes a record inside another value, one level deeper.
      *
-     * @param type the record class
+     * @param codec the codec of the record
      */
-    private record NestedRecordCodec(Class<?> type) implements ValueCodec {
+    private record NestedRecordCodec(RecordValueCodec codec) implements ValueCodec {
 
         /**
          * Writes the record.
@@ -806,7 +884,7 @@ public final class RecordCodec<T> {
          */
         @Override
         public void encode(RegistryFriendlyByteBuf buffer, Object value, int depth) {
-            cached(this.type).codec.encode(buffer, value, deeperForEncode(depth));
+            this.codec.encode(buffer, value, deeperForEncode(depth));
         }
 
         /**
@@ -819,7 +897,7 @@ public final class RecordCodec<T> {
          */
         @Override
         public Object decode(RegistryFriendlyByteBuf buffer, Decoding decoding, int depth) {
-            return cached(this.type).codec.decode(buffer, decoding, deeperForDecode(depth));
+            return this.codec.decode(buffer, decoding, deeperForDecode(depth));
         }
 
         /**
@@ -919,6 +997,7 @@ public final class RecordCodec<T> {
             var length = readLength(buffer, this.element.minimumSize(), decoding, this.where);
             var list = new ArrayList<>(Math.min(length, 256));
             for (var i = 0; i < length; i++) {
+                decoding.step();
                 list.add(this.element.decode(buffer, decoding, next));
             }
 
@@ -973,6 +1052,7 @@ public final class RecordCodec<T> {
             var length = readLength(buffer, this.element.minimumSize(), decoding, this.where);
             var set = new LinkedHashSet<>(Math.min(length, 256));
             for (var i = 0; i < length; i++) {
+                decoding.step();
                 set.add(this.element.decode(buffer, decoding, next));
             }
 
@@ -1029,6 +1109,7 @@ public final class RecordCodec<T> {
             var length = readLength(buffer, this.key.minimumSize() + this.value.minimumSize(), decoding, "the entries of " + this.where);
             var map = new LinkedHashMap<>(Math.min(length, 256));
             for (var i = 0; i < length; i++) {
+                decoding.step();
                 var key = this.key.decode(buffer, decoding, next);
                 map.put(key, this.value.decode(buffer, decoding, next));
             }
@@ -1051,43 +1132,86 @@ public final class RecordCodec<T> {
     private static final class RecordValueCodec implements ValueCodec {
 
         private final Class<?> type;
-        private final List<Part> parts;
+        private final List<Part> parts = new ArrayList<>();
         private final MethodHandle constructor;
 
         /**
-         * Builds the codec of each component and finds the canonical constructor.
+         * Finds the canonical constructor. {@link #of} adds the components.
          *
          * @param type the record class, which {@link #requireSupported(Type)} accepted
-         * @throws IllegalArgumentException if Atlantis cannot reach the accessors or the constructor
+         * @throws IllegalArgumentException if Atlantis cannot reach the constructor
          */
-        RecordValueCodec(Class<?> type) {
+        private RecordValueCodec(Class<?> type) {
             this.type = type;
             var recordComponents = type.getRecordComponents();
-            var parts = new ArrayList<Part>(recordComponents.length);
             var parameters = new Class<?>[recordComponents.length];
             try {
-                var lookup = MethodHandles.lookup();
                 for (var i = 0; i < recordComponents.length; i++) {
-                    var component = recordComponents[i];
-                    var accessor = component.getAccessor();
-                    accessor.setAccessible(true);
-                    var where = "component " + component.getName() + " of record " + type.getName();
-                    var handle = lookup.unreflect(accessor).asType(MethodType.methodType(Object.class, Object.class));
-                    parts.add(new Part(where, handle, build(component.getGenericType(), where)));
-                    parameters[i] = component.getType();
+                    parameters[i] = recordComponents[i].getType();
                 }
 
                 var constructor = type.getDeclaredConstructor(parameters);
                 constructor.setAccessible(true);
-                this.constructor = lookup.unreflectConstructor(constructor)
+                this.constructor = MethodHandles.lookup().unreflectConstructor(constructor)
                     .asSpreader(Object[].class, parameters.length)
                     .asType(MethodType.methodType(Object.class, Object[].class));
             } catch (ReflectiveOperationException | RuntimeException e) {
-                throw new IllegalArgumentException("Atlantis cannot reach the components or the canonical constructor of record "
-                    + type.getName() + ".", e);
+                throw unreachable(type, e);
+            }
+        }
+
+        /**
+         * Gives the codec of a record class with the codec of each component. A record that holds itself gets the
+         * codec that is being built.
+         *
+         * @param type the record class, which {@link #requireSupported(Type)} accepted
+         * @param records the codecs of the records that are built or being built, by class
+         * @return the codec
+         * @throws IllegalArgumentException if Atlantis cannot reach the accessors or the constructor of the record or
+         *     of a record that it holds
+         */
+        static RecordValueCodec of(Class<?> type, Map<Class<?>, RecordValueCodec> records) {
+            var known = records.get(type);
+            if (known != null) {
+                return known;
             }
 
-            this.parts = List.copyOf(parts);
+            var created = new RecordValueCodec(type);
+            records.put(type, created);
+            for (var component : type.getRecordComponents()) {
+                var where = "component " + component.getName() + " of record " + type.getName();
+                created.parts.add(new Part(where, accessor(type, component), build(component.getGenericType(), where, records)));
+            }
+
+            return created;
+        }
+
+        /**
+         * Finds the accessor of a component.
+         *
+         * @param type the record class
+         * @param component the component
+         * @return the accessor, as {@code (Object) -> Object}
+         * @throws IllegalArgumentException if Atlantis cannot reach the accessor
+         */
+        private static MethodHandle accessor(Class<?> type, RecordComponent component) {
+            try {
+                var accessor = component.getAccessor();
+                accessor.setAccessible(true);
+                return MethodHandles.lookup().unreflect(accessor).asType(MethodType.methodType(Object.class, Object.class));
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                throw unreachable(type, e);
+            }
+        }
+
+        /**
+         * @param type the record class
+         * @param error why Atlantis cannot reach it
+         * @return the exception to throw
+         */
+        private static IllegalArgumentException unreachable(Class<?> type, Exception error) {
+            return new IllegalArgumentException("Atlantis cannot reach the components or the canonical constructor of record "
+                + type.getName() + ".", error);
         }
 
         /**
@@ -1096,6 +1220,7 @@ public final class RecordCodec<T> {
          * @param buffer the buffer to write to
          * @param value the record
          * @param depth the nesting depth of the value
+         * @throws IllegalStateException if an accessor of the record throws an exception
          */
         @Override
         public void encode(RegistryFriendlyByteBuf buffer, Object value, int depth) {
@@ -1103,8 +1228,10 @@ public final class RecordCodec<T> {
                 Object part;
                 try {
                     part = (Object) component.accessor().invokeExact(value);
+                } catch (Error e) {
+                    throw e;
                 } catch (Throwable e) {
-                    throw unchecked(e);
+                    throw new IllegalStateException(capitalize(component.where()) + " cannot be read: " + e, e);
                 }
 
                 encodeNonNull(component.codec(), buffer, part, component.where(), depth);
@@ -1137,16 +1264,11 @@ public final class RecordCodec<T> {
         }
 
         /**
-         * @return the sum of the fewest bytes of each component
+         * @return {@code 0}, because the size is not computed for records, which can hold themselves
          */
         @Override
         public int minimumSize() {
-            var size = 0;
-            for (var component : this.parts) {
-                size += component.codec().minimumSize();
-            }
-
-            return size;
+            return 0;
         }
 
         /**

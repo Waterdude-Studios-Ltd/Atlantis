@@ -801,9 +801,16 @@ public final class AddonReloader {
      * @throws Refused if the schema hash of the next generation is not the hash of the current generation
      */
     private static void requireSameSchema(String action, AddonContainer current, AddonContainer next) {
-        if (!Objects.equals(AddonSchemas.hashOf(current), AddonSchemas.hashOf(next))) {
-            throw new Refused("Cannot " + action + " addon {}: the messages or synced values of {} changed; restart the server!", next.id(), next.id());
+        var schema = AddonSchemas.generation(next);
+        if (Objects.equals(AddonSchemas.hashOf(current), schema.hash())) {
+            return;
         }
+
+        if (schema.hash() == null && !schema.problems().isEmpty()) {
+            throw new Refused("Cannot " + action + " addon {}: {}!", next.id(), String.join("; ", schema.problems()));
+        }
+
+        throw new Refused("Cannot " + action + " addon {}: the messages or synced values of {} changed; restart the server!", next.id(), next.id());
     }
 
     /**

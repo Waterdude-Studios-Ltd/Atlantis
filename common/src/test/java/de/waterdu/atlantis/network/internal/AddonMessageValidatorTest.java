@@ -8,14 +8,18 @@ import de.waterdu.atlantis.trident.AddonValidator;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.processing.Processor;
 import javax.tools.JavaFileObject;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.ServiceLoader;
 
@@ -104,6 +108,18 @@ class AddonMessageValidatorTest {
 
         assertThat(compile(source)).succeededWithoutWarnings();
         assertThat(codecAccepts(source)).as("RecordCodec accepts %s", type).isTrue();
+    }
+
+    /**
+     * Checks that the validator accepts each leaf type of {@link RecordCodec}, so that a new leaf type cannot miss the
+     * validator.
+     */
+    @Test
+    void acceptsEachLeafTypeOfTheCodec() {
+        assertThat(RecordCodec.leafTypes()).isNotEmpty();
+        for (var type : RecordCodec.leafTypes()) {
+            assertThat(compile(SAMPLE.formatted(type.getCanonicalName()))).succeededWithoutWarnings();
+        }
     }
 
     /**
@@ -417,6 +433,57 @@ class AddonMessageValidatorTest {
         assertThat(processors).extracting(processor -> processor.getClass().getName()).contains(AddonValidator.class.getName());
         assertThat(compilation).hadErrorContaining("component value of message test.Sample.Invalid has the unsupported");
         assertThat(compilation).hadWarningContaining("addon class has no @Addon.Setup method");
+    }
+
+    /**
+     * Checks that each processor of the service file runs without Minecraft classes, on a source with an annotation of
+     * each of them. The compiler throws if a processor cannot load a class.
+     *
+     * @param name the class name of the processor
+     * @throws ReflectiveOperationException if the processor cannot be created
+     */
+    @ParameterizedTest
+    @MethodSource("processors")
+    void eachProcessorRunsWithoutMinecraftClasses(String name) throws ReflectiveOperationException {
+        var loader = new WithoutMinecraft(AddonMessageValidatorTest.class.getClassLoader());
+        var processor = (Processor) loader.loadClass(name).getConstructor().newInstance();
+
+        var compilation = javac()
+            .withProcessors(processor)
+            .compile(JavaFileObjects.forSourceString("test.Sample", IMPORTS + """
+                @de.waterdu.atlantis.trident.Addon
+                @de.waterdu.atlantis.util.bootstrap.Bootstrapped
+                @de.waterdu.atlantis.file.auto.BasicConfiguration(mod = "sample")
+                @de.waterdu.atlantis.file.DatabaseSerializable
+                @de.waterdu.atlantis.ui.api.PageKey("sample:page")
+                public class Sample {
+
+                    @de.waterdu.atlantis.trident.Addon.Setup
+                    @de.waterdu.atlantis.util.bootstrap.Entrypoint
+                    public static void setup() {}
+
+                    public record Message(int number) implements AddonMessage {}
+                }
+                """));
+
+        assertThat(processor.getClass().getClassLoader()).isSameAs(loader);
+        assertThat(compilation.sourceFiles()).hasSize(1);
+    }
+
+    /**
+     * @return the class names of the processors in the service file of Atlantis
+     * @throws IOException if the service file cannot be read
+     */
+    static List<String> processors() throws IOException {
+        var names = new ArrayList<String>();
+        for (var url : Collections.list(AddonMessageValidatorTest.class.getClassLoader().getResources("META-INF/services/" + Processor.class.getName()))) {
+            try (var input = url.openStream()) {
+                new String(input.readAllBytes(), StandardCharsets.UTF_8).lines().filter(line -> line.startsWith("de.waterdu.atlantis.")).forEach(names::add);
+            }
+        }
+
+        assertThat(names).contains(AddonMessageValidator.class.getName(), AddonValidator.class.getName());
+        return names;
     }
 
     /**

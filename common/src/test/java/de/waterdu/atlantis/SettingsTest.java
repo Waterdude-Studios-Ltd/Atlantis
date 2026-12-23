@@ -39,6 +39,36 @@ class SettingsTest {
     }
 
     /**
+     * Checks that the limits of the decode time stay in a safe range, whatever the file says.
+     */
+    @Test
+    void decodeTimesStayInTheirRange() {
+        var settings = new Settings();
+
+        assertThat(settings.getNetworkDecodeMillisPerSecond()).isEqualTo(30);
+        assertThat(settings.getNetworkDecodeBurstMillis()).isEqualTo(300);
+        assertThat(settings.getNetworkDecodeMessageMillis()).isEqualTo(50);
+
+        settings.setNetworkDecodeMillisPerSecond(0);
+        settings.setNetworkDecodeBurstMillis(-1);
+        settings.setNetworkDecodeMessageMillis(0);
+
+        assertThat(settings.getNetworkDecodeMillisPerSecond()).isEqualTo(5);
+        assertThat(settings.getNetworkDecodeBurstMillis()).isEqualTo(100);
+        assertThat(settings.getNetworkDecodeMessageMillis()).isEqualTo(20);
+
+        settings.setNetworkDecodeMessageMillis(Integer.MAX_VALUE);
+
+        assertThat(settings.getNetworkDecodeMessageMillis()).isEqualTo(100);
+
+        settings.setNetworkDecodeMillisPerSecond(Integer.MAX_VALUE);
+        settings.setNetworkDecodeBurstMillis(Integer.MAX_VALUE);
+
+        assertThat(settings.getNetworkDecodeMillisPerSecond()).isEqualTo(500);
+        assertThat(settings.getNetworkDecodeBurstMillis()).isEqualTo(10_000);
+    }
+
+    /**
      * Checks that {@link Settings#get()} gives the loaded settings after the configs initialize, and that the
      * settings file is written with its comments.
      *
