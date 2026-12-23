@@ -69,6 +69,7 @@ creates its world.
 | client | `new_world_refused` | the create button makes no world folder |
 | client | `optimize_refused` | Optimize World does not start, `level.dat` is the same, and the folder is not locked |
 | client | `loaded_world_refused` | a world that is loaded already starts no server, has no `level.dat`, and is not locked |
+| client | `optimize_loaded_refused` | as `optimize_refused`, when the broken jar is deleted and only a `REGISTRY_INJECT` listener throws in the load of the registries |
 
 The `*-reconfigure` cells add steps before `held`. The server creates a runtime level with a runtime dimension type and
 moves the player into it, which reconfigures the connection. Then these steps run:

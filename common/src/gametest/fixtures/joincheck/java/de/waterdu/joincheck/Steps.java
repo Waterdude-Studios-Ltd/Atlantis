@@ -153,6 +153,12 @@ public final class Steps {
     public static final String LOADED_WORLD_REFUSED = "loaded_world_refused";
 
     /**
+     * Client in single player: as {@link #OPTIMIZE_REFUSED}, when every addon is complete until a listener of registry
+     * injection throws in the load of the registries.
+     */
+    public static final String OPTIMIZE_LOADED_REFUSED = "optimize_loaded_refused";
+
+    /**
      * Server and client: the cell name is not valid, or this process cannot run its side.
      */
     public static final String CELL = "cell";

@@ -47,7 +47,7 @@ public enum CellKind {
      * With the setting off, it creates a world that has a static Atlantis level, and its integrated server runs the
      * server side in the same process.
      */
-    SINGLE(List.of(Steps.STATIC_LEVEL, Steps.HANDSHAKE, Steps.TO_SERVER, Steps.REQUEST, Steps.SYNCED_SET, Steps.HELD), Stream.concat(Stream.of(Steps.SAVED_WORLD_REFUSED, Steps.NEW_WORLD_REFUSED, Steps.OPTIMIZE_REFUSED, Steps.LOADED_WORLD_REFUSED), CellKind.joinSteps().stream()).toList()),
+    SINGLE(List.of(Steps.STATIC_LEVEL, Steps.HANDSHAKE, Steps.TO_SERVER, Steps.REQUEST, Steps.SYNCED_SET, Steps.HELD), Stream.concat(Stream.of(Steps.SAVED_WORLD_REFUSED, Steps.NEW_WORLD_REFUSED, Steps.OPTIMIZE_REFUSED, Steps.LOADED_WORLD_REFUSED, Steps.OPTIMIZE_LOADED_REFUSED), CellKind.joinSteps().stream()).toList()),
 
     /**
      * The first run of a reopen cell: as {@link #CRASH}, in the world that the client of {@link #SINGLE} creates. The occasion
