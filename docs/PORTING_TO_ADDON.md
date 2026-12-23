@@ -93,9 +93,9 @@ commands are first built (see [Lifecycle](ADDON_STYLE_GUIDE.md#3-lifecycle)).
 ### Threads, state and logs
 
 An addon can be torn down and set up again in a running server, so Atlantis owns its threads (see
-[Teardown](ADDON_STYLE_GUIDE.md#teardown)). Atlantis 9.4.0 replaces these legacy patterns:
+[Teardown](ADDON_STYLE_GUIDE.md#teardown)). Atlantis 10.0.0 replaces these legacy patterns:
 
-| Legacy | Atlantis 9.4.0 |
+| Legacy | Atlantis 10.0.0 |
 |---|---|
 | a thread pool in a static initializer, such as `AtlantisThreadPool.createNewThreadPool(...)` | `AddonContext.of(ID).executor(name, threads)` in the setup method |
 | a task on that pool to wait a moment, or a tick counter for a delay | `AddonContext.of(ID).scheduler().schedule(...)` |
@@ -158,7 +158,7 @@ references.
 | `.item(new ItemStack(Items.PAPER))` | `.item(Items.PAPER)` |
 | `container.getInnerContainer().getPage()` | `container.atlantisInventory().page()`; `AtlantisUI.currentContainer(player)` returns the container or `null` |
 | `AtlantisUI.open(player, new XUI(this))` to show a change | `AtlantisUI.update(player, page)` |
-| a destructive button that acts on one click, or a confirm flag of the page | `ConfirmedButtons.confirmed(builder, lore, armedName, action)` or `shiftConfirmed(builder, lore, action)` (Atlantis 9.4.0) |
+| a destructive button that acts on one click, or a confirm flag of the page | `ConfirmedButtons.confirmed(builder, lore, armedName, action)` or `shiftConfirmed(builder, lore, action)` (Atlantis 10.0.0) |
 
 `Button` *instances* still have `setName`/`setItem`/`setIndex`; only the builder methods were renamed. Rename them
 inside `Button.builder() ... .build()` and `new Button.Builder() ... .build()` chains only.
@@ -195,7 +195,7 @@ that slot in the same state, then delete the override (see [Clicks](ADDON_STYLE_
 Legacy mods have admin editors with one hand-written page for each kind of field. Replace them with the editor kit
 (see [Editors](ADDON_STYLE_GUIDE.md#editors)):
 
-| Old | Atlantis 9.4 |
+| Old | Atlantis 10 |
 |---|---|
 | `clazz.getDeclaredField("turnTime")`, or a helper of the mod over it | `Binding.config(CONFIG, Settings.class).section("battle").field("turnSeconds")` |
 | a field page with a config class and an instance, `instance != null ? instance : CONFIG.get(clazz)` | `Binding.target(object, save)`, `Binding.config(...)`, `target.section(...)` |
@@ -257,9 +257,9 @@ prompts. Nothing of the addon keeps a legacy `&` or `§` code, `ChatFormatting` 
 not converted: Atlantis still reads their legacy codes, so an old file keeps its look.
 
 **Code.** Replace each `ChatFormatting` (and `TextFormatting` of older Forge code) with a constant of `Tags`
-(`de.waterdu.atlantis.util.text.Tags`, Atlantis 9.4.0 and later):
+(`de.waterdu.atlantis.util.text.Tags`, Atlantis 10.0.0 and later):
 
-| Old | Atlantis 9.4 |
+| Old | Atlantis 10 |
 |---|---|
 | `ChatFormatting.X` or `TextFormatting.X`, for each color and style, such as `ChatFormatting.DARK_AQUA` | `Tags.X`, such as `Tags.DARK_AQUA` |
 | `ChatFormatting.AQUA + "Gyms"` | `Tags.AQUA + "Gyms"` |
@@ -304,7 +304,7 @@ Traps (each one changes the look if you miss it):
   `<#ff5555>Red</#ff5555><bold>Bold`.
 - **`&r` and `<reset>`.** `<reset>` ends every tag before it, also a prefix that the text is appended to. Prefer the
   closing tag of what must end.
-- **A code at the start of a value.** Since Atlantis 9.4.0 a value keeps its look to itself (see
+- **A code at the start of a value.** Since Atlantis 10.0.0 a value keeps its look to itself (see
   [Text](ADDON_STYLE_GUIDE.md#7-text)): a value such as `&bMisty` or `<aqua>Misty` no longer colors the text after
   it. A default that relied on that, such as `&7Leader %leader%!` where the "!" took the color of the leader, needs
   that color in its own text. The `&7` that ended a value's color before is now only the color of the text after it:
@@ -328,7 +328,7 @@ AquaGyms' `LegacyCodesTest`, finds legacy codes in code.
   [Text](ADDON_STYLE_GUIDE.md#7-text)): the `%p`, `%l` and `%g` of AquaGyms' battle broadcast became `%challenger%`,
   `%leader%` and `%venue%`, and the `@p`, `@l` and `@g` of its reward commands became `%player%`, `%leader%` and
   `%facility%`. Change the defaults and the docs; old files need no alias.
-- Rename the numbered arguments of the lang texts too, because Atlantis 9.4.0 fills only names: `"%1's %2 Team"`
+- Rename the numbered arguments of the lang texts too, because Atlantis 10.0.0 fills only names: `"%1's %2 Team"`
   becomes `"%leader%'s %facility_kind% Team"`, and its call `Config.format("viewTeamTitle", name, parent.facilityName())`
   becomes
   `Strings.View.TeamTitle.format(Placeholders.LEADER.with(name), Placeholders.FACILITY_KIND.with(parent.facilityName()))`
@@ -440,15 +440,15 @@ takes at most ten pairs: for more, use `Map.ofEntries(Map.entry(...), ...)`.
 ### Helpers that Atlantis has
 
 Old mods have their own copies of helpers that Atlantis now has. Delete the copy and use the helper of Atlantis. The
-rows above `TextHelper.counter` need Atlantis 9.3.3 or later, the others 9.4.0.
+rows above `TextHelper.counter` need Atlantis 9.3.3 or later, the others, and the rows that say so, need 10.0.0.
 
 | Mod helper (AquaGyms) | Atlantis |
 |---|---|
 | `GuiHelper.getWoolForMetadata(metadata)` | `Colors.wool(tag)` |
 | `LevelHelper.getWorldOrOverworld(level)` | `level.getOrOverworld()` on the `ConfigurableLevel` |
-| `ModItems.pick`, `shared` | a constant of `PokemonItems` (9.4.0), such as `PokemonItems.THUNDER_STONE.configurable()`; `PokemonItem.of(pixelmonId, cobblemonId, vanillaId)` only for an item that it does not list |
+| `ModItems.pick`, `shared` | a constant of `PokemonItems` (10.0.0), such as `PokemonItems.THUNDER_STONE.configurable()`; `PokemonItem.of(pixelmonId, cobblemonId, vanillaId)` only for an item that it does not list |
 | `ModItems.namespace`, `isPixelmon` | `PokemonItems.namespace()`, `isPixelmon()` |
-| the item paths of `PotionRestriction.MEDICINE` | `PokemonItems.medicine()`, the medicine of both mods; `pokeBalls()`, `battleItems()`, `gems()`, `zCrystals()`, `berries()` and `badges()` for the other groups |
+| the item paths of `PotionRestriction.MEDICINE` | `PokemonItems.medicine()` (10.0.0), the medicine of both mods; `pokeBalls()`, `battleItems()`, `gems()`, `zCrystals()`, `berries()` and `badges()` for the other groups |
 | `Position` | `LocalPosition`: `new LocalPosition(blockPos, xRot, yRot)`, `LocalPosition.ZERO` |
 | `RandomHelper.getRandomElementFromCollection(collection)` | `RandomUtils.element(collection)` |
 | `RandomHelper.nextInt(bound)` | `RandomUtils.getRandom().nextInt(bound)` |
@@ -499,7 +499,7 @@ threw a `NullPointerException` for a badge or a difficulty that did not exist.
 Legacy mods ask for text with a chat listener of their own. Replace it with `ChatPrompt` (see
 [Text from chat](ADDON_STYLE_GUIDE.md#text-from-chat)):
 
-| Legacy | Atlantis 9.4.0 |
+| Legacy | Atlantis 10.0.0 |
 |---|---|
 | a `ServerChatEvent` listener and a map of the players who must type a value | `ChatPrompt.builder()...build()`, then `prompt.ask(player, answer -> ..., reason -> ...)` |
 | a check in the listener that returns without a word on bad input | `validator(text -> ...)`: the player gets the error, and the prompt asks again |
@@ -538,36 +538,28 @@ time of the move.
 - `generatePermissionManifest` lists each check whose node is built at runtime. The notice stays after a
   `@DynamicPermissions` method lists those nodes.
 
-### Atlantis 9.3 to 9.4
+### Atlantis 9.3 to 10
 
-An addon that was built against Atlantis 9.3 needs these changes for 9.4. The full list is under "Breaking changes" in
-`changelogs/9.4.0.md`.
+An addon that was built against Atlantis 9.3, where addons were called Tines, needs these changes for 10. The full list
+is under "Breaking changes" in [`changelogs/10.0.0.md`](../changelogs/10.0.0.md).
 
-| Atlantis 9.3 | Atlantis 9.4 |
+| Atlantis 9.3 | Atlantis 10 |
 |---|---|
+| `@Tine`, `@Tine.Barb`, `@Tine.Unbarb`, and the classes `Tine*`, such as `TineContext` | `@Addon`, `@Addon.Setup`, `@Addon.Teardown`, and the classes `Addon*`, such as `AddonContext` |
+| `tine.json`, the plugin `de.waterdu.atlantis.tine` with `tine { }` and `tine.*` properties | `addon.json`, the plugin `de.waterdu.atlantis.addon` with `addon { }` and `addon.*` properties (see [Project setup](#2-project-setup)) |
+| a lang class (`@I18nFile`, `@FileBackedObject(i18n = true)`) and `CONFIG.format`, `formatPositive`, `formatNeutral`, `formatNegative` | a lang file and its generated class (see [Lang classes to lang files](#lang-classes-to-lang-files)) |
+| `%1` and `%2` in lang texts, and `format(key, a, b)` | named placeholders, and `Strings.Group.Key.format(NAME_A.with(a), NAME_B.with(b))` (see [Text](#text-convert-text-to-minimessage)) |
 | a method of Atlantis that returns an `Optional`, such as `ServerUtils.player(uuid)` or `ItemUtils.item(id)` | It returns the value or `null`. Replace `.orElse(null)` with the call, `.isPresent()` with `!= null`, and `.ifPresent(...)` or `.map(...)` with an `if`. |
 | `PlayerReference.getSafely(player)`, `reference.entityDirect()`, `player.safeReference()` | `PlayerReference.find(player)`, `reference.entity()`, `player.reference()` |
-| `%1` and `%2` in lang texts, and `format(key, a, b)` | named placeholders: `format(key, NAME_A.with(a), NAME_B.with(b))` (see [Text](#text-convert-text-to-minimessage)) |
 | `Command.PLAYER_PLACEHOLDER` (`%p%`), `DIMENSION_PLACEHOLDER` (`%dim%`), `context.placeholder(key, value)` | `Command.PLAYER` (`%player%`), `Command.DIMENSION` (`%dimension%`), `context.placeholders(NAME.with(value))` |
 | `ArgumentCommand` | `AddonCommand` (see [Commands](#commands-atlantiscommand-to-an-addoncommand-tree)) |
 | `AtlantisUI.FUTURE_OPEN`, `Page.CLOSURE_PAGE` | `AtlantisUI.waitingPage`, `dropWaiting`, `isOpenOrWaiting`; `AtlantisUI.close(player)` |
 | `Text.builder()` | `Tags` and string concatenation, such as `Text.of(Tags.RED + "Closed")`; `Tags.hex(rgb)` for a hex color |
-| `Atlantis.ERROR_MESSAGE`, `AtlantisCommand.PREFIX`, `BLUE`, `GRADIENT`, `MESSAGE_A`, `MESSAGE_B`, `MODLIST`, `UPDATE` | the texts of the addon; Atlantis keeps its own in its lang file (`de.waterdu.atlantis.Strings` since 10) |
+| `Atlantis.ERROR_MESSAGE`, `AtlantisCommand.PREFIX`, `BLUE`, `GRADIENT`, `MESSAGE_A`, `MESSAGE_B`, `MODLIST`, `UPDATE` | the texts of the addon; Atlantis keeps its own in its lang file (`de.waterdu.atlantis.Strings`) |
 | `CONFIG.get(Player.class, uuid)` gives `null` when the file is broken | it completes with a `ReadFailureException`; make no new data then |
 | `Settings.isUseErrorBin()`, `setUseErrorBin(...)` | removed: stale copies always go to `config/atlantis/bin/`, and a broken file is never moved |
 | a value whose tag or code colors the text after it | a value keeps its look to itself: put that color in the lang text |
 | defaults with `&` codes | defaults with tags (see [Text](#text-convert-text-to-minimessage)) |
-
-### Atlantis 9.4 to 10
-
-An addon that was built against Atlantis 9.4 needs these changes for 10. The full list is under "Breaking changes" in
-`changelogs/10.0.0.md`.
-
-| Atlantis 9.4 | Atlantis 10 |
-|---|---|
-| a lang class (`@I18nFile`, `@FileBackedObject(i18n = true)`) and `CONFIG.format`, `formatPositive`, `formatNeutral`, `formatNegative` | a lang file and its generated class (see [Lang classes to lang files](#lang-classes-to-lang-files)) |
-| `Atlantis.messages()`, the class `de.waterdu.atlantis.Messages` | `de.waterdu.atlantis.Strings`, such as `Strings.Command.NotAPlayer` |
-| `AddonTesting.placeholders(langClass)`, `oldPlaceholders(langClass)` | `LangEntry.placeholders()`; the build refuses `%1` and `%p` |
 
 ## 5. Forge events to Atlantis events
 
@@ -642,10 +634,10 @@ Forge `Event` subclasses posted on a private `IEventBus` become Atlantis payload
 
 ### Battle ends and experience
 
-Legacy battle end code guessed what happened from the results and from the connection of the players. Atlantis 9.4.0
+Legacy battle end code guessed what happened from the results and from the connection of the players. Atlantis 10.0.0
 tells it (see [Battles](ADDON_STYLE_GUIDE.md#battles)):
 
-| Legacy | Atlantis 9.4.0 |
+| Legacy | Atlantis 10.0.0 |
 |---|---|
 | `BattleEndEvent`: the cause, the results, and a check of `player.hasDisconnected()` | `payload.reason()` (`BattleEndReason`), `cause()`, `isCause(participant)`, `result(uuid)` |
 | a `CommandEvent` listener that records who ran `/endbattle` | `reason() == BattleEndReason.COMMAND` and `cause()` |
@@ -1001,7 +993,7 @@ This method held up:
 Test as [Testing](ADDON_STYLE_GUIDE.md#15-testing) says. A port that compiles is not a port that works: testing the
 AquaGyms port found three Atlantis bugs that only show on a real server (see [§16](#16-worked-example-aquagyms)).
 
-Legacy mods have no unit tests. From Atlantis 9.4.0, an addon has JUnit 5 in `src/test/java`, and `AddonTesting` builds
+Legacy mods have no unit tests. From Atlantis 10.0.0, an addon has JUnit 5 in `src/test/java`, and `AddonTesting` builds
 pages without a server. Write tests for the rules that the port changes or that a redesign makes pure. AquaGyms tests
 its outcome table, its ID rule, cooldowns, fees, the battle settings of each side, the join state of the player pages,
 the team slots and its command tree (`VanillaArguments`), and it builds each page of its menus and its editor.
@@ -1028,9 +1020,9 @@ The style guide tells where each file goes (see [Project](ADDON_STYLE_GUIDE.md#2
    publish Atlantis to the local Maven repository, and put `mavenLocal()` first in `pluginManagement.repositories` of
    `settings.gradle.kts`. After a second local publish of the same version, delete the Loom cache, as
    [Dev runs](ADDON_STYLE_GUIDE.md#dev-runs) says.
-2. **Install one Atlantis jar.** From Atlantis 9.4.0, the universal jar `atlantis-<version>+<mc>.jar` runs on NeoForge
+2. **Install one Atlantis jar.** From Atlantis 10.0.0, the universal jar `atlantis-<version>+<mc>.jar` runs on NeoForge
    and on Fabric. Put it in `mods/`.
-3. **Ship the addon as a `.addon` file for `mods/`.** From Atlantis 9.4.0, Trident loads addons from `mods/` too, and
+3. **Ship the addon as a `.addon` file for `mods/`.** From Atlantis 10.0.0, Trident loads addons from `mods/` too, and
    from `*.addon` files. No loader reads a `*.addon` file, so no loader warns about it. Set
    `addon { addonFile = true }`, or run `./gradlew addonFile`, and give server owners `<name>-<version>.addon`. Publish
    the jar to Maven, not the `.addon` file.
@@ -1079,12 +1071,12 @@ Cobblemon. Treat "it compiles" as the start of testing, not the end.
 Atlantis gained, in the first port: Pixelmon 9.4.2 / Cobblemon 1.8.3 / NeoForge 21.1.265 support, the server
 lifecycle, chat, command, entity interaction and entity join events, `EntityUtils.persistentData`, trainer battles and
 `BattleSettings`, `UTrainer`, battle clauses, `PokemonFeature`, Showdown import and export, `containedItems`,
-`PlayerSkins`, and `ArgumentCommand` (removed in 9.4.0 for `AddonCommand`).
+`PlayerSkins`, and `ArgumentCommand` (removed in 10.0.0 for `AddonCommand`).
 
-Atlantis 9.4.0 came from the review and rework of the port: `AddonCommand`, `ChatPrompt`, the editor kit,
+Atlantis 10.0.0 came from the review and rework of the port: `AddonCommand`, `ChatPrompt`, the editor kit,
 `ConfirmedButtons`, `CONFIG.loaded()`, `reload(...)`, `readFailures()`, `loadedData` and `byIdentifier`,
 `BattleEndReason` and the cause of an end, `keepExperience`, `endBattles`, `CsvLog`, `TextUtils.ordinal`,
-`TimeUtils.formatDuration`, the executor and scheduler of `AddonContext`, the logger prefix, `AddonTesting`,
+`TimeUtils.formatDuration`, the executor of `AddonContext`, the addon name in the log, `AddonTesting`,
 `VanillaArguments`, the universal jar, and addons in `mods/` and in `*.addon` files.
 
 ## 17. Porting checklist

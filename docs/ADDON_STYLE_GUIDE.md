@@ -1736,7 +1736,7 @@ error in a constant does not compile, and a typing error in a literal shows as t
 - **Placeholders have names.** A placeholder that the addon defines, in a lang text, a broadcast or a command from a
   config, is a descriptive name in lower case between two `%` characters, with `_` between words: `%player%`,
   `%facility%`, `%leader_title%`. Never write a numbered argument, such as `%1`, a single `%` with one letter, such
-  as `%p`, or a sign of your own, such as `@p`. Since 9.4.0 Atlantis does not fill `%1`: it stays text.
+  as `%p`, or a sign of your own, such as `@p`. Since 10.0.0 Atlantis does not fill `%1`: it stays text.
   - Use one name for each meaning in the whole addon: the player is `%player%` in every text and command.
   - Declare each name once, as a `de.waterdu.atlantis.util.text.Placeholder` constant, in one class of the addon.
     `Placeholder.of(name)` refuses a name that is not lower case letters, digits and `_`. Atlantis' own names are
@@ -2572,7 +2572,7 @@ Mods.pokemon().startTrainerBattle(player, chosenTeam, trainer, new TrainerSettin
 - **Futures.** A battle start returns `CompletableFuture<@Nullable UBattle<?>>`. It completes with `null` when the
   battle does not start, for example because a player is in a battle, a clause fails or a listener cancels it. Start
   battles on the server thread: then the future is complete when the call returns, on both mods (from Atlantis
-  9.4.0). On Pixelmon with a team selection screen, it completes after the selection. If the selection stops first, it
+  10.0.0). On Pixelmon with a team selection screen, it completes after the selection. If the selection stops first, it
   completes with `null`: when a player does not confirm in `teamSelectTime`, when either player logs out, when the
   battle cannot start after the selection (a player is in another battle, or a listener cancels the start), and when the
   server stops. If a player has too few usable Pokémon for the format, no screen opens. It never stays incomplete, so an
