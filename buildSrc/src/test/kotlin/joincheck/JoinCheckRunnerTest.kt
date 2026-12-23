@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.io.IOException
 
 /**
  * Tests the run of one cell with fake processes and a fake clock.
@@ -390,6 +391,144 @@ class JoinCheckRunnerTest {
     }
 
     /**
+     * Checks that a crash cell kills the server first and then the client when the server verdict passed, starts both again
+     * with the property of the second run in the same folders, and judges only the verdicts of the second run.
+     */
+    @Test
+    fun aCrashCellKillsBothAndRunsAgain() {
+        val world = FakeWorld()
+        val crash = JoinCell.parse("fabric-crash").single()
+        val dir = cellDir("fabric-crash")
+        var oldFiles: List<Boolean>? = null
+        world.onStart("server") { folder ->
+            if (world.specs.count { it.first == "server" } == 1) {
+                File(folder, "world").mkdirs()
+                world.at(world.now + 1_000) { serverDone(folder) }
+                world.at(world.now + 5_000) { verdict(folder, "server", "pass", cell = "fabric-crash") }
+            } else {
+                oldFiles = listOf("joincheck/server.json", "console.log", "../client/joincheck/client.json").map { File(folder, it).exists() }
+                world.at(world.now + 1_000) { serverDone(folder) }
+                world.at(world.now + 6_000) { verdict(folder, "server", "pass", cell = "fabric-crash") }
+            }
+        }
+        world.onStart("client") { folder ->
+            verdict(folder, "client", "running", "synced_default", cell = "fabric-crash")
+            if (world.specs.count { it.first == "client" } == 2) {
+                world.at(world.now + 3_000) { verdict(folder, "client", "pass", cell = "fabric-crash") }
+            }
+        }
+
+        val result = world.runner(TIMEOUT).run(crash, dir, launches)
+
+        assertTrue(result.passed, result.summary)
+        assertEquals(listOf("kill server", "kill client"), world.events.take(2))
+        assertEquals(listOf(false, false, false), oldFiles)
+        assertEquals(listOf("server", "client", "server", "client"), world.specs.map { it.first })
+        assertEquals(listOf(false, false, true, true), world.specs.map { "-D${JoinCheckRunner.RESTARTED_PROPERTY}=true" in it.second.jvmArgs })
+        assertTrue(File(dir, "server/world").isDirectory, "The world is gone")
+        assertTrue(File(dir, "server/${JoinCheckRunner.BEFORE_CRASH}/joincheck/server.json").isFile, "The first verdict is gone")
+        assertTrue(File(dir, "server/${JoinCheckRunner.BEFORE_CRASH}/console.log").isFile, "The first log is gone")
+    }
+
+    /** Checks that a crash cell whose first run fails ends there, and that the summary tells when it failed. */
+    @Test
+    fun aCrashCellThatFailsBeforeTheCrashDoesNotRunAgain() {
+        val world = FakeWorld()
+        val crash = JoinCell.parse("fabric-crash").single()
+        world.onStart("server") { folder ->
+            serverDone(folder)
+            verdict(folder, "server", "fail", steps = """{"name":"arena_saved","pass":false,"millis":10,"detail":"No mark"}""", cell = "fabric-crash")
+        }
+
+        val result = world.runner(TIMEOUT).run(crash, cellDir("fabric-crash"), launches)
+
+        assertFalse(result.passed)
+        assertTrue("before the crash: the server step arena_saved failed: No mark" in result.summary, result.summary)
+        assertEquals(2, world.specs.size)
+    }
+
+    /** Checks that each run of a crash cell has the whole timeout, and that the summary has the time of both. */
+    @Test
+    fun eachRunOfACrashCellHasTheWholeTimeout() {
+        val world = FakeWorld()
+        val crash = JoinCell.parse("fabric-crash").single()
+        world.onStart("server") { folder ->
+            world.at(world.now + 1_000) { serverDone(folder) }
+            world.at(world.now + TIMEOUT - 10_000) { verdict(folder, "server", "pass", cell = "fabric-crash") }
+        }
+        world.onStart("client") { folder -> world.at(world.now + 10_000) { verdict(folder, "client", "pass", cell = "fabric-crash") } }
+
+        val result = world.runner(TIMEOUT).run(crash, cellDir("fabric-crash"), launches)
+
+        assertEquals("PASS fabric-crash in 100 s.", result.summary)
+    }
+
+    /** Checks that a reopen cell runs its one process twice, and that the settings of a single-player cell stay. */
+    @Test
+    fun aReopenCellRunsItsClientTwice() {
+        val world = FakeWorld()
+        val reopen = JoinCell.parse("neoforge-reopen").single()
+        val settings = mutableListOf<String>()
+        world.onStart("client") { folder ->
+            settings += File(folder, "config/atlantis/atlantis.aon").readText()
+            verdict(folder, "client", if (settings.size == 1) "running" else "pass", "synced_default", cell = reopen.name)
+            world.at(world.now + 2_000) { verdict(folder, "server", "pass", cell = reopen.name) }
+        }
+
+        val result = world.runner(TIMEOUT).run(reopen, cellDir(reopen.name), mapOf("client" to spec))
+
+        assertTrue(result.passed, result.summary)
+        assertEquals(listOf("kill client", "stop client"), world.events)
+        assertEquals(listOf(JoinCheckRunner.SINGLE_SETTINGS, JoinCheckRunner.SINGLE_SETTINGS), settings)
+        assertEquals(listOf(false, true), world.specs.map { "-D${JoinCheckRunner.RESTARTED_PROPERTY}=true" in it.second.jvmArgs })
+    }
+
+    /** Checks that each process that still runs at a timeout writes a thread dump, and gets time for it before its stop. */
+    @Test
+    fun aTimeoutAsksForThreadDumpsBeforeTheStop() {
+        val world = FakeWorld()
+        world.onStart("server") { dir -> serverDone(dir) }
+
+        val result = world.runner(TIMEOUT).run(cell, cellDir(), launches)
+
+        assertTrue("timed out" in result.summary, result.summary)
+        assertEquals(listOf("dump server", "dump client", "stop client", "stop server"), world.events)
+        assertTrue(world.now >= TIMEOUT + JoinCheckRunner.DUMP_MILLIS, "The processes were stopped at ${world.now} ms")
+    }
+
+    /** Checks that a server that never finishes its start also writes a thread dump. */
+    @Test
+    fun aServerThatDoesNotStartWritesAThreadDump() {
+        val world = FakeWorld()
+
+        val result = world.runner(TIMEOUT).run(cell, cellDir(), launches)
+
+        assertTrue("the server did not finish its start" in result.summary, result.summary)
+        assertEquals(listOf("dump server", "stop server"), world.events)
+    }
+
+    /** Checks that a dump that fails does not hide the timeout, and that no other result asks for a dump. */
+    @Test
+    fun aDumpThatFailsKeepsTheReasonOfTheTimeout() {
+        val world = FakeWorld()
+        world.failingDumps += "server"
+        world.onStart("server") { dir -> serverDone(dir) }
+
+        val result = world.runner(TIMEOUT).run(cell, cellDir(), launches)
+
+        assertTrue("timed out: the server wrote no verdict" in result.summary, result.summary)
+        assertTrue("the server wrote no thread dump" in result.summary, result.summary)
+        assertTrue("dump client" in world.events, world.events.toString())
+
+        val exiting = FakeWorld()
+        exiting.onStart("server") { dir -> serverDone(dir) }
+        exiting.onStart("client") { exiting.at(exiting.now + 1_000) { exiting.process("client").exit(1) } }
+        exiting.runner(TIMEOUT).run(cell, cellDir(), launches)
+
+        assertTrue(exiting.events.none { it.startsWith("dump") }, exiting.events.toString())
+    }
+
+    /**
      * Gives the folder of a cell below the temporary folder.
      *
      * @param name the name of the cell
@@ -403,12 +542,14 @@ class JoinCheckRunnerTest {
      * @property name the name that the runner gave to the process
      * @property failing whether [stop] and [kill] throw and leave the process running
      * @property interruptStop whether [stop] throws [InterruptedException] and leaves the process running
-     * @property events the list that gets `stop <name>` and `kill <name>` for each call
+     * @property failingDump whether [dumpThreads] throws
+     * @property events the list that gets `stop <name>`, `kill <name>` and `dump <name>` for each call
      */
     private class FakeProcess(
         val name: String,
         val failing: Boolean,
         val interruptStop: Boolean,
+        val failingDump: Boolean,
         val events: MutableList<String>,
     ) : RunningProcess {
 
@@ -463,6 +604,15 @@ class JoinCheckRunnerTest {
                 code = 137
             }
         }
+
+        /** Records the call, or throws if the dump is failing. */
+        override fun dumpThreads() {
+            if (failingDump) {
+                throw IOException("The $name gets no signal")
+            }
+
+            events += "dump $name"
+        }
     }
 
     /**
@@ -476,6 +626,9 @@ class JoinCheckRunnerTest {
         /** The started processes by name. */
         val processes = linkedMapOf<String, FakeProcess>()
 
+        /** The name and the launch settings of each started process, in their order. */
+        val specs = mutableListOf<Pair<String, LaunchSpec>>()
+
         /** The start time of each process by name. */
         val startTimes = mutableMapOf<String, Long>()
 
@@ -485,7 +638,10 @@ class JoinCheckRunnerTest {
         /** The names of the processes whose stop throws [InterruptedException]. */
         val interruptedStops = mutableSetOf<String>()
 
-        /** Each call of `stop` and `kill`, as `stop <name>` or `kill <name>`, in their order. */
+        /** The names of the processes whose thread dump throws. */
+        val failingDumps = mutableSetOf<String>()
+
+        /** Each call of `stop`, `kill` and `dumpThreads`, as `stop <name>`, `kill <name>` or `dump <name>`, in their order. */
         val events = mutableListOf<String>()
 
         private val actions = mutableListOf<Pair<Long, () -> Unit>>()
@@ -526,10 +682,11 @@ class JoinCheckRunnerTest {
          * @return the runner
          */
         fun runner(timeoutMillis: Long): JoinCheckRunner {
-            val starter = ProcessStarter { name, _, dir ->
+            val starter = ProcessStarter { name, spec, dir ->
+                specs += name to spec
                 startTimes[name] = now
                 starts[name]?.invoke(dir)
-                FakeProcess(name, name in failing, name in interruptedStops, events).also { processes[name] = it }
+                FakeProcess(name, name in failing, name in interruptedStops, name in failingDumps, events).also { processes[name] = it }
             }
 
             return JoinCheckRunner(starter, { now }, timeoutMillis, ::sleep)

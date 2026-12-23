@@ -13,6 +13,7 @@ import de.waterdu.joincheck.network.JoinReconfigured;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.DisconnectedScreen;
+import net.minecraft.client.gui.screens.GenericMessageScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
@@ -41,9 +42,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *     {@link JoinReconfigured}, and 9 after it ({@code synced_after_reconfigure}). When each other
  *     step passed and {@link JoinDone} came, it checks that the client stays in the game for the hold time
  *     ({@code held}).</li>
- *     <li>In single player: first waits until the title screen is open, runs {@link RefusedWorlds}, and creates and
- *     opens the flat world {@code joincheck} through the screen of a new world, which shows the experimental settings
- *     warning for a world that is not stable. Its integrated server runs the server side.</li>
+ *     <li>In single player: first waits until the title screen is open, and creates and opens the flat world
+ *     {@code joincheck} through the screen of a new world, which shows the experimental settings warning for a world
+ *     that is not stable. A single cell runs {@link RefusedWorlds} before that. Its integrated server runs the server
+ *     side. In the second run of a reopen cell it opens that world from the disk instead, as the list of worlds does.</li>
  *     <li>On a vanilla server: records the join on a server with the brand {@code vanilla} ({@code joined}), and after
  *     the hold time checks that Atlantis sent no frame to the server ({@code nothing_sent}) and that the client is
  *     still connected ({@code held}).</li>
@@ -69,7 +71,7 @@ final class ClientScript {
     private @Nullable Integer readAfterReconfiguration;
     private @Nullable ClientPacketListener heldListener;
     private long holdStartedAt;
-    private boolean worldCreated;
+    private boolean worldOpened;
     private boolean sentAgain;
     private boolean done;
 
@@ -108,7 +110,7 @@ final class ClientScript {
             value.onChange(script::onValue);
         }
 
-        if (kind == CellKind.RECONFIGURE) {
+        if (kind.reconfigures()) {
             Network.onClient(JoinReconfigured.class, script::onReconfigured);
         }
 
@@ -155,7 +157,7 @@ final class ClientScript {
         }
 
         switch (this.kind) {
-            case SINGLE -> this.openWorldWhenReady(minecraft);
+            case SINGLE, REOPEN, REOPENED -> this.followWorld(minecraft);
             case VANILLA_SERVER -> this.recordVanillaJoin(minecraft);
             default -> {
             }
@@ -163,23 +165,57 @@ final class ClientScript {
     }
 
     /**
-     * Creates and opens the flat world {@code joincheck} once the title screen is open and no overlay covers it, and
-     * the checks of {@link RefusedWorlds} ran. It goes through the screen of a new world and its create button, as a
-     * player does, because only that path shows the experimental settings warning for a world whose settings are not
-     * stable. A warning, or any other screen that keeps the world closed, fails the check.
+     * Opens the world once, and then fails the check if the client shows a screen that keeps the world closed, such as a
+     * warning, or if the world closed again.
+     *
+     * @param minecraft the client
+     */
+    private void followWorld(Minecraft minecraft) {
+        if (!this.worldOpened) {
+            this.openWorldWhenReady(minecraft);
+            return;
+        }
+
+        if (minecraft.getSingleplayerServer() == null && minecraft.screen != null && !(minecraft.screen instanceof GenericMessageScreen)) {
+            this.failClosedWorld(minecraft);
+        }
+    }
+
+    /**
+     * Fails the step that the client waits for, because the world is not open.
+     *
+     * @param minecraft the client
+     */
+    private void failClosedWorld(Minecraft minecraft) {
+        this.cancelPoll();
+        this.verdict.failWaiting("The world " + WORLD_NAME + " is not open. The client shows " + ClientScript.describe(minecraft.screen));
+    }
+
+    /**
+     * Creates and opens the flat world {@code joincheck} once the title screen is open and no overlay covers it. It
+     * goes through the screen of a new world and its create button, as a player does, because only that path shows the
+     * experimental settings warning for a world whose settings are not stable. A warning, or any other screen that
+     * keeps the world closed, fails the check. In a single cell, the checks of {@link RefusedWorlds} run first, one for
+     * each call. In the second run of a reopen cell, opens the world of the first run.
      *
      * @param minecraft the client
      */
     private void openWorldWhenReady(Minecraft minecraft) {
-        if (this.worldCreated || minecraft.getOverlay() != null || !(minecraft.screen instanceof TitleScreen)) {
+        if (minecraft.getOverlay() != null || !(minecraft.screen instanceof TitleScreen)) {
             return;
         }
 
-        if (!this.refusedWorlds.next(minecraft) || !this.verdict.isRunning()) {
+        if (this.kind == CellKind.SINGLE && (!this.refusedWorlds.next(minecraft) || !this.verdict.isRunning())) {
             return;
         }
 
-        this.worldCreated = true;
+        this.worldOpened = true;
+        if (this.kind == CellKind.REOPENED) {
+            TridentLogger.info("The join check opens the world {}", WORLD_NAME);
+            minecraft.createWorldOpenFlows().openWorld(WORLD_NAME, () -> this.failClosedWorld(minecraft));
+            return;
+        }
+
         TridentLogger.info("The join check creates the world {}", WORLD_NAME);
 
         CreateWorldScreen.openFresh(minecraft, new TitleScreen());
@@ -188,8 +224,7 @@ final class ClientScript {
         }
 
         if (minecraft.getSingleplayerServer() == null) {
-            this.cancelPoll();
-            this.verdict.failWaiting("The client could not create and open the world " + WORLD_NAME + ". It shows " + ClientScript.describe(minecraft.screen));
+            this.failClosedWorld(minecraft);
         }
     }
 
@@ -361,7 +396,7 @@ final class ClientScript {
             this.verdict.record(Steps.SYNCED_VALUE, true, "The value " + newValue + " came from the server");
         } else if (newValue == JoinCheck.SET_VALUE) {
             this.sentAgain = true;
-        } else if (newValue == JoinCheck.RECONFIGURED_VALUE && this.kind == CellKind.RECONFIGURE && !this.verdict.recorded(Steps.SYNCED_AFTER_RECONFIGURE)) {
+        } else if (newValue == JoinCheck.RECONFIGURED_VALUE && this.kind.reconfigures() && !this.verdict.recorded(Steps.SYNCED_AFTER_RECONFIGURE)) {
             var read = this.readAfterReconfiguration;
             var detail = read == null
                     ? "The value " + newValue + " came from the server before JoinReconfigured"

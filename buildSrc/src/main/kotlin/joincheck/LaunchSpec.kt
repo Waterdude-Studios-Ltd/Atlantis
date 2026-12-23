@@ -5,6 +5,8 @@ import org.gradle.api.file.FileCollection
 import org.gradle.api.tasks.JavaExec
 import java.io.File
 
+private const val USERNAME = "--username"
+
 /**
  * The settings of one game process.
  *
@@ -83,6 +85,21 @@ fun LaunchSpec.forGameDir(dir: File): LaunchSpec {
  * @return the changed settings
  */
 fun LaunchSpec.withArgs(vararg extra: String): LaunchSpec = copy(args = args + extra)
+
+/**
+ * Sets the player name of a client: the value after `--username` changes, and without one the argument is
+ * added.
+ *
+ * @param name the player name
+ * @return the changed settings
+ */
+fun LaunchSpec.withUsername(name: String): LaunchSpec {
+    val index = args.indexOf(USERNAME)
+    if (index < 0) {
+        return withArgs(USERNAME, name)
+    }
+    return copy(args = args.take(index + 1) + name + args.drop(index + 2))
+}
 
 /**
  * Adds system properties as `-Dkey=value` after the existing JVM arguments.

@@ -70,7 +70,7 @@ public final class JoinCheck {
 
         var dedicatedServer = Mods.modLoader().isDedicatedServer();
         var gameFolder = Mods.modLoader().configDir().toAbsolutePath().getParent();
-        var kind = CellKind.of(properties.cell());
+        var kind = CellKind.of(properties.cell(), properties.restarted());
         if (kind == null) {
             JoinCheck.refuse(gameFolder, properties, dedicatedServer, "The cell " + properties.cell() + " does not exist");
             return;

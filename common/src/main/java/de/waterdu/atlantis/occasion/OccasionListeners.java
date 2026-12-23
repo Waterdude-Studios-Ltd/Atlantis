@@ -6,6 +6,8 @@ import de.waterdu.atlantis.mod.impl.common.event.server.ServerTickEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.player.Player;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Listens for login, logout and server tick events, and passes them to {@link OccasionManager}.
@@ -29,29 +31,17 @@ public final class OccasionListeners {
     }
 
     /**
-     * Teleports the player to their stored recovery position, if they have one. If the player is still in an
-     * occasion at the stored moment, teleports them to the start of that moment instead. When there is no recovery,
-     * passes the event to all occasions. A member of an occasion then sees the boss bars of its current moment again.
+     * Brings the player out of an arena that they are no longer part of with
+     * {@link OccasionManager#recoverAtLogin(PlayerReference, OccasionMark)}, then passes the event to all occasions. A
+     * member of an occasion then sees the boss bars of its current moment again.
      *
      * @param event the login event
      * @return {@link InteractionResult#PASS}
      */
     public InteractionResult onLogin(PlayerEventPayload.LogIn event) {
         var reference = PlayerReference.get(event.player());
-        var recovery = OccasionRecovery.pop(reference);
-        var occasion = OccasionManager.getFor(reference);
-        var recover = recovery != null;
-
-        if (recover && occasion != null && occasion.currentMoment.get() == recovery.getA()) {
-            recover = false;
-            occasion.teleportToStart(reference);
-        }
-
-        if (recover) {
-            OccasionRecovery.restore(reference, recovery.getA(), recovery.getB());
-        } else {
-            OccasionManager.handleEvent(event);
-        }
+        OccasionManager.recoverAtLogin(reference, OccasionListeners.takeMark(event.player()));
+        OccasionManager.handleEvent(event);
 
         var current = OccasionManager.getFor(reference);
         if (current != null && current.isMember(reference)) {
@@ -62,6 +52,22 @@ public final class OccasionListeners {
         }
 
         return InteractionResult.PASS;
+    }
+
+    /**
+     * Takes the mark that the player loaded with its data, so that later saves do not write it again.
+     *
+     * @param player the player
+     * @return the mark, or {@code null} if there is none
+     */
+    private static @Nullable OccasionMark takeMark(Player player) {
+        if (!(player instanceof OccasionMarkHolder holder)) {
+            return null;
+        }
+
+        var mark = holder.atlantis$loadedOccasionMark();
+        holder.atlantis$loadedOccasionMark(null);
+        return mark;
     }
 
     /**

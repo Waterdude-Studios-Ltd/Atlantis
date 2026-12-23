@@ -29,11 +29,38 @@ public enum CellKind {
     ),
 
     /**
+     * The first run of a crash cell: the server puts the player into the arena of an occasion and saves. The runner then
+     * kills both processes, so the client side does not end.
+     */
+    CRASH(List.of(Steps.ARENA, Steps.ARENA_SAVED), PAIR.clientSteps),
+
+    /**
+     * The second run of a crash cell, in the same world and without the occasion: the server checks that the player went
+     * from the arena to the recovery position, and then does the steps of a {@link #PAIR}.
+     */
+    CRASHED(List.of(Steps.ARENA_KEPT, Steps.RECOVERED, Steps.HANDSHAKE, Steps.TO_SERVER, Steps.REQUEST, Steps.SYNCED_SET, Steps.HELD), PAIR.clientSteps),
+
+    /**
      * Single player: the client checks that no world opens while an addon is incomplete and the setting for it is on.
      * With the setting off, it creates a world that has a static Atlantis level, and its integrated server runs the
      * server side in the same process.
      */
     SINGLE(List.of(Steps.STATIC_LEVEL, Steps.HANDSHAKE, Steps.TO_SERVER, Steps.REQUEST, Steps.SYNCED_SET, Steps.HELD), Stream.concat(Stream.of(Steps.SAVED_WORLD_REFUSED, Steps.NEW_WORLD_REFUSED, Steps.OPTIMIZE_REFUSED, Steps.LOADED_WORLD_REFUSED), PAIR.clientSteps.stream()).toList()),
+
+    /**
+     * The first run of a reopen cell: as {@link #CRASH}, in the world that the client of {@link #SINGLE} creates.
+     */
+    REOPEN(List.of(Steps.STATIC_LEVEL, Steps.ARENA, Steps.ARENA_SAVED), PAIR.clientSteps),
+
+    /**
+     * The second run of a reopen cell: the client opens the world of the first run from the disk. The server side checks the
+     * recovery as in {@link #CRASHED}, gives the host an item, does the steps of {@link #RECONFIGURE}, and checks that the
+     * host still has exactly that item.
+     */
+    REOPENED(
+            List.of(Steps.STATIC_LEVEL, Steps.ARENA_KEPT, Steps.RECOVERED, Steps.HANDSHAKE, Steps.TO_SERVER, Steps.REQUEST, Steps.SYNCED_SET, Steps.RECONFIGURE, Steps.CLIENT_KEPT, Steps.HOST_KEPT, Steps.SYNCED_AFTER_RECONFIGURE, Steps.HELD),
+            RECONFIGURE.clientSteps
+    ),
 
     /**
      * A vanilla client on a dedicated server with Atlantis. Only the server side runs.
@@ -63,13 +90,16 @@ public enum CellKind {
      * Gives the kind of a cell.
      *
      * @param cell the name of the cell, such as {@code fabric-neoforge}
-     * @return the kind, or {@code null} if the name is not one of the 12 cells
+     * @param restarted {@code true} in the second run of a cell that runs twice
+     * @return the kind, or {@code null} if the name is not one of the 16 cells
      */
-    public static @Nullable CellKind of(String cell) {
+    public static @Nullable CellKind of(String cell, boolean restarted) {
         return switch (cell) {
             case "neoforge-neoforge", "fabric-fabric", "fabric-neoforge", "neoforge-fabric" -> PAIR;
             case "neoforge-reconfigure", "fabric-reconfigure" -> RECONFIGURE;
+            case "neoforge-crash", "fabric-crash" -> restarted ? CRASHED : CRASH;
             case "neoforge-single", "fabric-single" -> SINGLE;
+            case "neoforge-reopen", "fabric-reopen" -> restarted ? REOPENED : REOPEN;
             case "vanilla-neoforge", "vanilla-fabric" -> VANILLA_CLIENT;
             case "neoforge-vanilla", "fabric-vanilla" -> VANILLA_SERVER;
             default -> null;
@@ -91,6 +121,20 @@ public enum CellKind {
     }
 
     /**
+     * @return {@code true} if the client plays in a world of its own, so that one process runs both sides
+     */
+    public boolean singlePlayer() {
+        return this == SINGLE || this == REOPEN || this == REOPENED;
+    }
+
+    /**
+     * @return {@code true} if the server reconfigures the player
+     */
+    public boolean reconfigures() {
+        return this == RECONFIGURE || this == REOPENED;
+    }
+
+    /**
      * Checks if a process runs the server side of this kind.
      *
      * @param dedicatedServer {@code true} if the process is a dedicated server
@@ -98,7 +142,7 @@ public enum CellKind {
      *     player
      */
     public boolean runsServer(boolean dedicatedServer) {
-        return dedicatedServer ? !this.serverSteps.isEmpty() && this != SINGLE : this == SINGLE;
+        return this.singlePlayer() ? !dedicatedServer : dedicatedServer && !this.serverSteps.isEmpty();
     }
 
     /**

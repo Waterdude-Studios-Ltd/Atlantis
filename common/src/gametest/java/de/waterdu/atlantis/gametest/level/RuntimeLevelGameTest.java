@@ -1158,7 +1158,7 @@ public final class RuntimeLevelGameTest {
      *
      * @param key the key of the entry
      */
-    private static void forgetStoredType(ResourceLocation key) {
+    public static void forgetStoredType(ResourceLocation key) {
         var file = DimensionTypeDeclarations.file();
         try {
             var root = JsonParser.parseString(Files.readString(file)).getAsJsonObject();

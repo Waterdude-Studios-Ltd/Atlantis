@@ -205,9 +205,9 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
      * Runs once when the server stops, before the levels and the players are saved. It stops the runtime addon changes
      * of {@link AddonReloader}, fires {@link UEvent#SERVER_STOPPING}, ends each Pokémon battle that still runs with
      * {@link BattleEndReason#SERVER_STOP} (so that the end event reaches the addons while the data of the players is in
-     * memory), stores the recovery positions of the members of the occasions with
-     * {@link OccasionManager#onServerStopping()}, and runs {@link #onPlayerLogout(ServerPlayer)} for each player that is
-     * still online, so that the logout callbacks and writes run before the storages close.
+     * memory), and runs {@link #onPlayerLogout(ServerPlayer)} for each player that is still online, so that the logout
+     * callbacks and writes run before the storages close. The occasions stay until {@link #onServerStopped()}, so that the
+     * saves of the players hold their recovery positions.
      * Then it writes the queued data of every config, removes the runtime levels that are not persistent with
      * {@link RuntimeLevels}, and writes the data that changed meanwhile, so that a slow move of level files never holds
      * back the player data. It waits for every write that waits or runs, the logout writes and the writes of whole
@@ -225,7 +225,6 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         Storage.SHUTTING_DOWN.set(true);
         this.event(UEvent.SERVER_STOPPING).emit(new ServerLifecycleEventPayload.Stopping(stoppingServer));
         ActiveBattles.end(battle -> true, BattleEndReason.SERVER_STOP);
-        OccasionManager.onServerStopping();
         var playerList = stoppingServer != null ? stoppingServer.getPlayerList() : null;
         if (playerList != null) {
             for (var player : List.copyOf(playerList.getPlayers())) {

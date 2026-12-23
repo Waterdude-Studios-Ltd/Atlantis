@@ -12,14 +12,15 @@ import org.junit.jupiter.api.Test
  */
 class JoinCellTest {
 
-    /** Checks the 12 names in their order. */
+    /** Checks the 16 names in their order. */
     @Test
-    fun allHasTheTwelveCellsInOrder() {
+    fun allHasTheSixteenCellsInOrder() {
         assertEquals(
             listOf(
                 "neoforge-neoforge", "fabric-fabric", "fabric-neoforge", "neoforge-fabric",
                 "vanilla-neoforge", "vanilla-fabric", "neoforge-vanilla", "fabric-vanilla",
                 "neoforge-single", "fabric-single", "neoforge-reconfigure", "fabric-reconfigure",
+                "neoforge-crash", "fabric-crash", "neoforge-reopen", "fabric-reopen",
             ),
             JoinCell.ALL.map { it.name },
         )
@@ -68,7 +69,15 @@ class JoinCellTest {
     /** Checks the flag of the reconfigure cells. */
     @Test
     fun onlyReconfigureCellsReconfigure() {
-        assertEquals(listOf("neoforge-reconfigure", "fabric-reconfigure"), JoinCell.ALL.filter { it.reconfigure }.map { it.name })
+        assertEquals(listOf("neoforge-reconfigure", "fabric-reconfigure", "neoforge-reopen", "fabric-reopen"), JoinCell.ALL.filter { it.reconfigure }.map { it.name })
+    }
+
+    /** Checks the flag of the cells that run twice. */
+    @Test
+    fun onlyCrashAndReopenCellsCrash() {
+        assertEquals(listOf("neoforge-crash", "fabric-crash", "neoforge-reopen", "fabric-reopen"), JoinCell.ALL.filter { it.crash }.map { it.name })
+        assertEquals(setOf("server", "client"), cell("fabric-crash").expectedVerdicts)
+        assertEquals(setOf("server", "client"), cell("fabric-reopen").expectedVerdicts)
     }
 
     /** Finds a cell by name. */

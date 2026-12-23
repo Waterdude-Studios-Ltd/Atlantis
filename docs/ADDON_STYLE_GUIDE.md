@@ -2036,6 +2036,46 @@ public final class AquaGymsEvents {
   ```
 - **Do not fire an event with `null` data.** Find the thing first, and fire nothing if it does not exist.
 
+### Occasions
+
+An `Occasion` runs a sequence of moments for a group of players, such as a match in an arena. Atlantis brings its members
+out of the arena when the occasion ends without them. It does this for each member that the occasion *moves*: it sent the
+member to the start of a moment, the current moment has a start position, or a recovery position is set. A member of any
+other occasion, such as a queue, stays where they are.
+
+```java
+var match = Occasion.builder()
+        .recoveryPosition(LOBBY)
+        .newMoment().startPosition(ARENA).build()
+        .build();
+match.addMembers(first, second);
+match.teleportAllToStart();
+```
+
+- **Set a recovery position.** `recoveryPosition(...)` is for the occasion and `setSpecificRecoveryPosition(...)` for one
+  member. Without one, the member goes to the world spawn. Atlantis does not remember where the player stood before.
+- **A stop and a crash of the server need no code.** Each save of the player data holds the recovery position next to the
+  position of the player. At the next login, the player goes there if the occasion does not run any more. This also covers
+  a match that ended after the last save before a crash.
+- **To keep the players after a restart, add them again.** Build the occasion in a `SERVER_STARTED` listener and call
+  `addMembers` with their `PlayerReference`. A player who then logs in and stood in an arena goes to the start position of
+  the current moment.
+- **A teardown sends the online members back.** After an unload, or a reload whose setup failed, they go to their recovery
+  positions at the next tick. No callback of the occasion runs. If the setup of a reinit or reload adds them to a new
+  occasion that moves them, they go to the start position of its current moment. The new occasion must have a start
+  position or a recovery position, else they go to the old recovery position.
+- **The recovery level must be loaded.** If it is not, for example because the addon that owns the lobby is not loaded, the
+  player goes to the world spawn, and does not go to the recovery position later. The same holds for an online player if the
+  level has a runtime dimension type that was added after they joined.
+- **Give a queue no recovery position.** A recovery position alone counts as moving the members. If an addon adds a player
+  to such a queue before their login, the player stays in the old arena.
+- **A copy of an offline player needs no connection.** Atlantis keeps the recovery in a `ServerPlayer` that a mod makes to
+  edit an offline player. If the mod gives the copy a connection before it loads the data, the save of the copy drops the
+  recovery.
+- **A `LOG_IN` listener of an addon can run before the recovery.** It then sees the player in the arena. Use the priority
+  `LOWEST`, or a `LOG_IN` handler of an occasion, to run after it.
+- **Atlantis does not store inventories.** Take a kit back yourself, for example in a `LOG_IN` listener.
+
 ## 11. Networking
 
 An addon sends records between its server part and its client part with `de.waterdu.atlantis.network.Network`, on the

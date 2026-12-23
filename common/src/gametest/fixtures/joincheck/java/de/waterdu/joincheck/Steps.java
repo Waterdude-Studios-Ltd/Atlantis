@@ -44,6 +44,32 @@ public final class Steps {
     public static final String SYNCED_AFTER_RECONFIGURE = "synced_after_reconfigure";
 
     /**
+     * Server: before the crash, the player is a member of an occasion and stands in its arena.
+     */
+    public static final String ARENA = "arena";
+
+    /**
+     * Server: the save before the crash holds the player in the arena, with the mark of the occasion.
+     */
+    public static final String ARENA_SAVED = "arena_saved";
+
+    /**
+     * Server: after the crash, the saved player is still the one of that save, and no occasion has the player.
+     */
+    public static final String ARENA_KEPT = "arena_kept";
+
+    /**
+     * Server: after the crash, the player who logged in stands at the recovery position.
+     */
+    public static final String RECOVERED = "recovered";
+
+    /**
+     * Server: after the reconfiguration, the host of the reopened world is in the runtime level and has exactly the items and
+     * the experience that the server gave them before it.
+     */
+    public static final String HOST_KEPT = "host_kept";
+
+    /**
      * Server: the integrated server of single player has the static Atlantis level {@code atlantis:example}, which the
      * join check runner turns on in {@code atlantis.aon}.
      */

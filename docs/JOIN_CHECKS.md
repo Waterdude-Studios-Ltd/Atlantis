@@ -24,13 +24,17 @@ Vanilla is Mojang's 1.21.1 server jar or client, started with no Atlantis, so on
 | `fabric-single` | Fabric single player | integrated | both, one process |
 | `neoforge-reconfigure` | NeoForge + Atlantis | NeoForge + Atlantis | both |
 | `fabric-reconfigure` | Fabric + Atlantis | Fabric + Atlantis | both |
+| `neoforge-crash` | NeoForge + Atlantis | NeoForge + Atlantis | both, after the crash |
+| `fabric-crash` | Fabric + Atlantis | Fabric + Atlantis | both, after the crash |
+| `neoforge-reopen` | NeoForge single player | integrated | both, one process, after the crash |
+| `fabric-reopen` | Fabric single player | integrated | both, one process, after the crash |
 
 ## What each cell proves
 
 The processes start as the loaders' run tasks start them, with the check's own additions. Clients run offline, and
 servers run with `online-mode=false`.
 
-**Atlantis on both sides** (the pairs, the single-player cells and the reconfigure cells):
+**Atlantis on both sides** (the pairs, the single-player cells, the reconfigure cells and the second run of the crash and reopen cells):
 
 | Side | Step | Passes when |
 |---|---|---|
@@ -68,6 +72,29 @@ moves the player into it, which reconfigures the connection. Then these steps ru
 | server | `synced_after_reconfigure` | the value of the player is still 7, `JoinReconfigured` goes out after the next tick, and the server sets 9 |
 | client | `synced_after_reconfigure` | 7 arrived from the server again before `JoinReconfigured`, the client reads 7 then, and then 9 arrives |
 
+The `*-crash` cells run twice in the same game folders. In the first run, the server puts the player into the arena of an
+occasion and saves, and its verdict ends. The runner then kills the server and the client with `SIGKILL`, moves their
+verdicts and logs to `before-crash/`, and starts both again. The second run must pass these steps and then the steps
+above. The client gets the name `JoinCheck`, so that it is the same player in both runs.
+
+| Run | Side | Step | Passes when |
+|---|---|---|---|
+| first | server | `arena` | the player is a member of the occasion and stands in the arena |
+| first | server | `arena_saved` | after a save of the world, the player file has the arena and the mark of the occasion |
+| second | server | `arena_kept` | at the login, the player file still has the arena and the mark |
+| second | server | `recovered` | the player stands at the recovery position, and is in no occasion |
+
+The `*-reopen` cells do the same in single player. The first run creates the world as a `*-single` cell does, and the
+second run opens it from the disk. The host's data is then in `level.dat`, so `arena_saved` and `arena_kept` read that
+file. After `recovered`, the second run gives the host items and experience and does the steps of a `*-reconfigure` cell,
+with one more:
+
+| Side | Step | Passes when |
+|---|---|---|
+| server | `host_kept` | after the reconfiguration, the host has exactly these items and this experience, and is in the new level |
+
+Without the last save of the host, Minecraft gives them the data from the time when the world was opened.
+
 **A vanilla peer.** Atlantis sends nothing on `atlantis:main` to a peer without the channel, and the join does not fail.
 
 | Side | Step | Passes when |
@@ -85,7 +112,7 @@ tree to a volume, runs Gradle there, and copies `build/join-checks/` of that run
 ```sh
 scripts/headless joinCheck -Pcells=fabric-neoforge     # one cell
 scripts/headless joinCheck -Pcells=fabric-fabric,fabric-single   # some cells
-scripts/headless joinCheck                              # all 12 cells
+scripts/headless joinCheck                              # all 16 cells
 ```
 
 `joinCheck` refuses to run outside the container, because it downloads about 0.9 GB of vanilla files into the Gradle
@@ -93,11 +120,14 @@ home and starts games on the desktop. CI runs the same image.
 
 - The first run builds the image and downloads the dependencies and the vanilla files into the volume
   `atlantis-headless-gradle`. Later runs reuse them.
-- A cell takes 1 to 1.5 minutes, and all 12 cells take about 17 minutes, on an M-series Mac with Rosetta (see below).
-  Without Rosetta they take much longer.
-- `-Pjoincheck.timeout=<seconds>` sets the time a cell has before it times out (default 900, plus the hold time).
-- On the host, the script changes only `build/join-checks/`. It replaces it with the results of the run, or removes it
-  when the run made none, such as after a compile error. It does not touch your dev run folders, your Gradle home or
+- A cell takes 1 to 1.5 minutes, a crash cell about 3 minutes, a reopen cell about 2 minutes, and all 16 cells take about
+  28 minutes, on an M-series Mac with Rosetta (see below). Without Rosetta they take much longer.
+- `-Pjoincheck.timeout=<seconds>` sets the time a cell has before it times out (default 900, plus the hold time). Each of
+  the two runs of a crash or reopen cell has this time.
+- On the host, the script changes only `build/join-checks/` and `build/join-checks-failed/`. It replaces the first with the
+  results of the run, or removes it when the run made none, such as after a compile error. Before that, it moves the
+  folder of each cell that failed in the last run to `build/join-checks-failed/<time>-<cell>/`, with the failure in
+  `summary.txt`. The newest 10 stay. It does not touch your dev run folders, your Gradle home or
   the Colima VM.
 - Ctrl-C stops the container and every game in it.
 - Only one run at a time is possible, because every run uses the same volumes. A second one stops with a message.
@@ -156,6 +186,7 @@ build/join-checks/
       console.log              the output of the process
       logs/                    latest.log and debug.log of the game
       crash-reports/           only after a crash
+      before-crash/            only in a crash or reopen cell: the verdict and logs of the first run
     client/                    the same for the client
       joincheck/client.json
 ```
@@ -174,8 +205,12 @@ FAIL neoforge-fabric after 12 s: the server exited with exit code 1 before the c
 ```
 
 A failed line gives the time and the reason. A step that failed gives its detail. A step that was still waiting when the
-cell timed out is named. A process that exits before its verdict fails the cell at once, with the exit code and the
-newest crash report or `hs_err` file. The task fails when a cell failed.
+cell timed out is named. A failure in the first run of a crash or reopen cell starts with "before the crash:". A process
+that exits before its verdict fails the cell at once, with the exit code and the newest crash report or `hs_err` file. The
+task fails when a cell failed.
+
+When a cell times out, each game process that still runs writes a thread dump before it is stopped. Search for
+`Full thread dump` in its `console.log` to see where it hangs. A vanilla process writes one too.
 
 ### A verdict file
 
