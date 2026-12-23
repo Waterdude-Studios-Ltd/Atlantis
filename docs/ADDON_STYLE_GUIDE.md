@@ -2143,6 +2143,13 @@ the message went to, or, on a client, `Network.toServer(message)`.
   message below about 300 KB: a larger one can never go on a slow server with the default setting. To name an item that
   the server knows, send its slot or its ID. The server drops a message above a limit, and logs one line for each player
   and minute. A codec of your own item component counts too.
+- **The clicks of Minecraft have a limit of their own.** The server also limits the time to read the item stacks in
+  Minecraft's own click and creative slot packets, on the network thread: 100 ms each second and 2 seconds at once for one
+  player (`network_item_packet_millis_per_second` in `atlantis.aon`, `0` turns it off). Above it, the menu gets no click,
+  no item changes, and the client gets the container again. One packet that takes more than 500 ms disconnects the player.
+  Honest players stay far below it, also with full shulker boxes. The codec of your own item component counts, so keep it
+  fast. Give a component with a long list a stream codec (`networkSynchronized`): without one, a list of some thousand
+  elements disconnects its player at each click. Packets of other mods are not limited.
 - **After such a drop, wait some seconds.** The reason of a failed request tells how many, with the default settings 1 to
   12. Tries in the meantime cost nothing and do not make the wait longer. If the reason says that the message takes too
   long, send less in one message.

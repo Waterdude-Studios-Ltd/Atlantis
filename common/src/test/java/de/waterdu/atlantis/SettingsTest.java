@@ -69,6 +69,28 @@ class SettingsTest {
     }
 
     /**
+     * Checks that the limit of the item packets stays in a safe range, and that only zero and less turn it off.
+     */
+    @Test
+    void itemPacketTimeStaysInItsRange() {
+        var settings = new Settings();
+
+        assertThat(settings.getNetworkItemPacketMillisPerSecond()).isEqualTo(100);
+
+        settings.setNetworkItemPacketMillisPerSecond(1);
+        assertThat(settings.getNetworkItemPacketMillisPerSecond()).isEqualTo(20);
+
+        settings.setNetworkItemPacketMillisPerSecond(Integer.MAX_VALUE);
+        assertThat(settings.getNetworkItemPacketMillisPerSecond()).isEqualTo(1_000);
+
+        settings.setNetworkItemPacketMillisPerSecond(0);
+        assertThat(settings.getNetworkItemPacketMillisPerSecond()).isZero();
+
+        settings.setNetworkItemPacketMillisPerSecond(-1);
+        assertThat(settings.getNetworkItemPacketMillisPerSecond()).isZero();
+    }
+
+    /**
      * Checks that {@link Settings#get()} gives the loaded settings after the configs initialize, and that the
      * settings file is written with its comments.
      *

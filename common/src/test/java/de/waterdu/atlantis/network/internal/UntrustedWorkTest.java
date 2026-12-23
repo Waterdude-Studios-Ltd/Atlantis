@@ -271,20 +271,20 @@ class UntrustedWorkTest {
     }
 
     /**
-     * Checks that a player head whose profile vanilla looks up takes time from the player, as the item of a hover event
-     * too, and that a complete profile takes none.
+     * Checks that a player head whose profile vanilla looks up takes time from the player, and that a complete profile takes
+     * none. The mixin that finds the heads does not run in this test ({@code ItemPacketsGameTest}), so the test does its call.
      */
     @Test
     void profilesThatVanillaLooksUpTakeTime() {
         var id = UUID.randomUUID();
         var name = with(Items.PLAYER_HEAD, DataComponents.PROFILE, new ResolvableProfile(Optional.of("a"), Optional.empty(), new PropertyMap()));
-        var hover = compound("text", "", "hoverEvent", compound("action", "show_item", "contents",
-            compound("id", "player_head", "components", compound("profile", "a"))));
+        var full = with(Items.PLAYER_HEAD, DataComponents.PROFILE, new ResolvableProfile(new GameProfile(id, "a")));
         var complete = new GameProfile(id, "a");
         complete.getProperties().put("textures", new Property("textures", "a"));
 
-        assertThat(charged(encode(name))).isGreaterThanOrEqualTo(DecodeWork.PROFILE_NANOS);
-        assertThat(charged(encodeNamed(hover))).isGreaterThanOrEqualTo(DecodeWork.PROFILE_NANOS);
+        assertThat(chargedFor(name)).isEqualTo(DecodeWork.PROFILE_NANOS);
+        assertThat(chargedFor(full)).isZero();
+        assertThatCode(() -> ItemPackets.beforeHeadLoads(name)).doesNotThrowAnyException();
         assertThat(charged(encode(with(Items.PLAYER_HEAD, DataComponents.PROFILE, new ResolvableProfile(complete))))).isZero();
     }
 
@@ -527,6 +527,18 @@ class UntrustedWorkTest {
         var content = new UntrustedContent(RecordCodec.MIN_TEXT_SIZE, work);
         content.stack(content.readStack(buffer));
         return work.nanos();
+    }
+
+    /**
+     * @param head a player head
+     * @return the time that the head charged as a stack of a decode, in nanoseconds
+     */
+    private static long chargedFor(ItemStack head) {
+        var work = DecodeWork.unlimited(0);
+        return work.readStacks(() -> {
+            ItemPackets.beforeHeadLoads(head);
+            return work.nanos();
+        });
     }
 
     /**

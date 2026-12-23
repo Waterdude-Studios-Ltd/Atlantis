@@ -8,9 +8,11 @@ import de.waterdu.atlantis.network.CancelledPacket;
 import de.waterdu.atlantis.network.internal.ConnectionFrames;
 import de.waterdu.atlantis.network.internal.FrameConnection;
 import de.waterdu.atlantis.network.internal.FrameSlot;
+import de.waterdu.atlantis.network.internal.ItemPackets;
 import net.minecraft.network.Connection;
 import net.minecraft.network.PacketListener;
 import net.minecraft.network.PacketSendListener;
+import net.minecraft.network.ProtocolInfo;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.game.ClientGamePacketListener;
@@ -32,7 +34,8 @@ import java.util.ArrayList;
 /**
  * Emits INTERCEPT_PACKET for packets that a player connection sends or handles. Listeners can change or cancel the
  * packet. It also gives each connection, on the server and on the client, the {@link FrameSlot} that holds its
- * {@link ConnectionFrames}, and drops the frame state when the connection handles its disconnection, in each phase.
+ * {@link ConnectionFrames}, and drops the frame state when the connection handles its disconnection, in each phase. It
+ * also tells {@link ItemPackets} the connection of the packets of a player.
  */
 @Mixin(value = Connection.class)
 public abstract class MixinConnection implements FrameConnection {
@@ -81,6 +84,19 @@ public abstract class MixinConnection implements FrameConnection {
         if (this.receiving == PacketFlow.SERVERBOUND) {
             RuntimeDimensionTypes.onConnectionClosed((Connection) (Object) this);
         }
+    }
+
+    /**
+     * Makes the codec of the packets of a player in the game know this connection, for {@link ItemPackets}. The packet
+     * decoder uses this codec, and so does NeoForge for a packet that came in parts.
+     *
+     * @param protocol the protocol of the packets that this connection gets
+     * @param <T> the type of the listener that gets the packets
+     * @return the protocol to use
+     */
+    @ModifyVariable(method = "setupInboundProtocol", at = @At("HEAD"), argsOnly = true)
+    private <T extends PacketListener> ProtocolInfo<T> atlantis$limitItemPackets(ProtocolInfo<T> protocol) {
+        return ItemPackets.limit(protocol, (Connection) (Object) this);
     }
 
     /**

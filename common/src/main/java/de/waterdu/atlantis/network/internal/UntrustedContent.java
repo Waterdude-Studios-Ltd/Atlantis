@@ -183,7 +183,7 @@ final class UntrustedContent {
      * @throws DecoderException if the bytes do not hold a valid stack, or the decode takes too long
      */
     ItemStack readStack(RegistryFriendlyByteBuf buffer) {
-        return VALIDATED_STACKS.decode(UntrustedOps.limit(buffer, this.work));
+        return this.work.readStacks(() -> VALIDATED_STACKS.decode(UntrustedOps.limit(buffer, this.work)));
     }
 
     /**
@@ -279,11 +279,6 @@ final class UntrustedContent {
         this.work.step(1L);
         var next = depth + 1;
         var patch = stack.getComponentsPatch();
-        var profile = patch.get(DataComponents.PROFILE);
-        if (profile != null && profile.isPresent() && !profile.get().isResolved()) {
-            this.work.charge(DecodeWork.PROFILE_NANOS);
-        }
-
         this.replace(stack, patch, DataComponents.CUSTOM_NAME, this::text);
         this.replace(stack, patch, DataComponents.ITEM_NAME, this::text);
         this.replace(stack, patch, DataComponents.LORE, lore -> new ItemLore(lore.lines().stream().map(this::text).toList()));

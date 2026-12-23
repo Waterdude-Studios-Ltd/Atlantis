@@ -7,13 +7,15 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * The part of one connection in the limits of what the server takes from one player: the {@link FrameRate} of its frames
- * and the {@link WorkRate} of the decode of its messages. It is an attachment of the {@link ConnectionFrames} of the
- * connection. All open connections of the player share both limits, because vanilla lets two connections of one account
- * be in the configuration phase at the same time.
+ * and the {@link WorkRate} of the decode of its messages, and another one for the packets of vanilla with item stacks
+ * ({@link ItemPackets}). It is an attachment of the {@link ConnectionFrames} of the connection. All open connections of the
+ * player share the limits, because vanilla lets two connections of one account be in the configuration phase at the same
+ * time.
  * <p>
  * The rate stays under the UUID of the player after the last connection closed, so that the next one goes on with it. It
- * stays only until its limits are full again, with the default settings at most about 20 seconds: {@link #expire(long)} removes it then, and
- * {@link #clear()} removes every rate when the server stopped. So a player who does not come back leaves nothing.
+ * stays only until its limits are full again, with the default settings at most about 40 seconds: {@link #expire(long)}
+ * removes it then, and {@link #clear()} removes every rate when the server stopped. So a player who does not come back leaves
+ * nothing.
  */
 final class ReceiveRate implements AutoCloseable {
 
@@ -57,6 +59,18 @@ final class ReceiveRate implements AutoCloseable {
      */
     static WorkRate workOf(ConnectionFrames connection, UUID player) {
         return connection.attachment(ReceiveRate.class, () -> new ReceiveRate(player)).shared.work;
+    }
+
+    /**
+     * Gives the limit of the decode time of the packets of vanilla with item stacks, and joins the limits of the player of
+     * the connection first if the connection did not.
+     *
+     * @param connection the frame state of the connection
+     * @param player the UUID of the player of the connection
+     * @return the limit
+     */
+    static WorkRate itemsOf(ConnectionFrames connection, UUID player) {
+        return connection.attachment(ReceiveRate.class, () -> new ReceiveRate(player)).shared.items;
     }
 
     /**
@@ -114,6 +128,7 @@ final class ReceiveRate implements AutoCloseable {
 
         private final FrameRate rate = FrameRate.forReceiving();
         private final WorkRate work = new WorkRate();
+        private final WorkRate items = WorkRate.forItemPackets();
         private int open;
 
         /**
@@ -121,7 +136,7 @@ final class ReceiveRate implements AutoCloseable {
          * @return {@code true} if no open connection uses the rate and a new one can replace it
          */
         private boolean isUnused(long nowNanos) {
-            return this.open == 0 && this.rate.isFull(nowNanos) && this.work.isFull(nowNanos);
+            return this.open == 0 && this.rate.isFull(nowNanos) && this.work.isFull(nowNanos) && this.items.isFull(nowNanos);
         }
     }
 }

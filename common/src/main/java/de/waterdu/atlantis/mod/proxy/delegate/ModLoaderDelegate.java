@@ -30,6 +30,7 @@ import de.waterdu.atlantis.mod.wrapper.pokemon.battle.BattleEndReason;
 import de.waterdu.atlantis.network.internal.DecodeWarmUp;
 import de.waterdu.atlantis.network.internal.Frames;
 import de.waterdu.atlantis.network.internal.Handshake;
+import de.waterdu.atlantis.network.internal.ItemPackets;
 import de.waterdu.atlantis.network.internal.MessageRegistry;
 import de.waterdu.atlantis.network.internal.SyncedValues;
 import de.waterdu.atlantis.network.internal.HelloTask;
@@ -54,6 +55,8 @@ import de.waterdu.atlantis.util.server.CommandRegistry;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import de.waterdu.atlantis.util.text.adventure.Audiences;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.ComponentContents;
 import net.minecraft.server.MinecraftServer;
@@ -146,15 +149,16 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     }
 
     /**
-     * Creates the persistent runtime levels again with {@link RuntimeLevels}, starts {@link DecodeWarmUp}, sets up the chunk loader, starts packet
-     * logging, queues the version check of {@link AtlantisCommand}, fires {@link UEvent#SERVER_STARTED} with
-     * {@link #fireServerStarted()}, then starts the runtime addon changes of {@link AddonReloader}.
+     * Creates the persistent runtime levels again with {@link RuntimeLevels}, starts {@link DecodeWarmUp}, checks
+     * the codecs of {@link ItemPackets}, sets up the chunk loader, starts packet logging, queues the version check of
+     * {@link AtlantisCommand}, fires {@link UEvent#SERVER_STARTED} with {@link #fireServerStarted()}, then starts the runtime addon changes of {@link AddonReloader}.
      */
     default void onServerStarted() {
         var server = this.server();
         if (server != null) {
             RuntimeLevels.recreatePersistent(server);
             DecodeWarmUp.start(server.registryAccess());
+            ItemPackets.checkCodecs(server.registryAccess());
         }
 
         AtlantisChunkLoader.setup(Runnable::run);
@@ -613,6 +617,19 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
      */
     default boolean canReceiveFrames(ServerCommonPacketListenerImpl listener) {
         return false;
+    }
+
+    /**
+     * Gives a view of a buffer that has other registries. A read of the view moves the reader index of the buffer too. On
+     * NeoForge the view keeps the connection type of the buffer, which some codecs ask for.
+     *
+     * @param buffer the buffer
+     * @param registries the registries of the view
+     * @return the view
+     */
+    @ApiStatus.Internal
+    default RegistryFriendlyByteBuf withRegistries(RegistryFriendlyByteBuf buffer, RegistryAccess registries) {
+        return new RegistryFriendlyByteBuf(buffer, registries);
     }
 
     /**

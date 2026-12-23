@@ -43,6 +43,7 @@ public final class AtlantisNeoForgeGameTests {
                     NeoForgeFramesGameTest.class,
                     NeoForgeItemGameTest.class,
                     NeoForgePermissionsGameTest.class,
+                    NeoForgeSplitPacketGameTest.class,
                     NeoForgeEventBusGameTest.class
             );
         }

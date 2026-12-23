@@ -13,9 +13,9 @@ import java.util.function.Supplier;
 
 /**
  * The frame state of one side of one connection. Each {@code Connection} holds at most one, through
- * {@link FrameConnection}: it is made when the connection gets or sends its first frame, and dropped when the
- * connection handles its disconnection, in each phase. Thus no global state keeps a player after they leave, except the
- * {@link ReceiveRate} of the player, for some seconds.
+ * {@link FrameConnection}: it is made when the connection gets or sends its first frame, or gets its first packet with
+ * item stacks ({@link ItemPackets}), and dropped when the connection handles its disconnection, in each phase. Thus no
+ * global state keeps a player after they leave, except the {@link ReceiveRate} of the player, for some seconds.
  * <p>
  * It holds the {@link PartAssembler} of the direction that this side gets, the {@link BadFrames} of the peer, the
  * {@link HandlerFaults} that limit the warn lines of failed handlers, the lock that keeps the frames of one message
