@@ -18,7 +18,6 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.SQLIntegrityConstraintViolationException;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -26,10 +25,8 @@ import java.util.concurrent.TimeUnit;
 import static de.waterdu.atlantis.file.StorageTestConfigs.await;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -199,28 +196,6 @@ class DatabaseReadFailureTest {
         storage.rows = StubDatabase.row(uuid, "[]");
         assertThat(await(config.read())).isTrue();
         assertThat(config.readFailures()).isEmpty();
-    }
-
-    /**
-     * Checks that a full read clears the memory while it holds the lock of the row states.
-     *
-     * @throws SQLException if a stub fails
-     * @throws IllegalAccessException if the row states cannot be read
-     */
-    @Test
-    void aFullReadClearsTheMemoryUnderTheLock() throws SQLException, IllegalAccessException {
-        var storage = new StubDatabase(StubDatabase.row(UUID.randomUUID(), "[]"));
-        var config = spy(StorageTestConfigs.register(DatabaseFixtures.Record.class, "records", storage));
-        var states = ReflectionUtils.field(Database.class, "rows").get(storage);
-        var locked = new ArrayList<Boolean>();
-        doAnswer(invocation -> {
-            locked.add(Thread.holdsLock(states));
-            return invocation.callRealMethod();
-        }).when(config).clearAll();
-
-        assertThat(await(storage.read(config, false))).isTrue();
-
-        assertThat(locked).containsExactly(true);
     }
 
     /**

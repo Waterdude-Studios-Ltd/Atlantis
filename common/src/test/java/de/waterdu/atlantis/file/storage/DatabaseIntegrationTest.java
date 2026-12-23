@@ -918,6 +918,50 @@ class DatabaseIntegrationTest {
     }
 
     /**
+     * Checks that a reload during an outage changes nothing for an online player: the object that code held before it saves
+     * and stays at the next login, and a reload after the outage keeps the changes that nothing saved.
+     *
+     * @throws Exception if a storage operation fails
+     */
+    @Test
+    void aFailedReloadKeepsTheProgressOfAnOnlinePlayer() throws Exception {
+        StorageTestConfigs.nameCache();
+        try (var link = new Link()) {
+            var table = "outage_" + TABLES.incrementAndGet();
+            var config = StorageTestConfigs.register(PlayerRecord.class, table, link.settings().storage("atlantis_test_" + table));
+            this.configs.add(config);
+            var stored = new PlayerRecord("Stored");
+            var other = new PlayerRecord("Other");
+            assertThat(await(config.storage().writeSpecific(config, stored))).isTrue();
+            assertThat(await(config.storage().writeSpecific(config, other))).isTrue();
+            config.login(player(stored.uuid()));
+            var held = await(config.get(stored.uuid()));
+
+            link.down();
+            assertThat(await(config.read())).isFalse();
+            link.up(config);
+            held.level = 6;
+            config.write(held);
+            assertThat(await(config.flushNow())).isTrue();
+            assertThat(level(config, held.uuid().toString())).isEqualTo(6);
+
+            held.level = 7;
+            config.write(held);
+            config.login(player(held.uuid()));
+            assertThat(config.uuidDataMap().get(held.uuid())).isSameAs(held);
+            assertThat(await(config.flushNow())).isTrue();
+
+            held.level = 8;
+            assertThat(await(config.read())).isTrue();
+            assertThat(config.readFailures()).isEmpty();
+            assertThat(config.uuidDataMap().get(held.uuid())).isSameAs(held);
+            assertThat(config.uuidDataMap()).containsKey(other.uuid());
+            assertThat(await(config.logout(player(held.uuid())))).isTrue();
+            assertThat(level(config, held.uuid().toString())).isEqualTo(8);
+        }
+    }
+
+    /**
      * Checks that new data that code made for a player during an outage gives way to the stored row at the next login of
      * the player, and that new data of a player without a row stays.
      *

@@ -5,7 +5,8 @@ package de.waterdu.atlantis.file;
  * with a column that does not decode. A read of one instance, such as {@link Config#get(java.util.UUID)}, completes
  * with this exception in place of {@code null}, so that the caller does not make new data that replaces the stored
  * instance. The storage keeps the stored instance as it is, records it in {@link Config#readFailures()} and refuses
- * every save of it until it reads again or a person removes it.
+ * every save of it until it reads again or a person removes it. Only data in memory that continues the stored instance
+ * still saves, and its next save replaces the stored instance.
  */
 public final class ReadFailureException extends RuntimeException {
 

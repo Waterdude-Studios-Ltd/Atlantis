@@ -10,6 +10,7 @@ import de.waterdu.atlantis.file.datatypes.PlayerData;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
 import java.io.File;
@@ -176,10 +177,10 @@ public interface Storage {
     }
 
     /**
-     * Gets the player data of the joining player, or creates and saves new data if there is none. If other code put
-     * data for the player in the meantime, it keeps that data. Then it runs the login callback of the config. With
-     * {@link Config#login(Player)}, a pending eviction of the data is cancelled, and the eviction setting can first
-     * remove the data from memory if it has no unsaved changes.
+     * Gets the player data of the joining player, or creates and saves new data if there is none. If other code put new
+     * data for the player in the meantime, it keeps that data only if there is no stored data. Then it runs the login
+     * callback of the config. With {@link Config#login(Player)}, a pending eviction of the data is cancelled, and the
+     * eviction setting can first remove the data from memory if it has no unsaved changes.
      * <p>
      * The read can complete on another thread (database and Redis storages read on a pool thread). The data is put in
      * memory and the login callback runs on the server thread, for every storage: at once if the read completes there,
@@ -218,6 +219,60 @@ public interface Storage {
     }
 
     /**
+     * Checks if the data in memory is new data for which nothing read the storage yet. A login reads then, and stored data
+     * replaces the new data. The default is {@code false}.
+     *
+     * @param uuid the UUID of the instance
+     * @return {@code true} if it is not known if there is stored data
+     */
+    @ApiStatus.Internal
+    default boolean isUnread(UUID uuid) {
+        return false;
+    }
+
+    /**
+     * Checks if data that code puts while the player joins can take the place of the instance in memory. A storage that
+     * reads on another thread refuses new data in the place of data that the read of the join gave. The default is
+     * {@code true}.
+     *
+     * @param uuid the UUID of the instance
+     * @param data the data that code puts
+     * @return {@code false} if the instance in memory must stay
+     */
+    @ApiStatus.Internal
+    default boolean admits(UUID uuid, Configuration data) {
+        return true;
+    }
+
+    /**
+     * Tells the storage that an instance comes into memory. The config calls it under its lock. The default does nothing.
+     *
+     * @param uuid the UUID of the instance
+     * @param data the instance
+     */
+    @ApiStatus.Internal
+    default void onEnterMemory(UUID uuid, Configuration data) {}
+
+    /**
+     * Tells the storage that an instance leaves the memory. Code can still hold it and save it later. The config calls it
+     * under its lock. The default does nothing.
+     *
+     * @param uuid the UUID of the instance
+     * @param data the instance
+     */
+    @ApiStatus.Internal
+    default void onLeaveMemory(UUID uuid, Configuration data) {}
+
+    /**
+     * Tells the storage that the data of a player is not in memory after a logout or at a login, so that new data for the
+     * player does not replace the stored data until the storage is read again. The default does nothing.
+     *
+     * @param uuid the UUID of the player
+     */
+    @ApiStatus.Internal
+    default void forget(UUID uuid) {}
+
+    /**
      * Prepares the data of the player in memory, reads or makes it, and continues on the server thread.
      *
      * @param config the config of the player data
@@ -233,7 +288,10 @@ public interface Storage {
 
         config.login(player);
 
-        config.get(player.getUUID()).whenComplete((data, err) -> Storage.onServerThread(() -> {
+        var read = config.getAtLogin(player.getUUID());
+        var join = config.beginJoin(player.getUUID());
+        read.whenComplete((data, err) -> Storage.onServerThread(() -> {
+            config.endJoin(player.getUUID(), join);
             if (err != null) {
                 Storage.failJoin(config, player, err);
                 return;

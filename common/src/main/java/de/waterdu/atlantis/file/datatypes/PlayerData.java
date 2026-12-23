@@ -16,7 +16,8 @@ public interface PlayerData extends NamedData, UniquelyNamed {
      * save. It always runs on the server thread, for every storage type. With a storage that reads on another thread,
      * such as a database, it runs in a later task of the server, so for a moment after {@code LOG_IN} the data of the
      * player can be missing from memory ({@code CONFIG.loadedData} is {@code null}). Put work that needs the data of a
-     * joining player here, not in a {@code LOG_IN} listener. It does not run if the player left before the data loaded.
+     * joining player here, not in a {@code LOG_IN} listener. New data that a listener puts in that moment gives way to the
+     * stored data. It does not run if the player left before the data loaded.
      * After a reinit or reload of the addon, it runs for the online players only if the login events are replayed.
      */
     void onLogin(ServerPlayer player);

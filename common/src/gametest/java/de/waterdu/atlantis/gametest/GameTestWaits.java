@@ -9,8 +9,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Waits for the tests that check that something does not happen, and clears up when a test ends. A GameTest server ticks as fast as it can, so some ticks
- * can be over before a task on the thread pool of Atlantis starts.
+ * Waits for the tests that check that something does not happen, and clears up when a test ends. A GameTest server ticks as
+ * fast as it can, so some ticks can be over before a task on the thread pool of Atlantis starts.
  */
 public final class GameTestWaits {
 

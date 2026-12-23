@@ -108,7 +108,16 @@ public final class StorageTestConfigs {
      * Atlantis as ready.
      */
     public static void nameCache() {
-        ConfigTestSupport.registerFor(Atlantis.ID, UUIDNameCache.class, "uuids.json", new Volatile());
+        StorageTestConfigs.nameCache(new Volatile());
+    }
+
+    /**
+     * Registers an empty {@link UUIDNameCache} as {@link #nameCache()} does, with the given storage.
+     *
+     * @param storage the storage of the cache
+     */
+    public static void nameCache(Storage storage) {
+        ConfigTestSupport.registerFor(Atlantis.ID, UUIDNameCache.class, "uuids.json", storage);
         AtlantisConfig.postRegistration(Atlantis.ID);
     }
 

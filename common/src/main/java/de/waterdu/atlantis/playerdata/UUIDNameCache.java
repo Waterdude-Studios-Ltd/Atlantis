@@ -8,9 +8,13 @@ import net.minecraft.world.entity.player.Player;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Comparator;
+import java.util.HashSet;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 
 /**
  * Caches the names and UUIDs of players in both directions. The cache is saved in {@code uuids.json}.
@@ -19,28 +23,52 @@ import java.util.concurrent.ConcurrentHashMap;
 public class UUIDNameCache implements Configuration {
 
     private final Map<String, UUID> map = new ConcurrentHashMap<>();
-    private transient Map<UUID, String> inverse = new ConcurrentHashMap<>();
+    private final transient Map<UUID, String> inverse = new ConcurrentHashMap<>();
+    private final transient Set<String> doubled = ConcurrentHashMap.newKeySet();
+    private transient volatile boolean indexed;
 
     /**
-     * Rebuilds the map from UUID to name when its size is different from the map from name to UUID.
-     */
-    private static void invert() {
-        var instance = UUIDNameCache.get();
-        if (instance.map.size() != instance.inverse.size()) {
-            var inverse = new ConcurrentHashMap<UUID, String>(instance.map.size());
-            for (var entry : instance.map.entrySet()) {
-                inverse.put(entry.getValue(), entry.getKey());
-            }
-
-            instance.inverse = inverse;
-        }
-    }
-
-    /**
+     * Gets the loaded cache. The first call after each load goes through all names once.
+     *
      * @return the loaded cache
      */
     private static UUIDNameCache get() {
-        return Atlantis.CONFIG.get(UUIDNameCache.class);
+        var instance = Atlantis.CONFIG.<UUIDNameCache>get(UUIDNameCache.class);
+        if (!instance.indexed) {
+            instance.index();
+        }
+
+        return instance;
+    }
+
+    /**
+     * Fills the map from UUID to name, and finds the names that an older version saved more than once in different cases.
+     * A join removes the others of its name, because only a join tells who has the name now.
+     */
+    private synchronized void index() {
+        if (this.indexed) {
+            return;
+        }
+
+        var names = new HashSet<String>();
+        for (var entry : this.map.entrySet()) {
+            this.inverse.put(entry.getValue(), entry.getKey());
+
+            var lowerCase = UUIDNameCache.lowerCase(entry.getKey());
+            if (!names.add(lowerCase)) {
+                this.doubled.add(lowerCase);
+            }
+        }
+
+        this.indexed = true;
+    }
+
+    /**
+     * @param name the name of a player
+     * @return the name in lower case, which is equal for names that differ only in case
+     */
+    private static String lowerCase(String name) {
+        return name.toLowerCase(Locale.ROOT);
     }
 
     /**
@@ -74,10 +102,11 @@ public class UUIDNameCache implements Configuration {
         }
 
         var instance = UUIDNameCache.get();
-        if (!uuid.equals(UUIDNameCache.get(name)) || !name.equals(UUIDNameCache.get(uuid)) || instance.map.keySet().stream().anyMatch(other -> other.equalsIgnoreCase(name) && !other.equals(name))) {
+        if (!uuid.equals(UUIDNameCache.get(name)) || !name.equals(UUIDNameCache.get(uuid)) || instance.doubled.contains(UUIDNameCache.lowerCase(name))) {
             synchronized (instance) {
                 instance.map.put(name, uuid);
                 instance.map.keySet().removeIf(other -> other.equalsIgnoreCase(name) && !other.equals(name));
+                instance.doubled.remove(UUIDNameCache.lowerCase(name));
                 instance.inverse.entrySet().removeIf(entry -> entry.getValue().equalsIgnoreCase(name) && !entry.getKey().equals(uuid));
 
                 var previousName = instance.inverse.put(uuid, name);
@@ -91,29 +120,44 @@ public class UUIDNameCache implements Configuration {
     }
 
     /**
-     * Adds the name and the UUID only if the cache knows neither of them. Stored data can be older than the cache: its
-     * player can have another name now, and its name can belong to another player. Thus, it changes no entry. The case of
-     * the name does not matter. Ignores the same names as {@link #add(String, UUID)}.
+     * Adds each name and UUID only if the cache knows neither of them, and saves the cache once if something changes.
+     * Stored data can be older than the cache: its player can have another name now, and its name can belong to another
+     * player. Thus, it changes no entry. The case of the name does not matter. Ignores the same names as
+     * {@link #add(String, UUID)}.
      *
-     * @param name the name in the stored data
-     * @param uuid the UUID of the player
+     * @param names the names in the stored data, by the UUID of the player
      */
-    public static void addIfUnknown(String name, UUID uuid) {
-        if (!UUIDNameCache.isName(name, uuid)) {
+    public static void addIfUnknown(Map<UUID, String> names) {
+        if (names.entrySet().stream().noneMatch(entry -> UUIDNameCache.isName(entry.getValue(), entry.getKey()))) {
             return;
         }
 
         var instance = UUIDNameCache.get();
+        var changed = false;
         synchronized (instance) {
-            if (!UUIDNameCache.get(uuid).isEmpty() || UUIDNameCache.find(name) != null) {
-                return;
-            }
+            Set<String> known = null;
+            for (var entry : names.entrySet()) {
+                var uuid = entry.getKey();
+                var name = entry.getValue();
+                if (!UUIDNameCache.isName(name, uuid) || instance.inverse.containsKey(uuid) || instance.map.containsKey(name)) {
+                    continue;
+                }
 
-            instance.map.put(name, uuid);
-            instance.inverse.put(uuid, name);
+                if (known == null) {
+                    known = instance.map.keySet().stream().map(UUIDNameCache::lowerCase).collect(Collectors.toSet());
+                }
+
+                if (known.add(UUIDNameCache.lowerCase(name))) {
+                    instance.map.put(name, uuid);
+                    instance.inverse.put(uuid, name);
+                    changed = true;
+                }
+            }
         }
 
-        UUIDNameCache.write();
+        if (changed) {
+            UUIDNameCache.write();
+        }
     }
 
     /**
@@ -132,7 +176,6 @@ public class UUIDNameCache implements Configuration {
      * @return {@link Util#NIL_UUID} when the name is not in the cache
      */
     public static UUID get(String name) {
-        UUIDNameCache.invert();
         return UUIDNameCache.get().map.getOrDefault(name, Util.NIL_UUID);
     }
 
@@ -165,7 +208,6 @@ public class UUIDNameCache implements Configuration {
      * @return an empty string when the UUID is not in the cache
      */
     public static String get(UUID uuid) {
-        UUIDNameCache.invert();
         return UUIDNameCache.get().inverse.getOrDefault(uuid, "");
     }
 }

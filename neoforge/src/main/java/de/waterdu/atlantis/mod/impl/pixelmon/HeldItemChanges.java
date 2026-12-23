@@ -25,6 +25,10 @@ import java.util.function.BooleanSupplier;
  * that moment. The old held item goes to the player as they are after the change. The Atlantis event after the change fires
  * last, when all items have their place.
  *
+ * <p>One case is not safe: a listener of another mod that takes the offered item from the player itself, for its own use.
+ * The change is refused then, because the offered item is no longer on the cursor, and the item that the listener took is
+ * not given back. Pixelmon's event cannot tell that a listener used the item, and a guess could duplicate items.
+ *
  * <p>The packets run on the server thread, one after the other, so there is one current change.
  */
 @ApiStatus.Internal

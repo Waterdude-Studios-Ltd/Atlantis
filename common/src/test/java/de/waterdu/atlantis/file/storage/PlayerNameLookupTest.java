@@ -15,7 +15,10 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static de.waterdu.atlantis.file.StorageTestConfigs.await;
 import static de.waterdu.atlantis.file.StorageTestConfigs.modDir;
@@ -142,18 +145,78 @@ class PlayerNameLookupTest {
      * Checks that a join removes the entry of a former owner that an older version left in the file, also if the entry of
      * the player does not change.
      *
-     * @throws ReflectiveOperationException if the entries cannot be read
+     * @throws ReflectiveOperationException if the entries cannot be changed
      */
     @Test
     void aJoinRemovesAnOldPairThatDiffersInCase() throws ReflectiveOperationException {
-        UUIDNameCache.add("STEVE", HIGH);
-        PlayerNameLookupTest.entries().put("Steve", LOW);
+        PlayerNameLookupTest.load(new ConcurrentHashMap<>(Map.of("STEVE", HIGH, "Steve", LOW)));
         assertThat(UUIDNameCache.find("Steve")).isEqualTo(LOW);
 
         UUIDNameCache.add("STEVE", HIGH);
 
         assertThat(UUIDNameCache.find("Steve")).isEqualTo(HIGH);
+        assertThat(UUIDNameCache.get(LOW)).isEmpty();
         assertThat(PlayerNameLookupTest.entries()).containsOnlyKeys("STEVE");
+    }
+
+    /**
+     * Checks that the cache goes through all names once after a load, and not at each join of a player that it knows.
+     *
+     * @throws ReflectiveOperationException if the entries cannot be changed
+     */
+    @Test
+    void aJoinDoesNotReadAllNames() throws ReflectiveOperationException {
+        var scans = new AtomicInteger();
+        var names = new ConcurrentHashMap<String, UUID>() {
+
+            /**
+             * Counts the use of all names.
+             *
+             * @return the names
+             */
+            @Override
+            public KeySetView<String, UUID> keySet() {
+                scans.incrementAndGet();
+                return super.keySet();
+            }
+
+            /**
+             * Counts the use of all entries.
+             *
+             * @return the entries
+             */
+            @Override
+            public Set<Map.Entry<String, UUID>> entrySet() {
+                scans.incrementAndGet();
+                return super.entrySet();
+            }
+        };
+        names.put("Steve", LOW);
+        names.put("Alex", HIGH);
+        PlayerNameLookupTest.load(names);
+
+        UUIDNameCache.add("Steve", LOW);
+        assertThat(scans).hasValueLessThanOrEqualTo(1);
+        scans.set(0);
+        UUIDNameCache.add("Steve", LOW);
+        UUIDNameCache.add("Alex", HIGH);
+
+        assertThat(scans).hasValue(0);
+    }
+
+    /**
+     * Replaces the name cache with one that has the entries, as a load of its file does.
+     *
+     * @param entries the UUIDs by name
+     * @throws ReflectiveOperationException if the field cannot be changed
+     */
+    private static void load(Map<String, UUID> entries) throws ReflectiveOperationException {
+        var cache = new UUIDNameCache();
+        var field = UUIDNameCache.class.getDeclaredField("map");
+        field.setAccessible(true);
+        field.set(cache, entries);
+        var config = Atlantis.CONFIG.<UUIDNameCache>config(UUIDNameCache.class);
+        config.container().set(config, cache);
     }
 
     /**
