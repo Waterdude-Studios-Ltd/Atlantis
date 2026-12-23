@@ -24,9 +24,14 @@ object MavenIndex {
 
     /**
      * The lowest version that the page shows, by artifact. `de.waterdu.atlantis:atlantis` holds the legacy versions
-     * 5.5.12 to 5.6.0, and the universal jar from 9.4.0.
+     * 5.5.12 to 5.6.0, and the universal jar from 10.0.0. The Tine plugin ends with 9.x, because the addon plugin replaces it,
+     * so the page shows neither the plugin nor its implementation.
      */
-    private val SHOWN_FROM = mapOf("de.waterdu.atlantis:atlantis" to "9")
+    private val SHOWN_FROM = mapOf(
+        "de.waterdu.atlantis:atlantis" to "9",
+        "de.waterdu.atlantis:tine-gradle" to "10",
+        "de.waterdu.atlantis.tine:de.waterdu.atlantis.tine.gradle.plugin" to "10"
+    )
     private val CHECKSUM = Regex("\\.(md5|sha1|sha256|sha512|asc)$")
     private val DATE = DateTimeFormatter.ISO_LOCAL_DATE.withZone(ZoneOffset.UTC)
 

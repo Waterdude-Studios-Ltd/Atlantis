@@ -41,6 +41,20 @@ class MavenIndexTest {
     }
 
     /**
+     * Checks that the page lists the addon plugin, but neither the old Tine plugin nor its implementation.
+     */
+    @Test
+    fun theOldTinePluginIsNotListed(@TempDir directory: File) {
+        val old = listOf("9.0.0", "9.3.4")
+        artifact(directory, "tine-gradle", old)
+        plugin(directory, "tine", old)
+        artifact(directory, "addon-gradle", listOf("10.0.0"))
+        plugin(directory, "addon", listOf("10.0.0"))
+
+        assertEquals(listOf("de.waterdu.atlantis.addon"), render(directory).map { it["plugin"] })
+    }
+
+    /**
      * Renders the page of the repository and reads the artifacts from its data.
      *
      * @param directory the root of the repository
@@ -58,20 +72,35 @@ class MavenIndexTest {
     }
 
     /**
-     * Writes an artifact of the group `de.waterdu.atlantis` with metadata and a POM for each version.
+     * Writes the marker of a Gradle plugin `de.waterdu.atlantis.<name>`, which `<name>-gradle` implements.
+     *
+     * @param directory the root of the repository
+     * @param name the last part of the plugin ID
+     * @param versions the versions, oldest first
+     */
+    private fun plugin(directory: File, name: String, versions: List<String>) {
+        val group = "de.waterdu.atlantis.$name"
+        val dependency = "<dependencies><dependency><groupId>de.waterdu.atlantis</groupId><artifactId>$name-gradle</artifactId></dependency></dependencies>"
+        artifact(directory, "$group.gradle.plugin", versions, group, dependency)
+    }
+
+    /**
+     * Writes an artifact with metadata and a POM for each version.
      *
      * @param directory the root of the repository
      * @param artifact the artifact ID
      * @param versions the versions, oldest first
+     * @param group the group ID
+     * @param dependencies the XML of the dependencies in each POM
      */
-    private fun artifact(directory: File, artifact: String, versions: List<String>) {
-        val folder = directory.resolve("de/waterdu/atlantis/$artifact")
+    private fun artifact(directory: File, artifact: String, versions: List<String>, group: String = "de.waterdu.atlantis", dependencies: String = "") {
+        val folder = directory.resolve("${group.replace('.', '/')}/$artifact")
         folder.mkdirs()
         folder.resolve("maven-metadata.xml").writeText(
             """
             |<?xml version="1.0" encoding="UTF-8"?>
             |<metadata>
-            |  <groupId>de.waterdu.atlantis</groupId>
+            |  <groupId>$group</groupId>
             |  <artifactId>$artifact</artifactId>
             |  <versioning>
             |    <versions>
@@ -85,7 +114,7 @@ class MavenIndexTest {
             val name = if (version.startsWith("5.")) "Atlantis Legacy" else if (artifact == "atlantis") "Atlantis" else "Atlantis ($artifact)"
             val pom = folder.resolve("$version/$artifact-$version.pom")
             pom.parentFile.mkdirs()
-            pom.writeText("<project><groupId>de.waterdu.atlantis</groupId><artifactId>$artifact</artifactId><version>$version</version><name>$name</name></project>")
+            pom.writeText("<project><groupId>$group</groupId><artifactId>$artifact</artifactId><version>$version</version><name>$name</name>$dependencies</project>")
             pom.setLastModified(1_600_000_000_000L + index * 86_400_000L)
             folder.resolve("$version/$artifact-$version.jar").writeText("")
         }
