@@ -14,26 +14,6 @@ env:
   CI: "true"
 
 jobs:
-  unit:
-    name: JUnit
-    if: contains(github.event.head_commit.message, '[test]')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
-      - uses: gradle/actions/setup-gradle@v4
-      - name: Run JUnit tests
-        run: ./gradlew :common:1.21.1:test :fabric:1.21.1:test
-      - name: Upload test reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: junit-reports
-          path: "**/build/test-results/**/*.xml"
-
   addon-gradle:
     name: Addon Gradle plugin
     if: contains(github.event.head_commit.message, '[test]')
@@ -54,8 +34,10 @@ jobs:
           name: addon-gradle-reports
           path: "addon-gradle/build/test-results/**/*.xml"
 
+  # One job for all checks without a game, because each job saves a cache of its own with the same dependencies, and GitHub
+  # keeps 10 GB of caches. A cache that is gone means new downloads, and then Maven Central limits the runners.
   build-checks:
-    name: Build logic, locators, agent and universal jar
+    name: JUnit, integration, build logic, locators, agent and universal jar
     if: contains(github.event.head_commit.message, '[test]')
     runs-on: ubuntu-latest
     steps:
@@ -67,6 +49,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Run build logic tests
         run: ./gradlew -p buildSrc test
+      - name: Run JUnit tests
+        if: ${{ !cancelled() }}
+        run: ./gradlew :common:1.21.1:test :fabric:1.21.1:test
+      - name: Run integration tests (MySQL, Redis)
+        if: ${{ !cancelled() }}
+        run: ./gradlew :common:1.21.1:integrationTest
       - name: Run locator tests, agent tests, client isolation checks and build the universal jar
         if: ${{ !cancelled() }}
         run: >
@@ -83,26 +71,6 @@ jobs:
           name: build-checks-reports
           path: "**/build/test-results/**/*.xml"
 
-  integration:
-    name: JUnit integration (MySQL, Redis)
-    if: contains(github.event.head_commit.message, '[test]')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
-      - uses: gradle/actions/setup-gradle@v4
-      - name: Run integration tests
-        run: ./gradlew :common:1.21.1:integrationTest
-      - name: Upload test reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: integration-reports
-          path: "**/build/test-results/integrationTest/*.xml"
-
   gametest:
     name: GameTest (${{ matrix.name }})
     if: contains(github.event.head_commit.message, '[test]')
@@ -114,32 +82,36 @@ jobs:
           - name: Fabric
             task: ":fabric:1.21.1:runGameTest"
             refused-world: ":fabric:1.21.1:runRefusedWorldServer :fabric:1.21.1:runRefusedRegistryServer"
-            distribution: temurin
           - name: NeoForge
             task: ":neoforge:1.21.1:runGameTestServer"
             refused-world: ":neoforge:1.21.1:runRefusedWorldServer :neoforge:1.21.1:runRefusedRegistryServer"
-            distribution: temurin
-          - name: Fabric JBR
-            task: ":fabric:1.21.1:runGameTest -PgameTestAgent"
-            distribution: jetbrains
-          - name: NeoForge JBR
-            task: ":neoforge:1.21.1:runGameTestServer -PgameTestAgent"
-            distribution: jetbrains
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
-          distribution: ${{ matrix.distribution }}
+          distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
       - name: Run GameTests
         run: ./gradlew ${{ matrix.task }}
       - name: Run GameTests with a stock agent
-        if: ${{ !cancelled() && matrix.distribution == 'temurin' }}
+        if: ${{ !cancelled() }}
         run: ./gradlew ${{ matrix.task }} -PgameTestAgent=stock
       - name: Check that a server refuses a world with incomplete addons
-        if: ${{ !cancelled() && matrix.refused-world }}
+        if: ${{ !cancelled() }}
         run: ./gradlew --continue ${{ matrix.refused-world }}
+      - name: Set up the JetBrains Runtime
+        id: jbr
+        if: ${{ !cancelled() }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: jetbrains
+          java-version: 21
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Run GameTests with enhanced class redefinition
+        if: ${{ !cancelled() && steps.jbr.outcome == 'success' }}
+        run: ./gradlew ${{ matrix.task }} -PgameTestAgent
       - name: Upload server logs
         if: always()
         uses: actions/upload-artifact@v4
