@@ -339,6 +339,53 @@ class ClientSourceSetTest {
     }
 
     /**
+     * Checks that a client class that calls `get` or `set` of a synced value fails the build of the client
+     * classes, that `local()` passes, and that a declaration that Atlantis cannot read fails the build of the jar.
+     */
+    @Test
+    fun syncedValuesAreChecked() {
+        val build = addon("synced-checks", "optional")
+        val main = """
+            |package example;
+            |
+            |import de.waterdu.atlantis.network.Synced;
+            |
+            |public final class Example {
+            |    public static Synced.Global<String> season;
+            |
+            |    static void setup() {
+            |        season = Synced.global("season", String.class, "none");
+            |    }
+            |}
+            |""".trimMargin()
+        val client = """
+            |package example;
+            |
+            |public final class ExampleClient {
+            |    static String season() {
+            |        return Example.season.get();
+            |    }
+            |}
+            |""".trimMargin()
+        build.files["src/main/java/example/Example.java"] = main
+        build.files["src/client/java/example/ExampleClient.java"] = client
+
+        val get = build.fail("clientClasses").output
+        assertTrue("The client class example.ExampleClient reads the synced value Example.season with get (ExampleClient.java:5)." in get, get)
+
+        build.files["src/client/java/example/ExampleClient.java"] = client.replace("static String season()", "static void season()").replace("return Example.season.get()", "Example.season.set(\"winter\")")
+        val set = build.fail("clientClasses").output
+        assertTrue("The client class example.ExampleClient sets the synced value Example.season with set (ExampleClient.java:5)." in set, set)
+
+        build.files["src/client/java/example/ExampleClient.java"] = client.replace("get()", "local()")
+        build.run("jar")
+
+        build.files["src/main/java/example/Example.java"] = main.replace("setup()", "setup(String name)").replace("\"season\"", "name")
+        val declaration = build.fail("jar").output
+        assertTrue("example.Example.setup (Example.java:9) declares a synced value whose name is not a string constant." in declaration, declaration)
+    }
+
+    /**
      * Checks that a method reference to `Synced.global` in a client class fails the build.
      */
     @Test

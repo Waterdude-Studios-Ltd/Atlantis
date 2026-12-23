@@ -226,7 +226,9 @@ server does not scan, define or bootstrap these classes. The build fails if:
 - a class of `client` names a Fabric type (`net.fabricmc`) outside the annotation `@Environment(EnvType.CLIENT)`.
   NeoForge does not have these types, so the class would fail there with `NoClassDefFoundError`;
 - a class of `main` names a type of `de.waterdu.atlantis.client`, such as `ClientMods`. A dedicated server never loads
-  that package. Put this code in `client`. Trident also skips or refuses such an addon at runtime, on both sides.
+  that package. Put this code in `client`. Trident also skips or refuses such an addon at runtime, on both sides;
+- a class of `client` calls `get` or `set` of a synced value, or a class of `main` declares one that Atlantis cannot
+  read (see [Synced values](#synced-values)).
 
 These checks run with `clientClasses`, so a build of the client classes, the jar and each run fail at once.
 
@@ -657,6 +659,8 @@ Mark each config class with `@FileBackedObject(mod = ..., path = ...)`. Get conf
   uses hold `NULL` (it keeps the column and its data), and drops a unique index whose field no longer has
   `uniqueKey`. It logs each change. It does not change the type of a column or drop a column. Rows that exist read a
   new field as its default value. In a column with `notNull = false` and `uniqueKey`, they read `null`.
+- If a server reads that a UUID has no data, and another server on the same database then stores data for that UUID, the
+  next save of new data on the first server replaces it.
 - A save to a database never changes the row of another UUID. If another row already has the value of a `uniqueKey`
   column, the save fails and is logged. Do not set `uniqueKey` on the name of player data: Atlantis ignores it, because
   a player can take the old name of another player. `CONFIG.get(Player.class, name)` finds the player in the name cache
@@ -2428,10 +2432,17 @@ declares it.
 `get` always reads the server and `local` always reads this client, on each thread and also in single player. `local()`
 throws on a dedicated server, and `season.get()` throws on a client that has no server of its own.
 
+**Client code never calls `get` or `set`.** The build fails for each one in the `client` source set, also in a lambda or
+a method reference, and also for code that runs only in single player. Read with `local()` there. Only the server sets a
+value, so put that code in `main`. The build does not find a method of `main` that calls `get` or `set` for client code.
+
 - **Declare each value in the setup method, in a static field that is not final.** A reload runs the setup method
   again, and a handle of the old code does nothing.
 - **The name is a string constant and the type is a class literal,** each given directly or through a local variable
-  that is set once. The schema of the addon reads them from its code, and refuses a declaration that it cannot read.
+  of the same method that is set once. A lambda is a method of its own: give it a `final` variable in Java, or a
+  `const val` in Kotlin. The schema of the addon reads them from its code, and refuses a declaration that it cannot read.
+  The build fails for such a declaration too, and names its line. So a helper method cannot take the name or the type as
+  a parameter. A Kotlin `inline` function can, if Kotlin code calls it with a constant and a class literal.
 - **The types are those of message components.** A generic type goes in a record: declare the record class. Arrays
   are not supported: use a `List` in a record.
 - **Set a new value; do not change a value after it was set.** The server sends the changes at the end of each tick,
@@ -3051,7 +3062,8 @@ addon plugin do. Use `127.0.0.1`, because `localhost` can resolve to IPv6, which
 - [ ] Client code is in the `client` source set, and `client` in `addon.json` matches it. The `@Addon.Client` method
   changes no game state that is not thread-safe ([Client part](#client-part)).
 - [ ] The addon works for a client without it. Server handlers check what a client asks. Synced values are declared
-  in the setup method, in static fields that are not final ([§11](#11-networking)).
+  in the setup method, in static fields that are not final, and client code reads them with `local()`
+  ([§11](#11-networking)).
 - [ ] No Pokémon mod classes. Features of one mod are behind `supports(...)`, config defaults suit the installed mod,
   and data stores types of the addon, not types of the mod. A Pokémon is stored as `StoredPokemon`
   ([§12](#12-pokémon-mods)).

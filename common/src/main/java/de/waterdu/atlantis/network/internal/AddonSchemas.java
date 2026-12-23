@@ -246,7 +246,7 @@ public final class AddonSchemas {
 
         Map<String, SyncedScan.Declaration> synced;
         try {
-            var scan = SyncedScan.scan(container.source().snapshot(), classNames);
+            var scan = SyncedScan.scan(container.source().snapshot()::classBytes, classNames);
             for (var skipped : scan.skipped()) {
                 problems.add(Problem.warning("Addon " + addonId + " has a synced value that its schema does not have, so the declaration fails when it runs: " + skipped
                         + ". " + SyncedScan.RULE + "."));

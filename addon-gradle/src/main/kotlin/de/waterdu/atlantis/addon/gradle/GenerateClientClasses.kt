@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.addon.gradle
 
+import de.waterdu.atlantis.network.internal.SyncedScan
 import groovy.json.JsonSlurper
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
@@ -47,6 +48,13 @@ import java.io.File
  *
  * It fails if a class of `main` names a type of `de.waterdu.atlantis.client`, such as `ClientMods`, because a dedicated
  * server never loads that package. `main` compiles against all of `atlantis-common`, so only this check refuses it.
+ *
+ * It fails if a class of `main` declares a synced value that Atlantis cannot read from the bytecode, such as one whose
+ * name is not a constant, or if two declarations of one name differ. The check is [SyncedScan], the code that Atlantis
+ * runs at the start of the addon, so both accept the same declarations.
+ *
+ * It fails if a client class reads a synced value with `get` or sets one with `set` ([SyncedServerCalls]), because both
+ * use the server.
  *
  * It fails if a client class names a type of `net.fabricmc`, because NeoForge does not have it. Only the annotation
  * `@Environment`, with its `EnvType`, is allowed: the JVM ignores an annotation whose type is missing.
@@ -97,10 +105,11 @@ abstract class GenerateClientClasses : DefaultTask() {
     /**
      * Checks the client classes against `addon.json` and writes the list.
      *
-     * @throws GradleException if a class of `main` names the client package of Atlantis, if `client` is `none` and the
-     *     source set has classes, if a client class has an annotation or a message type that must be in `main`, if a
-     *     mixin config lists a client class outside its `client` list, if a client class names a Fabric type, if a client
-     *     class declares a synced value, or if the source set has more than one `@Addon.Client` method
+     * @throws GradleException if a class of `main` names the client package of Atlantis or declares a synced value that
+     *     Atlantis cannot read, if `client` is `none` and the source set has classes, if a client class has an
+     *     annotation or a message type that must be in `main`, if a mixin config lists a client class outside its
+     *     `client` list, if a client class names a Fabric type, if a client class declares a synced value or calls
+     *     `get` or `set` of one, or if the source set has more than one `@Addon.Client` method
      */
     @TaskAction
     fun generate() {
@@ -108,10 +117,13 @@ abstract class GenerateClientClasses : DefaultTask() {
         output.deleteRecursively()
         output.mkdirs()
 
-        val clientApiUses = classFiles(mainClasses).mapNotNull { (name, file) -> clientApiUse(name, file.readBytes()) }.sorted()
+        val mainFiles = classFiles(mainClasses)
+        val clientApiUses = mainFiles.mapNotNull { (name, file) -> clientApiUse(name, file.readBytes()) }.sorted()
         if (clientApiUses.isNotEmpty()) {
             throw GradleException(clientApiUses.joinToString("\n"))
         }
+
+        checkSyncedDeclarations(mainFiles)
 
         val files = classFiles(classes)
         val addon = JsonSlurper().parse(metadata.get().asFile) as? Map<*, *>
@@ -136,7 +148,7 @@ abstract class GenerateClientClasses : DefaultTask() {
 
         val nodes = names.associateWith { name -> readClass(files.getValue(name)) }
         val staticClientMethods = names.flatMap { name -> annotatedClientMethods(name, nodes.getValue(name)).filter { it.isStatic }.map { it.signature } }.toSet()
-        val refusals = names.flatMap { name -> mainOnlyElements(name, nodes.getValue(name)) + clientMethodShapes(name, nodes.getValue(name), staticClientMethods) + listOfNotNull(fabricUse(name, nodes.getValue(name))) } +
+        val refusals = names.flatMap { name -> mainOnlyElements(name, nodes.getValue(name)) + clientMethodShapes(name, nodes.getValue(name), staticClientMethods) + listOfNotNull(fabricUse(name, nodes.getValue(name))) + SyncedServerCalls.find(files.getValue(name).readBytes()) } +
             misplacedMixins(addon?.get(MIXINS), names.toSet())
         if (refusals.isNotEmpty()) {
             throw GradleException(refusals.joinToString("\n"))
@@ -153,6 +165,24 @@ abstract class GenerateClientClasses : DefaultTask() {
         }
 
         output.resolve(LIST).apply { parentFile.mkdirs() }.writeText(names.joinToString("") { "$it\n" })
+    }
+
+    /**
+     * Checks the synced values that the classes of `main` declare, with the scan that Atlantis uses at runtime.
+     *
+     * @param files the class files of `main`, by the binary name of their class
+     * @throws GradleException if Atlantis cannot read a declaration, or if two declarations of one name differ
+     */
+    private fun checkSyncedDeclarations(files: Map<String, File>) {
+        val skipped = try {
+            SyncedScan.scan({ files[it]?.readBytes() }, files.keys).skipped()
+        } catch (e: SyncedScan.ScanException) {
+            throw GradleException("${e.message}. Give each synced value of the addon its own name.", e)
+        }
+
+        if (skipped.isNotEmpty()) {
+            throw GradleException(skipped.joinToString("\n") { "$it." } + "\n${SyncedScan.RULE}.")
+        }
     }
 
     /**
@@ -300,8 +330,8 @@ abstract class GenerateClientClasses : DefaultTask() {
         for (method in node.methods) {
             for (instruction in method.instructions) {
                 val found = when (instruction) {
-                    is MethodInsnNode -> instruction.name.takeIf { instruction.opcode == Opcodes.INVOKESTATIC && isDeclaration(instruction.owner, instruction.name) }
-                    is InvokeDynamicInsnNode -> instruction.bsmArgs.filterIsInstance<Handle>().firstOrNull { isDeclaration(it.owner, it.name) }?.name
+                    is MethodInsnNode -> instruction.name.takeIf { instruction.opcode == Opcodes.INVOKESTATIC && SyncedScan.isDeclaration(instruction.owner, instruction.name) }
+                    is InvokeDynamicInsnNode -> instruction.bsmArgs.filterIsInstance<Handle>().firstOrNull { SyncedScan.isDeclaration(it.owner, it.name) }?.name
                     else -> null
                 }
                 if (found != null) {
@@ -312,15 +342,6 @@ abstract class GenerateClientClasses : DefaultTask() {
 
         return null
     }
-
-    /**
-     * Tells if a method declares a synced value.
-     *
-     * @param owner the internal name of the class of the method
-     * @param name the name of the method
-     * @return `true` if the method is `Synced.perPlayer` or `Synced.global`
-     */
-    private fun isDeclaration(owner: String, name: String): Boolean = owner == SYNCED && name in SYNCED_DECLARATIONS
 
     /**
      * Joins the first names of a list for a message.
@@ -398,12 +419,10 @@ abstract class GenerateClientClasses : DefaultTask() {
         const val CLASS_SUFFIX = ".class"
         const val MODULE_INFO = "module-info.class"
         const val META_INF = "META-INF/"
-        const val SYNCED = "de/waterdu/atlantis/network/Synced"
         const val SHOWN_NAMES = 5
         const val ADDON = "Lde/waterdu/atlantis/trident/Addon;"
         const val CLIENT_ENTRY_POINT = "Lde/waterdu/atlantis/trident/Addon\$Client;"
         const val NO_ARGUMENTS = "()V"
-        val SYNCED_DECLARATIONS = setOf("perPlayer", "global")
         val SERVER_MIXIN_LISTS = listOf("mixins", "server")
         val MAIN_ONLY_METHODS = listOf("Setup", "Teardown", "Persist", "Restore").associateBy { "Lde/waterdu/atlantis/trident/Addon\$$it;" }.mapValues { "Addon.${it.value}" }
         val MESSAGE_TYPES = setOf("de/waterdu/atlantis/network/AddonMessage", "de/waterdu/atlantis/network/AddonRequest")

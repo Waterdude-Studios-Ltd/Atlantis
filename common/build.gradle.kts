@@ -166,6 +166,11 @@ dependencies {
     )
 }
 
+sourceSets.test {
+    java.srcDir(rootProject.file("addon-gradle/src/syncedExamples/java"))
+    kotlin.srcDir(rootProject.file("addon-gradle/src/syncedExamples/kotlin"))
+}
+
 java {
     withSourcesJar()
 }
