@@ -37,7 +37,10 @@ abstract class JoinCheck : DefaultTask() {
     @get:Input
     abstract val cells: Property<String>
 
-    /** The time in seconds that a cell may take from the start of its first process, before the hold time. */
+    /**
+     * The time in seconds that a cell may take from the start of its first process, before the hold time. Each of the two
+     * runs of a crash cell has this time.
+     */
     @get:Input
     abstract val timeoutSeconds: Property<Long>
 
@@ -202,7 +205,9 @@ abstract class JoinCheck : DefaultTask() {
 
     /**
      * Gives the launch settings of a client with Atlantis: the check's system properties and, unless the cell is a
-     * single-player cell, quick play to the server of the cell. In single player the check addon opens the world.
+     * single-player cell, quick play to the server of the cell. In single player the check addon opens the world. The
+     * client of a cell that runs twice gets a fixed name, because a dev client has a random one, and the second run must
+     * have the same player.
      *
      * @param cell the cell
      * @param spec the launch settings of the client run task
@@ -210,10 +215,11 @@ abstract class JoinCheck : DefaultTask() {
      */
     private fun atlantisClientSpec(cell: JoinCell, spec: LaunchSpec): LaunchSpec {
         val withProperties = spec.withSystemProperties(checkProperties(cell))
+        val named = if (cell.crash) withProperties.withUsername(CRASH_PLAYER) else withProperties
         if (cell.server == Side.SINGLE) {
-            return withProperties
+            return named
         }
-        return withProperties.withArgs(*quickPlay())
+        return named.withArgs(*quickPlay())
     }
 
     /**
@@ -272,6 +278,7 @@ abstract class JoinCheck : DefaultTask() {
         const val HEADLESS_VARIABLE = "ATLANTIS_HEADLESS"
 
         private const val NOGUI = "nogui"
+        private const val CRASH_PLAYER = "JoinCheck"
 
         private val loaderSides = setOf(Side.NEOFORGE, Side.FABRIC)
 
@@ -396,6 +403,28 @@ class GameProcess(
 
         kill()
         logger.lifecycle("Join check: the $name ended with exit code ${process.exitValue()}.")
+    }
+
+    /**
+     * Asks the JVM of the process for a thread dump with `SIGQUIT`, as `kill -3` does. The JVM writes the dump to its
+     * output, so it is in [JoinCheckRunner.CONSOLE_LOG]. The process keeps running. A shell sends the signal, because each
+     * shell has `kill`, but an image can lack the program.
+     *
+     * @throws IOException if the signal could not be sent
+     */
+    override fun dumpThreads() {
+        if (!process.isAlive) {
+            return
+        }
+
+        val kill = ProcessBuilder("sh", "-c", "kill -3 \"$1\"", "sh", process.pid().toString()).redirectErrorStream(true).start()
+        val output = kill.inputStream.bufferedReader().use { it.readText() }.trim()
+        val exitCode = kill.waitFor()
+        if (exitCode != 0) {
+            throw IOException("kill -3 for the $name ended with exit code $exitCode: $output")
+        }
+
+        logger.lifecycle("Join check: asked the $name for a thread dump, see ${JoinCheckRunner.CONSOLE_LOG} in $dir.")
     }
 
     /**

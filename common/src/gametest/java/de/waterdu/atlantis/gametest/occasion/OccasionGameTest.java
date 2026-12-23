@@ -21,7 +21,6 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerBossEvent;
 import net.minecraft.server.level.ServerPlayer;
 
-import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -310,81 +309,6 @@ public final class OccasionGameTest {
                 .thenExecute(() -> GameTestPlayers.logOut(rejoined.get()))
                 .thenExecute(occasion::complete)
                 .thenSucceed();
-    }
-
-    /**
-     * Checks that a member that an occasion moved into its arena goes to the recovery position at the next login after a
-     * stop, because the occasion does not run after the start.
-     *
-     * @param helper the GameTest helper
-     */
-    @AtlantisGameTest(batch = BATCH)
-    public static void aStopSendsAMemberOutOfTheArena(GameTestHelper helper) {
-        var recovery = position(helper, new BlockPos(1, 2, 1));
-        var arena = position(helper, new BlockPos(3, 2, 3));
-
-        OccasionGameTest.stopAndRejoin(helper, Occasion.builder().recoveryPosition(recovery).newMoment().startPosition(arena), true, recovery);
-        helper.succeed();
-    }
-
-    /**
-     * Checks that a member that the occasion never moved stays where they are after a stop.
-     *
-     * @param helper the GameTest helper
-     */
-    @AtlantisGameTest(batch = BATCH)
-    public static void aStopLeavesAMemberThatWasNotMoved(GameTestHelper helper) {
-        OccasionGameTest.stopAndRejoin(helper, Occasion.builder().newMoment(), true, position(helper, new BlockPos(2, 2, 2)));
-        helper.succeed();
-    }
-
-    /**
-     * Checks that a member who is in the occasion again at the same moment after the start goes to the start position of
-     * the moment, not out of the arena.
-     *
-     * @param helper the GameTest helper
-     */
-    @AtlantisGameTest(batch = BATCH)
-    public static void aStopKeepsAMemberOfAnOccasionThatRunsAgain(GameTestHelper helper) {
-        var recovery = position(helper, new BlockPos(1, 2, 1));
-        var arena = position(helper, new BlockPos(3, 2, 3));
-
-        OccasionGameTest.stopAndRejoin(helper, Occasion.builder().recoveryPosition(recovery).newMoment().startPosition(arena), false, arena);
-        helper.succeed();
-    }
-
-    /**
-     * Stores the recovery positions of one occasion as a stop of the server does, and checks where its member is after the
-     * next login. The occasions of other tests stay as they are.
-     *
-     * @param helper the GameTest helper
-     * @param moment the builder of the only moment of the occasion
-     * @param ends {@code true} if the occasion does not run after the start
-     * @param expected the position after the login. The member logs out at the block (2, 2, 2).
-     */
-    private static void stopAndRejoin(GameTestHelper helper, Moment.Builder moment, boolean ends, LevelPosition expected) {
-        var profile = new GameProfile(UUID.randomUUID(), "test-mock-player");
-        var player = GameTestPlayers.mock(helper, profile);
-        var addon = "occasion_stop_" + UUID.randomUUID().toString().substring(0, 8);
-        var occasion = AddonOwnership.runAs(addon, () -> moment.timeout(3_600_000L).build().build());
-        occasion.addMembers(player);
-        position(helper, new BlockPos(2, 2, 2)).teleport(player);
-
-        OccasionManager.storeRecoveries(List.of(occasion));
-        GameTestPlayers.logOut(player);
-        if (ends) {
-            AddonContext.detach(addon).teardown();
-        }
-
-        var rejoined = GameTestPlayers.mock(helper, profile);
-        try {
-            assertAt(helper, rejoined, expected);
-        } finally {
-            GameTestPlayers.logOut(rejoined);
-            if (!ends) {
-                AddonContext.detach(addon).teardown();
-            }
-        }
     }
 
     /**

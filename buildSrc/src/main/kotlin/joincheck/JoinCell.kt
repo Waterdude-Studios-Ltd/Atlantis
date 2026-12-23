@@ -21,8 +21,10 @@ enum class Side {
  * @property client the side of the client
  * @property server the side of the server
  * @property reconfigure whether the check reconfigures the connection after the join
+ * @property crash whether the check kills each process after the first server verdict, then starts them again in the same
+ *     game folders. A single-player cell then opens the world of the first run from the disk.
  */
-data class JoinCell(val name: String, val client: Side, val server: Side, val reconfigure: Boolean) {
+data class JoinCell(val name: String, val client: Side, val server: Side, val reconfigure: Boolean, val crash: Boolean = false) {
 
     /**
      * The verdict files that the cell waits for: `server`, `client`, or both. A vanilla peer runs no check addon, so
@@ -46,7 +48,7 @@ data class JoinCell(val name: String, val client: Side, val server: Side, val re
 
     companion object {
 
-        /** The 12 cells, in the order of their names. */
+        /** The 16 cells, grouped by kind. */
         val ALL: List<JoinCell> = listOf(
             JoinCell("neoforge-neoforge", Side.NEOFORGE, Side.NEOFORGE, false),
             JoinCell("fabric-fabric", Side.FABRIC, Side.FABRIC, false),
@@ -60,6 +62,10 @@ data class JoinCell(val name: String, val client: Side, val server: Side, val re
             JoinCell("fabric-single", Side.FABRIC, Side.SINGLE, false),
             JoinCell("neoforge-reconfigure", Side.NEOFORGE, Side.NEOFORGE, true),
             JoinCell("fabric-reconfigure", Side.FABRIC, Side.FABRIC, true),
+            JoinCell("neoforge-crash", Side.NEOFORGE, Side.NEOFORGE, false, crash = true),
+            JoinCell("fabric-crash", Side.FABRIC, Side.FABRIC, false, crash = true),
+            JoinCell("neoforge-reopen", Side.NEOFORGE, Side.SINGLE, true, crash = true),
+            JoinCell("fabric-reopen", Side.FABRIC, Side.SINGLE, true, crash = true),
         )
 
         /**

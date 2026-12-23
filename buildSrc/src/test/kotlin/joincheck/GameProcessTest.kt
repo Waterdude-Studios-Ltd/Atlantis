@@ -48,6 +48,44 @@ class GameProcessTest {
         assertEquals(137, game.exitCode)
     }
 
+    /** Checks that a real JVM writes a thread dump to its log when it is asked, and keeps running. */
+    @Test
+    fun aRunningJvmWritesAThreadDump() {
+        val source = File(dir, "Sleeper.java").apply {
+            writeText("class Sleeper { public static void main(String[] args) throws Exception { System.out.println(\"ready\"); Thread.sleep(600_000); } }")
+        }
+        val java = File(System.getProperty("java.home"), "bin/java").path
+        val log = File(dir, JoinCheckRunner.CONSOLE_LOG)
+        val spec = LaunchSpec(java, source.path, emptyList(), emptyList(), emptyList())
+        val game = GameProcessStarter(Logging.getLogger(GameProcessTest::class.java)).start("client", spec, dir)
+        try {
+            awaitText(log, "ready")
+
+            game.dumpThreads()
+
+            awaitText(log, "Full thread dump")
+            assertTrue(game.isAlive, "The dump ended the process")
+        } finally {
+            game.kill()
+        }
+
+        game.dumpThreads()
+    }
+
+    /**
+     * Waits up to a minute until a file has a text.
+     *
+     * @param file the file
+     * @param text the text
+     */
+    private fun awaitText(file: File, text: String) {
+        val end = System.nanoTime() + TimeUnit.MINUTES.toNanos(1)
+        while (!file.isFile || text !in file.readText()) {
+            assertTrue(System.nanoTime() < end, "No '$text' in ${file.takeIf { it.isFile }?.readText()}")
+            Thread.sleep(50)
+        }
+    }
+
     /**
      * A fake operating system process without child processes, which ends on a forced kill unless [survivesKill].
      *

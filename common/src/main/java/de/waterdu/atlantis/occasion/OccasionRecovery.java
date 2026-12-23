@@ -1,7 +1,7 @@
 package de.waterdu.atlantis.occasion;
 
 import de.waterdu.atlantis.AtlantisLogger;
-import de.waterdu.atlantis.level.runtime.RuntimeLevels;
+import de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.collection.Pair;
 import de.waterdu.atlantis.util.level.LevelPosition;
@@ -13,13 +13,17 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Stores the recovery positions of players that were removed from an occasion while offline, or that an occasion had
- * moved when the server stopped. The positions are saved in {@code world/atlantis/occasions.json}, so that each world has
- * its own, and the players are teleported when they log in.
+ * Stores the recovery positions of players that were removed from an occasion while offline. The positions are saved in
+ * {@code world/atlantis/occasions.json}, so that each world has its own, and the players are teleported when they log in.
+ * The recovery of a member is in the {@link OccasionMark} of the player data.
+ * <p>
+ * Each entry has a number, {@value #REMOVED} for every new entry. An entry with {@code 0} or more is from the stop of a
+ * server with an earlier build: it counts as a mark without an occasion.
  */
 public class OccasionRecovery {
 
     private static final String FILE_NAME = "occasions.json";
+    private static final int REMOVED = -1;
     private static volatile OccasionRecovery instance = new OccasionRecovery();
 
     private final Map<PlayerReference, Pair<Integer, LevelPosition>> recovery = new ConcurrentHashMap<>();
@@ -68,58 +72,54 @@ public class OccasionRecovery {
      * Stores the recovery position of the player and saves the file. It replaces an earlier entry of the player.
      *
      * @param reference the player
-     * @param moment the index of the moment that the player was in, or {@code -1}
      * @param recovery the position to teleport the player to
      */
-    protected static void add(PlayerReference reference, int moment, LevelPosition recovery) {
-        get().recovery.put(reference, Pair.of(moment, recovery));
+    protected static void add(PlayerReference reference, LevelPosition recovery) {
+        get().recovery.put(reference, Pair.of(REMOVED, recovery));
         write();
     }
 
     /**
-     * Stores the recovery positions of players and saves the file once. It replaces earlier entries of the players.
-     *
-     * @param recoveries the index of the moment and the position to teleport to, by player
-     */
-    protected static void addAll(Map<PlayerReference, Pair<Integer, LevelPosition>> recoveries) {
-        if (recoveries.isEmpty()) {
-            return;
-        }
-
-        get().recovery.putAll(recoveries);
-        write();
-    }
-
-    /**
-     * Teleports an online player to the recovery position. If its level is not loaded and it is a persistent runtime
-     * level that is created again later, the entry is kept for the next login. Otherwise the player goes to the world
-     * spawn, so that no recovery is lost silently.
+     * Teleports an online player to the recovery position, or to the world spawn if they cannot go there at once: the level
+     * is not loaded, or its dimension type was added after the player joined, so that the teleport would reconfigure the
+     * player. Thus, nobody stays in the arena, and the recovery ends here.
+     * <p>
+     * Nothing is stored. If the server crashes before the next save of the player, the player data still has the arena and
+     * the mark, so the next login recovers the player again.
      *
      * @param reference the player
-     * @param moment the index of the moment that the player was in, or {@code -1}
      * @param recovery the position to teleport the player to
      */
-    protected static void restore(PlayerReference reference, int moment, LevelPosition recovery) {
-        if (recovery.tryTeleport(reference)) {
+    protected static void restore(PlayerReference reference, LevelPosition recovery) {
+        var reconfigures = OccasionRecovery.needsReconfiguration(reference, recovery);
+        if (!reconfigures && recovery.tryTeleport(reference)) {
             return;
         }
 
-        var key = recovery.levelKey();
-        if (RuntimeLevels.isStoredPersistent(key)) {
-            AtlantisLogger.info("The recovery level {} of {} is not loaded yet, the recovery is kept for the next login", key.location(), reference.name());
-            OccasionRecovery.add(reference, moment, recovery);
-            return;
-        }
-
-        AtlantisLogger.warn("The recovery level {} of {} is not loaded, the player goes to the world spawn", key.location(), reference.name());
+        var reason = reconfigures ? "has a dimension type that the client does not have yet" : "is not loaded";
+        AtlantisLogger.warn("The recovery level {} of {} {}, the player goes to the world spawn", recovery.levelKey().location(), reference.name(), reason);
         ServerUtils.spawnPoint().teleport(reference);
+    }
+
+    /**
+     * Checks if a teleport to the recovery position reconfigures the player, because the dimension type of the level was
+     * added after the player joined.
+     *
+     * @param reference the player
+     * @param recovery the recovery position
+     * @return {@code true} if the client of the online player does not have the dimension type of the loaded level
+     */
+    private static boolean needsReconfiguration(PlayerReference reference, LevelPosition recovery) {
+        var player = reference.entity();
+        var level = recovery.level();
+        return player != null && level != null && !RuntimeDimensionTypes.knows(player, level.dimensionTypeRegistration());
     }
 
     /**
      * Removes the entry of the player and saves the file if there was one.
      *
      * @param reference the player
-     * @return the moment index and the recovery position, or {@code null} when the player has no entry or the
+     * @return the number and the recovery position of the entry, or {@code null} when the player has no entry or the
      *     reference is {@code null}
      */
     protected static Pair<Integer, LevelPosition> pop(PlayerReference reference) {

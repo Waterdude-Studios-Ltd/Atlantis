@@ -25,6 +25,14 @@ interface RunningProcess {
      * Destroys the process and its child processes at once.
      */
     fun kill()
+
+    /**
+     * Asks the process to write a thread dump to its output and returns at once. It does nothing if the process ended
+     * already.
+     *
+     * @throws IOException if the process could not be asked
+     */
+    fun dumpThreads()
 }
 
 /**
@@ -55,11 +63,14 @@ data class CellResult(val cell: String, val passed: Boolean, val summary: String
 /**
  * Runs the cells of the join check, one at a time. For each cell it writes fresh game folders, starts the server and
  * waits for its start, starts the client, and reads the verdict files until each passes, one fails, a process exits,
- * or the timeout. It always stops every process that it started.
+ * or the timeout. A crash cell ([JoinCell.crash]) runs twice in the same game folders: when the server verdict of the
+ * first run passed, the runner kills each process and starts it again. After a timeout, each process first writes a thread
+ * dump to its log. The runner always stops every process that it started.
  *
  * @property processes starts the processes
  * @property clock gives the current time in milliseconds
- * @property timeoutMillis the time that a cell may take, from the start of its first process
+ * @property timeoutMillis the time that a cell may take, from the start of its first process. Each of the two runs of a
+ *     crash cell has this time.
  * @property sleep waits for a number of milliseconds
  */
 class JoinCheckRunner(
@@ -167,21 +178,70 @@ class JoinCheckRunner(
 
         private val started = mutableListOf<Pair<String, RunningProcess>>()
         private var startMillis: Long? = null
+        private var runMillis: Long? = null
 
         /**
-         * Starts the processes and waits for the result.
+         * Starts the processes and waits for the result. In a crash cell, the second run gets [RESTARTED_PROPERTY], and its
+         * verdicts are the result.
          *
          * @param launches the launch settings by process name
          * @return the outcome
          */
         fun execute(launches: Map<String, LaunchSpec>): Outcome {
+            startAll(launches)?.let { return it }
+            if (!cell.crash) {
+                return awaitVerdicts(cell.expectedVerdicts)
+            }
+
+            val beforeCrash = awaitVerdicts(setOf("server"))
+            if (!beforeCrash.passed) {
+                return beforeCrash.copy(reason = "before the crash: ${beforeCrash.reason}")
+            }
+
+            crash()
+            startAll(launches.mapValues { it.value.withSystemProperties(mapOf(RESTARTED_PROPERTY to "true")) })?.let { return it }
+
+            return awaitVerdicts(cell.expectedVerdicts)
+        }
+
+        /**
+         * Starts the server, waits for its start, and starts the client. The timeout counts from here.
+         *
+         * @param launches the launch settings by process name
+         * @return a failed outcome, or `null` when each process runs
+         */
+        private fun startAll(launches: Map<String, LaunchSpec>): Outcome? {
+            runMillis = clock()
             launches["server"]?.let { spec ->
                 start("server", spec)
                 awaitServerStart()?.let { return it }
             }
             launches["client"]?.let { start("client", it) }
 
-            return awaitVerdicts()
+            return null
+        }
+
+        /**
+         * Kills the processes, the server first, so that it saves nothing more. Then sets aside the verdicts and logs of
+         * the first run, because the second run is read from the same files. The world and the settings stay.
+         *
+         * @throws IOException if a file cannot be set aside
+         */
+        private fun crash() {
+            while (started.isNotEmpty()) {
+                started.first().second.kill()
+                started.removeAt(0)
+            }
+
+            for (name in names) {
+                val before = File(dir, "$name/$BEFORE_CRASH").apply { mkdirs() }
+                for (path in listOf(VERDICT_FOLDER, CONSOLE_LOG, LOG_FOLDER)) {
+                    val file = File(dir, "$name/$path")
+                    if (file.exists() && !file.renameTo(File(before, path))) {
+                        throw IOException("Cannot move $file to $before")
+                    }
+                }
+            }
         }
 
         /**
@@ -193,6 +253,28 @@ class JoinCheckRunner(
          */
         fun outcome(passed: Boolean, reason: String?): Outcome =
             Outcome(passed, reason, (clock() - (startMillis ?: clock())) / 1000)
+
+        /**
+         * Builds the outcome of a timeout, and lets each process that still runs write a thread dump to its log, so that
+         * the log shows where it hangs. A dump that fails changes nothing but the reason.
+         *
+         * @param reason what the check waited for
+         * @return the failed outcome, with the time before the dumps
+         */
+        private fun timeout(reason: String): Outcome {
+            val outcome = outcome(false, "timed out: $reason")
+            val failures = started.filter { it.second.isAlive }.mapNotNull { (name, process) ->
+                try {
+                    process.dumpThreads()
+                    null
+                } catch (e: IOException) {
+                    "the $name wrote no thread dump (${errorText(e)})"
+                }
+            }
+            sleep(DUMP_MILLIS)
+
+            return outcome.copy(reason = (listOfNotNull(outcome.reason) + failures).joinToString("; "))
+        }
 
         /**
          * Stops every started process, the last started first. A process whose stop fails is killed. A failure of one
@@ -267,7 +349,7 @@ class JoinCheckRunner(
 
                 exited("before it finished its start")?.let { return outcome(false, it) }
                 if (timedOut()) {
-                    return outcome(false, "timed out: the server did not finish its start")
+                    return timeout("the server did not finish its start")
                 }
 
                 sleep(POLL_MILLIS)
@@ -279,12 +361,13 @@ class JoinCheckRunner(
          * failure it waits up to [SETTLE_MILLIS] for the other verdicts to end, so that the summary names each failed
          * step. When a process exits and a verdict failed, the failed steps come first and the exit after them.
          *
+         * @param sides the sides whose verdicts count
          * @return the outcome
          */
-        private fun awaitVerdicts(): Outcome {
+        private fun awaitVerdicts(sides: Set<String>): Outcome {
             var failedAt: Long? = null
             while (true) {
-                val verdicts = readVerdicts()
+                val verdicts = readVerdicts(sides)
                 if (verdicts.values.all { it?.state == State.PASS }) {
                     return outcome(true, null)
                 }
@@ -298,13 +381,13 @@ class JoinCheckRunner(
                 }
 
                 exited("before the cell ended")?.let { exit ->
-                    val latest = readVerdicts()
+                    val latest = readVerdicts(sides)
                     val failed = latest.values.any { it?.state == State.FAIL }
                     return outcome(false, if (failed) "${describe(latest)}; $exit" else exit)
                 }
 
                 if (failedAt == null && timedOut()) {
-                    return outcome(false, "timed out: ${describe(verdicts)}")
+                    return timeout(describe(verdicts))
                 }
 
                 sleep(POLL_MILLIS)
@@ -312,14 +395,15 @@ class JoinCheckRunner(
         }
 
         /**
-         * Reads the expected verdict files. A verdict is in the game folder of the process with the name of its side,
+         * Reads verdict files. A verdict is in the game folder of the process with the name of its side,
          * or else in the folder of the one process of the cell.
          *
-         * @return the verdict of each expected side, or `null` for a side without a readable file
+         * @param sides the sides whose verdicts count
+         * @return the verdict of each side, or `null` for a side without a readable file
          */
-        private fun readVerdicts(): Map<String, Verdict?> = cell.expectedVerdicts.associateWith { side ->
+        private fun readVerdicts(sides: Set<String>): Map<String, Verdict?> = sides.associateWith { side ->
             val folder = if (side in names) side else names.single()
-            readVerdict(File(dir, "$folder/joincheck/$side.json"))
+            readVerdict(File(dir, "$folder/$VERDICT_FOLDER/$side.json"))
         }
 
         /**
@@ -354,11 +438,11 @@ class JoinCheckRunner(
         }
 
         /**
-         * Checks the time of the cell against the timeout.
+         * Checks the time of the current run of the cell against the timeout.
          *
-         * @return `true` if the cell ran longer than the timeout
+         * @return `true` if the run took longer than the timeout
          */
-        private fun timedOut(): Boolean = clock() - (startMillis ?: clock()) >= timeoutMillis
+        private fun timedOut(): Boolean = clock() - (runMillis ?: clock()) >= timeoutMillis
     }
 
     /**
@@ -389,11 +473,20 @@ class JoinCheckRunner(
         /** The file in each game folder that gets the output of the process. */
         const val CONSOLE_LOG = "console.log"
 
+        /** The folder in each game folder that gets the logs and verdicts of a crash cell from before the crash. */
+        const val BEFORE_CRASH = "before-crash"
+
+        /** The system property that tells the check addon that this is the second run of a crash cell. */
+        const val RESTARTED_PROPERTY = "atlantis.joincheck.restarted"
+
         /** The time between two reads of the verdict files. */
         const val POLL_MILLIS = 500L
 
         /** The longest wait for the other verdicts after the first failure. */
         const val SETTLE_MILLIS = 10_000L
+
+        /** The time that the processes get to write their thread dumps after a timeout. */
+        const val DUMP_MILLIS = 5_000L
 
         /**
          * The Atlantis settings of the client of a single-player cell. They turn on the static Atlantis level
@@ -405,8 +498,10 @@ class JoinCheckRunner(
         private const val SETTINGS_FILE = "config/atlantis/atlantis.aon"
 
         private const val PASSWORD_BYTES = 16
+        private const val VERDICT_FOLDER = "joincheck"
+        private const val LOG_FOLDER = "logs"
         private const val START_LINE = "Done ("
-        private val START_LOGS = listOf(CONSOLE_LOG, "logs/latest.log")
+        private val START_LOGS = listOf(CONSOLE_LOG, "$LOG_FOLDER/latest.log")
 
         /**
          * Describes an exception by its class and message.

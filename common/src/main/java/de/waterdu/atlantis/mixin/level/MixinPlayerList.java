@@ -7,12 +7,17 @@ import com.mojang.authlib.GameProfile;
 import de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes;
 import de.waterdu.atlantis.level.runtime.RuntimeLevelBorders;
 import de.waterdu.atlantis.level.runtime.RuntimeLevels;
+import de.waterdu.atlantis.occasion.OccasionMark;
+import de.waterdu.atlantis.occasion.OccasionMarkHolder;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.players.PlayerList;
+import net.minecraft.world.level.storage.WorldData;
+import org.jspecify.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -25,14 +30,39 @@ import java.util.Optional;
  * removed. Without this, the server would place the player in the overworld at the old coordinates. Places a player
  * at its target after a reconfiguration for a runtime dimension type, and hides its "joined the game" message. Counts
  * a connection in such a reconfiguration as a player in the world for the duplicate check of the login. Sends the
- * border of a runtime level that has its own.
+ * border of a runtime level that has its own. Gives a player the occasion mark of its saved data. Loads the last save of
+ * the host of a single-player world at a reconfiguration.
  */
 @Mixin(PlayerList.class)
 public abstract class MixinPlayerList {
 
     /**
+     * Gets the last save of the host of a single-player world.
+     *
+     * @return the data, or {@code null} on a dedicated server and before the first save of the host since the world was
+     *     opened
+     */
+    @Shadow
+    public abstract @Nullable CompoundTag getSingleplayerData();
+
+    /**
+     * Gives the host of a single-player world its last save when it logs in again without leaving the world, for example
+     * after a reconfiguration. Vanilla always gives the host the data from the open of the world, so the inventory, the
+     * experience and the health would go back to that time. A dedicated server has no such save, so nothing changes there.
+     *
+     * @param data the data of the world
+     * @param original gets the data of the host from the open of the world
+     * @return a copy of the last save of the host, or the data from the open of the world if there is none
+     */
+    @WrapOperation(method = "load", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/storage/WorldData;getLoadedPlayerTag()Lnet/minecraft/nbt/CompoundTag;"))
+    private @Nullable CompoundTag atlantis$loadLastSaveOfHost(WorldData data, Operation<@Nullable CompoundTag> original) {
+        var last = this.getSingleplayerData();
+        return last != null ? last.copy() : original.call(data);
+    }
+
+    /**
      * Loads the saved data of the player, then lets {@link RuntimeLevels#placeLoggingInPlayer} change the saved level
-     * and position before the server reads them.
+     * and position before the server reads them. The player keeps the {@link OccasionMark} of the data for the login.
      *
      * @param playerList this player list
      * @param player the player who logs in
@@ -41,7 +71,10 @@ public abstract class MixinPlayerList {
      */
     @WrapOperation(method = "placeNewPlayer", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/players/PlayerList;load(Lnet/minecraft/server/level/ServerPlayer;)Ljava/util/Optional;"))
     private Optional<CompoundTag> atlantis$leaveRemovedRuntimeLevel(PlayerList playerList, ServerPlayer player, Operation<Optional<CompoundTag>> original) {
-        return Optional.ofNullable(RuntimeLevels.placeLoggingInPlayer(player, original.call(playerList, player).orElse(null)));
+        var saved = original.call(playerList, player).orElse(null);
+        ((OccasionMarkHolder) player).atlantis$loadedOccasionMark(OccasionMark.read(saved));
+
+        return Optional.ofNullable(RuntimeLevels.placeLoggingInPlayer(player, saved));
     }
 
     /**

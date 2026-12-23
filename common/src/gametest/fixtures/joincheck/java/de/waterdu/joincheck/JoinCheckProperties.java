@@ -9,8 +9,10 @@ import org.jspecify.annotations.Nullable;
  * @param holdSeconds the time in seconds that the peer must stay connected ({@code held}), and the longest wait for
  *     the handshake, from {@code atlantis.joincheck.hold}: 10 by default, and at least 1
  * @param breakStep the step that fails on purpose, from {@code atlantis.joincheck.break}, or {@code null} for none
+ * @param restarted {@code true} in the second run of a crash or reopen cell, after the runner killed the first one, from
+ *     {@code atlantis.joincheck.restarted}
  */
-public record JoinCheckProperties(String cell, int holdSeconds, @Nullable String breakStep) {
+public record JoinCheckProperties(String cell, int holdSeconds, @Nullable String breakStep, boolean restarted) {
 
     /**
      * The system property with the name of the cell.
@@ -27,6 +29,11 @@ public record JoinCheckProperties(String cell, int holdSeconds, @Nullable String
      */
     public static final String BREAK_PROPERTY = "atlantis.joincheck.break";
 
+    /**
+     * The system property that is {@code true} in the second run of a crash or reopen cell.
+     */
+    public static final String RESTARTED_PROPERTY = "atlantis.joincheck.restarted";
+
     private static final int DEFAULT_HOLD_SECONDS = 10;
 
     /**
@@ -42,7 +49,7 @@ public record JoinCheckProperties(String cell, int holdSeconds, @Nullable String
 
         var hold = Math.max(1, Integer.getInteger(HOLD_PROPERTY, DEFAULT_HOLD_SECONDS));
         var breakStep = System.getProperty(BREAK_PROPERTY);
-        return new JoinCheckProperties(cell.strip(), hold, breakStep == null || breakStep.isBlank() ? null : breakStep.strip());
+        return new JoinCheckProperties(cell.strip(), hold, breakStep == null || breakStep.isBlank() ? null : breakStep.strip(), Boolean.getBoolean(RESTARTED_PROPERTY));
     }
 
     /**

@@ -53,6 +53,13 @@ class LaunchSpecTest {
         assertEquals(spec, spec.forGameDir(File("/work/game")))
     }
 
+    /** Checks that the player name replaces an existing one, and is added when there is none. */
+    @Test
+    fun withUsernameReplacesOrAdds() {
+        assertEquals(listOf("--username", "Check", "--gameDir", ".", "--quickPlayMultiplayer", "localhost:1"), mdg.withUsername("Check").args)
+        assertEquals(listOf("nogui", "--username", "Check"), loom.withUsername("Check").args)
+    }
+
     /** Checks that arguments go after the existing ones. */
     @Test
     fun withArgsAppends() {

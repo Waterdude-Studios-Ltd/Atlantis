@@ -1,8 +1,9 @@
 #!/bin/sh
 # Run ./gradlew with the given arguments in the headless container, on a copy of the working tree in a named volume,
-# and copy build/join-checks/ of this run back to the host. A run that makes none removes the host copy. Exit with the exit code of Gradle. The container runs as linux/amd64
-# (emulated on Apple silicon), because only amd64 has the LWJGL natives of every client; set HEADLESS_PLATFORM to
-# linux/arm64 for a faster run of Fabric and server-only work.
+# and copy build/join-checks/ of this run back to the host. A run that makes none removes the host copy. The folders of
+# cells that failed in the last run move to build/join-checks-failed/ first, which keeps the newest 10. Exit with the exit
+# code of Gradle. The container runs as linux/amd64 (emulated on Apple silicon), because only amd64 has the LWJGL natives
+# of every client; set HEADLESS_PLATFORM to linux/arm64 for a faster run of Fabric and server-only work.
 set -u
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -11,6 +12,7 @@ platform=${HEADLESS_PLATFORM:-linux/amd64}
 src_volume=atlantis-headless-src
 gradle_volume=atlantis-headless-gradle
 name=atlantis-headless-$$
+kept_failures=10
 current=
 interrupted=0
 
@@ -42,7 +44,30 @@ run_container() {
     return "$status"
 }
 
+keep_failed_cells() {
+    results=$root/build/join-checks
+    failed=$root/build/join-checks-failed
+    if [ ! -f "$results/summary.txt" ]; then
+        return 0
+    fi
+
+    stamp=$(date +%Y%m%d-%H%M%S)
+    sed -n 's/^FAIL \([a-z-]*\) after .*/\1/p' "$results/summary.txt" | while read -r cell; do
+        if [ -d "$results/$cell" ] && mkdir -p "$failed" && mv "$results/$cell" "$failed/$stamp-$cell"; then
+            grep "^FAIL $cell after " "$results/summary.txt" >"$failed/$stamp-$cell/summary.txt"
+            echo "headless: kept the failed cell of the last run in build/join-checks-failed/$stamp-$cell"
+        fi
+    done
+
+    if [ -d "$failed" ]; then
+        ls -1 "$failed" | sort -r | tail -n "+$((kept_failures + 1))" | while read -r old; do
+            rm -rf "${failed:?}/$old"
+        done
+    fi
+}
+
 copy_join_checks() {
+    keep_failed_cells
     copy=$name-copy
     if ! docker create --name "$copy" -v "$src_volume:/src" "$image" true >/dev/null; then
         rm -rf "$root/build/join-checks"

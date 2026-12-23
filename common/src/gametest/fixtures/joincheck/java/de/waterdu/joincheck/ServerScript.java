@@ -18,25 +18,44 @@ import de.waterdu.atlantis.network.Network;
 import de.waterdu.atlantis.network.Synced;
 import de.waterdu.atlantis.network.internal.FrameConnection;
 import de.waterdu.atlantis.network.internal.Frames;
+import de.waterdu.atlantis.occasion.Occasion;
+import de.waterdu.atlantis.occasion.OccasionManager;
+import de.waterdu.atlantis.occasion.OccasionMark;
 import de.waterdu.atlantis.trident.AddonContext;
 import de.waterdu.atlantis.trident.TridentLogger;
+import de.waterdu.atlantis.util.entity.PlayerReference;
+import de.waterdu.atlantis.util.level.LevelPosition;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import de.waterdu.joincheck.network.JoinDone;
 import de.waterdu.joincheck.network.JoinEcho;
 import de.waterdu.joincheck.network.JoinPing;
 import de.waterdu.joincheck.network.JoinPong;
 import de.waterdu.joincheck.network.JoinReconfigured;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.NonNullList;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.Connection;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Container;
+import net.minecraft.world.ContainerHelper;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.dimension.BuiltinDimensionTypes;
+import net.minecraft.world.level.storage.LevelResource;
+import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.UUID;
 import java.util.concurrent.CompletionException;
@@ -59,6 +78,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *     After one whole tick more, whose end sends the synced values again, it sends {@link JoinReconfigured}, and sets
  *     the value to 9 ({@code synced_after_reconfigure}). At the end it sends
  *     {@link JoinDone} and checks that the player stays connected for the hold time ({@code held}).</li>
+ *     <li>In the first run of a crash cell: puts the player into the arena of an occasion ({@code arena}), saves the
+ *     world and checks the player file ({@code arena_saved}). The runner then kills the server. In the second run, checks
+ *     that the file still has the player in the arena ({@code arena_kept}) and that the login put the player at the
+ *     recovery position ({@code recovered}), before the steps for a client with Atlantis.</li>
+ *     <li>In the two runs of a reopen cell: the steps of a crash cell in single player, with the data of the host in
+ *     {@code level.dat}. The second run then gives the host items and experience, reconfigures the host as a reconfigure
+ *     cell does, and checks that the host has exactly those and is in the runtime level ({@code host_kept}).</li>
  *     <li>For a vanilla client: records the join ({@code vanilla_joined}), and after the hold time checks that
  *     Atlantis sent no frame to the client ({@code nothing_sent}) and that the client is still connected
  *     ({@code held}).</li>
@@ -70,6 +96,11 @@ final class ServerScript {
 
     private static final long POLL_MILLIS = 250L;
     private static final int TICKS_BEFORE_NEXT_STEP = 2;
+    private static final int PLATFORM_Y = 200;
+    private static final int ARENA_OFFSET = 200;
+    private static final int RECOVERY_OFFSET = -200;
+    private static final int GIVEN_ITEMS = 3;
+    private static final int GIVEN_LEVELS = 5;
     private static final String RECONFIGURE_PATH = "reconfigure";
     private static final ResourceKey<Level> STATIC_LEVEL = ResourceKey.create(Registries.DIMENSION, ResourceLocation.fromNamespaceAndPath("atlantis", "example"));
 
@@ -83,6 +114,7 @@ final class ServerScript {
     private @Nullable Connection connection;
     private @Nullable ScheduledFuture<?> poll;
     private @Nullable ResourceKey<Level> reconfigureLevel;
+    private @Nullable String given;
     private long loggedInAt;
     private boolean valueSet;
     private boolean reconfigured;
@@ -118,14 +150,14 @@ final class ServerScript {
         Mods.modLoader().event(UEvent.LOG_IN).listen(script::onLogIn);
         Mods.modLoader().event(UEvent.LOG_OUT).listen(script::onLogOut);
 
-        if (kind == CellKind.VANILLA_CLIENT) {
+        if (kind == CellKind.VANILLA_CLIENT || kind == CellKind.CRASH || kind == CellKind.REOPEN) {
             return;
         }
 
         Network.onServer(JoinPong.class, script::onPong);
         Network.onRequest(JoinEcho.class, script::onEcho);
 
-        if (kind == CellKind.RECONFIGURE) {
+        if (kind.reconfigures()) {
             Mods.modLoader().event(UEvent.RUNTIME_LEVEL_RECONFIGURE_POST).listen(script::onReconfigured);
         }
     }
@@ -147,14 +179,15 @@ final class ServerScript {
             this.loggedInAt = System.nanoTime();
             this.connection = ServerScript.connection(player);
 
-            if (this.kind == CellKind.SINGLE) {
+            if (this.kind.singlePlayer()) {
                 this.checkStaticLevel(player.server);
             }
 
-            if (this.kind == CellKind.VANILLA_CLIENT) {
-                this.onVanillaJoined(player);
-            } else {
-                this.poll = this.pollOnServer(this::handshake);
+            switch (this.kind) {
+                case VANILLA_CLIENT -> this.onVanillaJoined(player);
+                case CRASH, REOPEN -> this.enterArena(player);
+                case CRASHED, REOPENED -> this.checkSavedArena(player);
+                default -> this.poll = this.pollOnServer(this::handshake);
             }
 
             return InteractionResult.PASS;
@@ -165,6 +198,146 @@ final class ServerScript {
         }
 
         return InteractionResult.PASS;
+    }
+
+    /**
+     * Makes a floor at the arena and at the recovery position, builds an occasion with them, moves the player to its start,
+     * and continues with {@link #saveArena()} after the next tick.
+     *
+     * @param player the player of the check
+     */
+    private void enterArena(ServerPlayer player) {
+        var arena = ServerScript.position(player.server, ARENA_OFFSET);
+        var recovery = ServerScript.position(player.server, RECOVERY_OFFSET);
+        ServerScript.buildFloor(player.server, arena);
+        ServerScript.buildFloor(player.server, recovery);
+
+        var occasion = Occasion.builder().recoveryPosition(recovery).newMoment().startPosition(arena).build().build();
+        occasion.addMembers(player);
+        occasion.teleportAllToStart();
+
+        if (this.verdict.record(Steps.ARENA, occasion.isMember(player) && ServerScript.isAt(player.position(), arena), "The player is at " + player.position() + ", and the arena is at " + ServerScript.describe(arena))) {
+            this.afterNextTick(player.server, this::saveArena);
+        }
+    }
+
+    /**
+     * Saves the world as {@code save-all flush} does, checks the saved player and ends the first run. Runs on the server
+     * thread.
+     */
+    private void saveArena() {
+        var player = this.player();
+        if (player == null || !this.verdict.isRunning()) {
+            return;
+        }
+
+        player.server.saveEverything(true, true, true);
+
+        if (this.recordSavedInArena(player, Steps.ARENA_SAVED)) {
+            this.verdict.finish();
+        }
+    }
+
+    /**
+     * Checks at the login after the crash, before any save of this run, that the saved player is still in the arena. Then
+     * continues with {@link #checkRecovery()} after the next tick, because the login listener of an addon can run before the
+     * recovery.
+     *
+     * @param player the player of the check
+     */
+    private void checkSavedArena(ServerPlayer player) {
+        if (this.recordSavedInArena(player, Steps.ARENA_KEPT)) {
+            this.afterNextTick(player.server, this::checkRecovery);
+        }
+    }
+
+    /**
+     * Checks after the crash that the login put the player at the recovery position. Then starts the steps for a client with
+     * Atlantis. Runs on the server thread.
+     */
+    private void checkRecovery() {
+        var player = this.player();
+        if (player == null || !this.verdict.isRunning()) {
+            return;
+        }
+
+        var recovery = ServerScript.position(player.server, RECOVERY_OFFSET);
+        var recovered = !OccasionManager.isIn(PlayerReference.get(player)) && ServerScript.isAt(player.position(), recovery);
+        if (this.verdict.record(Steps.RECOVERED, recovered, "The player is at " + player.position() + ", and the recovery position is at " + ServerScript.describe(recovery))) {
+            this.poll = this.pollOnServer(this::handshake);
+        }
+    }
+
+    /**
+     * Records if the saved data holds the player in the arena and the mark of an occasion. The login of a host reads
+     * {@code level.dat}, and the login of any other player reads the player file.
+     *
+     * @param player the player of the check
+     * @param step the name of the step
+     * @return {@code true} if the step passed
+     */
+    private boolean recordSavedInArena(ServerPlayer player, String step) {
+        var host = this.kind.singlePlayer();
+        var file = host ? player.server.getWorldPath(LevelResource.LEVEL_DATA_FILE) : player.server.getWorldPath(LevelResource.PLAYER_DATA_DIR).resolve(player.getUUID() + ".dat");
+        try {
+            var root = NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap());
+            var saved = host ? root.getCompound("Data").getCompound("Player") : root;
+            var position = saved.getList("Pos", Tag.TAG_DOUBLE);
+            var at = new Vec3(position.getDouble(0), position.getDouble(1), position.getDouble(2));
+            var mark = OccasionMark.read(saved);
+            var passed = mark != null && mark.recovery() != null && ServerScript.isAt(at, ServerScript.position(player.server, ARENA_OFFSET));
+            return this.verdict.record(step, passed, file.getFileName() + " has the position " + at + " and the mark " + saved.get(OccasionMark.KEY));
+        } catch (IOException e) {
+            TridentLogger.error("The join check could not read " + file, e);
+            return this.verdict.record(step, false, file.getFileName() + " could not be read: " + e);
+        }
+    }
+
+    /**
+     * Gives a position high above the world spawn. It is the same in both runs of a crash cell, because the world is.
+     *
+     * @param server the server
+     * @param offset the distance from the world spawn on the x-axis, in blocks
+     * @return the position
+     */
+    private static LevelPosition position(MinecraftServer server, int offset) {
+        var level = server.overworld();
+        var spawn = level.getSharedSpawnPos();
+        return LevelPosition.of(level.dimension().location().toString(), spawn.getX() + offset + 0.5, PLATFORM_Y, spawn.getZ() + 0.5);
+    }
+
+    /**
+     * Makes a stone floor below a position, so that a player who stands there does not fall.
+     *
+     * @param server the server
+     * @param position the position
+     */
+    private static void buildFloor(MinecraftServer server, LevelPosition position) {
+        var center = position.position().getBlockPos().below();
+        for (var pos : BlockPos.betweenClosed(center.offset(-2, 0, -2), center.offset(2, 0, 2))) {
+            server.overworld().setBlockAndUpdate(pos, Blocks.STONE.defaultBlockState());
+        }
+    }
+
+    /**
+     * Checks if a place is at a position.
+     *
+     * @param place the place
+     * @param position the position
+     * @return {@code true} if they are less than 2 blocks apart
+     */
+    private static boolean isAt(Vec3 place, LevelPosition position) {
+        return place.distanceTo(new Vec3(position.x(), position.y(), position.z())) < 2;
+    }
+
+    /**
+     * Describes a position for a detail.
+     *
+     * @param position the position
+     * @return the coordinates
+     */
+    private static String describe(LevelPosition position) {
+        return "(" + position.x() + ", " + position.y() + ", " + position.z() + ")";
     }
 
     /**
@@ -303,18 +476,25 @@ final class ServerScript {
             return;
         }
 
-        this.afterNextTick(player.server, this.kind == CellKind.RECONFIGURE ? this::reconfigure : this::finish);
+        this.afterNextTick(player.server, this.kind.reconfigures() ? this::reconfigure : this::finish);
     }
 
     /**
      * Turns on runtime dimension types, adds a dimension type with a key of its own, creates a transient superflat
      * level with it, and moves the player there. The move reconfigures the player, because its client does not have
-     * the type.
+     * the type. The host of a reopen cell first gets items and experience.
      */
     private void reconfigure() {
         var player = this.player();
         if (player == null || !this.verdict.isRunning()) {
             return;
+        }
+
+        if (this.kind == CellKind.REOPENED) {
+            player.getInventory().add(new ItemStack(Items.DIAMOND, GIVEN_ITEMS));
+            player.getEnderChestInventory().addItem(new ItemStack(Items.EMERALD, GIVEN_ITEMS));
+            player.giveExperienceLevels(GIVEN_LEVELS);
+            this.given = ServerScript.belongings(player);
         }
 
         Settings.get().setRuntimeDimensionTypesEnabled(true);
@@ -418,12 +598,58 @@ final class ServerScript {
     }
 
     /**
+     * Describes what a player has, so that two times can be compared.
+     *
+     * @param player the player
+     * @return the items of the inventory and of the ender chest, and the experience levels
+     */
+    private static String belongings(ServerPlayer player) {
+        var inventory = ContainerHelper.saveAllItems(new CompoundTag(), ServerScript.items(player.getInventory()), player.registryAccess());
+        var enderChest = ContainerHelper.saveAllItems(new CompoundTag(), ServerScript.items(player.getEnderChestInventory()), player.registryAccess());
+        return "the inventory " + inventory + ", the ender chest " + enderChest + " and " + player.experienceLevel + " levels";
+    }
+
+    /**
+     * Copies the slots of a container.
+     *
+     * @param container the container
+     * @return the stacks, also the empty ones
+     */
+    private static NonNullList<ItemStack> items(Container container) {
+        var items = NonNullList.withSize(container.getContainerSize(), ItemStack.EMPTY);
+        for (var slot = 0; slot < items.size(); slot++) {
+            items.set(slot, container.getItem(slot));
+        }
+
+        return items;
+    }
+
+    /**
+     * Records {@code host_kept}: the host has exactly what the server gave them before the reconfiguration, and is in the
+     * runtime level, so that no old mark of an occasion moved them. Vanilla gives the host the data from the open of the
+     * world instead.
+     *
+     * @param player the host after the reconfiguration
+     * @return {@code true} if the step passed
+     */
+    private boolean recordHostKept(ServerPlayer player) {
+        var has = ServerScript.belongings(player);
+        var level = player.level().dimension();
+        var kept = has.equals(this.given) && level.equals(this.reconfigureLevel);
+        return this.verdict.record(Steps.HOST_KEPT, kept, "Before the reconfiguration the host had " + this.given + ". Now the host has " + has + " and is in " + level.location());
+    }
+
+    /**
      * Sends {@link JoinReconfigured}, so that the client reads its value before 9 comes, sets the value to 9, and
      * continues with the end after the next tick. Runs on the server thread.
      */
     private void setValueAfterReconfiguration() {
         var player = this.player();
         if (player == null || !this.verdict.isRunning()) {
+            return;
+        }
+
+        if (this.kind == CellKind.REOPENED && !this.recordHostKept(player)) {
             return;
         }
 

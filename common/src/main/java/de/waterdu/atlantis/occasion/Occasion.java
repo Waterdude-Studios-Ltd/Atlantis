@@ -457,9 +457,9 @@ public class Occasion extends EventHandler<Occasion> {
         OccasionManager.removePlayer(player, this);
         var recovery = this.recoveryPosition(player);
         if (player.entity() != null) {
-            OccasionRecovery.restore(player, -1, recovery);
+            OccasionRecovery.restore(player, recovery);
         } else {
-            OccasionRecovery.add(player, -1, recovery);
+            OccasionRecovery.add(player, recovery);
         }
 
         this.onPlayerRemoved.get().accept(player, this);
@@ -527,13 +527,29 @@ public class Occasion extends EventHandler<Occasion> {
      *     If the occasion has none too, the spawn point of the overworld now.
      */
     public LevelPosition recoveryPosition(Object reference) {
-        var recoveryPosition = this.specificRecoveryPositions.get(PlayerReference.get(reference));
-        if (recoveryPosition != null) {
-            return recoveryPosition;
-        }
+        var chosen = this.chosenRecoveryPosition(PlayerReference.get(reference));
+        return chosen != null ? chosen : ServerUtils.spawnPoint();
+    }
 
-        var shared = this.recoveryPosition.get();
-        return shared != null ? shared : ServerUtils.spawnPoint();
+    /**
+     * Gets the recovery position that was set for the member or for the occasion.
+     *
+     * @param member the member
+     * @return the position, or {@code null} if none was set, so that the member goes to the world spawn
+     */
+    private @Nullable LevelPosition chosenRecoveryPosition(PlayerReference member) {
+        var specific = this.specificRecoveryPositions.get(member);
+        return specific != null ? specific : this.recoveryPosition.get();
+    }
+
+    /**
+     * Makes the mark that the player data of a member gets while the occasion moves the member.
+     *
+     * @param member the member
+     * @return the mark with the UUID of this occasion and the recovery position that was set
+     */
+    OccasionMark mark(PlayerReference member) {
+        return new OccasionMark(this.uuid, this.chosenRecoveryPosition(member));
     }
 
     /**
@@ -545,11 +561,22 @@ public class Occasion extends EventHandler<Occasion> {
      * @return {@code true} if the member must go to the recovery position when the occasion ends without them
      */
     boolean moves(PlayerReference member) {
-        var moment = this.currentMoment();
-        if (this.moved.contains(member) || moment != null && moment.startPosition.get() != null) {
+        if (this.hasPlaceFor(member)) {
             return true;
         }
         return this.recoveryPosition.get() != null || this.specificRecoveryPositions.containsKey(member);
+    }
+
+    /**
+     * Checks if the occasion has a place for a member: it sent the member to the start of a moment, or the current moment
+     * has a start position.
+     *
+     * @param member the member
+     * @return {@code true} if the member can stay in the occasion or go to the start of its current moment
+     */
+    boolean hasPlaceFor(PlayerReference member) {
+        var moment = this.currentMoment();
+        return this.moved.contains(member) || moment != null && moment.startPosition.get() != null;
     }
 
     /**
