@@ -5,6 +5,7 @@ import de.waterdu.atlantis.file.AtlantisConfig;
 import de.waterdu.atlantis.file.AtlantisConfigFinder;
 import de.waterdu.atlantis.lang.LangRegistry;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
+import de.waterdu.atlantis.network.internal.Handshake;
 import de.waterdu.atlantis.network.internal.MessageRegistry;
 import de.waterdu.atlantis.network.internal.SyncedValues;
 import de.waterdu.atlantis.permission.PermissionRegistry;
@@ -87,6 +88,7 @@ public final class AddonRegistries {
      *     <li>removes the message and request handlers of the addon, and fails its requests that wait for a reply</li>
      *     <li>removes the synced values of the addon with their listeners, and the listeners that it added to other
      *     synced values</li>
+     *     <li>turns the messages and synced values of the addon off for the clients, until its next setup</li>
      * </ol>
      * A step that fails is logged, and the next step runs.
      *
@@ -120,6 +122,7 @@ public final class AddonRegistries {
         removed.put(LANG, AddonRegistries.safely(addonId, LANG, () -> LangRegistry.remove(addonId)));
         removed.put(MESSAGES, AddonRegistries.safely(addonId, MESSAGES, () -> MessageRegistry.removeAddon(addonId)));
         removed.put(SYNCED, AddonRegistries.safely(addonId, SYNCED, () -> SyncedValues.removeAddon(addonId)));
+        Handshake.turnOff(addonId);
 
         return removed;
     }

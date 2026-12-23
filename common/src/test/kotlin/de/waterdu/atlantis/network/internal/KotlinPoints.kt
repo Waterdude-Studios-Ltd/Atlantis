@@ -18,9 +18,9 @@ object KotlinPoints {
      */
     @JvmStatic
     fun declare() {
-        points = Synced.perPlayer("kotlin", POINTS, Int::class.javaObjectType, 0)
+        points = Synced.perPlayer(POINTS, Int::class.javaObjectType, 0)
         val name = "motd"
         val type = String::class.java
-        motd = Synced.global("kotlin", name, type, "")
+        motd = Synced.global(name, type, "")
     }
 }

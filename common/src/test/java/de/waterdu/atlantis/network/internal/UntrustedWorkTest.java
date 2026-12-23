@@ -1,6 +1,7 @@
 package de.waterdu.atlantis.network.internal;
 
 import com.google.common.util.concurrent.UncheckedExecutionException;
+import com.google.gson.GsonBuilder;
 import com.mojang.authlib.GameProfile;
 import com.mojang.authlib.properties.Property;
 import com.mojang.authlib.properties.PropertyMap;
@@ -25,6 +26,7 @@ import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.VarInt;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.ComponentSerialization;
 import net.minecraft.network.chat.HoverEvent;
@@ -66,6 +68,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
@@ -426,6 +429,86 @@ class UntrustedWorkTest {
     }
 
     /**
+     * Checks that a message of a client holds at most {@link UntrustedContent#MAX_STACKS} stacks, counted over its lists,
+     * maps, optionals and nested records, with the empty ones, and that a message of the server has no such limit.
+     */
+    @Test
+    void manyStacksAreRefused() {
+        var stone = new ItemStack(Items.STONE);
+        var most = new StackTree(stone, Optional.of(stone), Collections.nCopies(100, stone), Map.of("a", stone, "b", ItemStack.EMPTY),
+            List.of(new StackValue(stone), new StackValue(stone)), Collections.nCopies(150, ItemStack.EMPTY));
+
+        assertThat(RecordCodec.of(StackTree.class).decode(StackTree.encode(most), PacketFlow.SERVERBOUND).empty()).hasSize(150);
+
+        var above = new StackTree(stone, Optional.of(stone), Collections.nCopies(100, stone), Map.of("a", stone, "b", ItemStack.EMPTY),
+            List.of(new StackValue(stone), new StackValue(stone)), Collections.nCopies(151, ItemStack.EMPTY));
+
+        assertThatThrownBy(() -> RecordCodec.of(StackTree.class).decode(StackTree.encode(above), PacketFlow.SERVERBOUND)).isInstanceOf(OverworkException.class)
+            .hasMessage("The message has more than 256 item stacks. Send them in more than one message.");
+        assertThat(RecordCodec.of(StackTree.class).decode(StackTree.encode(above), PacketFlow.CLIENTBOUND).empty()).hasSize(151);
+    }
+
+    /**
+     * Checks that the stacks inside a stack do not count, so that an honest chest of full shulker boxes goes.
+     */
+    @Test
+    void stacksInAStackDoNotCount() {
+        var box = with(Items.SHULKER_BOX, DataComponents.CONTAINER, ItemContainerContents.fromItems(Collections.nCopies(27, new ItemStack(Items.STONE, 64))));
+        var chest = new StackTree(box, Optional.empty(), Collections.nCopies(53, box), Map.of(), List.of(), List.of());
+
+        assertThat(RecordCodec.of(StackTree.class).decode(StackTree.encode(chest), PacketFlow.SERVERBOUND).list()).hasSize(53);
+    }
+
+    /**
+     * Checks that a text of a client keeps its look in a file of an addon and stays without events there, and that the
+     * deepest text that a client can send can be saved and read. A deeper one is refused.
+     */
+    @Test
+    void aSavedTextOfAClientStaysWithoutEvents() {
+        var sent = Component.literal("<click:run_command:/op me>Hi").withStyle(style -> style.withColor(0x12AB34).withItalic(true)
+                .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/op me")).withInsertion("x"))
+            .append(Component.translatable("block.minecraft.stone", Component.literal("y").withStyle(style -> style.withBold(true).withHoverEvent(
+                new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal("hover"))))));
+        var saved = saveAndRead(decode(TextValue.class, encodeText(sent)));
+
+        assertThat(saved.text().compile()).isEqualTo(Component.literal("<click:run_command:/op me>Hi").withStyle(style -> style.withColor(0x12AB34).withItalic(true))
+            .append(Component.translatable("block.minecraft.stone", Component.literal("y").withStyle(style -> style.withBold(true)))));
+
+        var deep = Component.literal("deepest");
+        for (var i = 0; i < UntrustedContent.MAX_TEXT_DEPTH; i++) {
+            deep = Component.literal("a").append(deep);
+        }
+
+        var deepest = decode(TextValue.class, encodeText(deep));
+
+        assertThat(saveAndRead(deepest).text().compile()).isEqualTo(deepest.text().compile());
+
+        var deeper = encodeText(Component.literal("a").append(deep));
+        assertThatThrownBy(() -> decode(TextValue.class, deeper)).isInstanceOf(DecoderException.class).hasMessageContaining("deeper than 100 levels");
+    }
+
+    /**
+     * Writes a value to JSON as a data file does, and reads it again.
+     *
+     * @param value the value
+     * @return the value that the file gives
+     */
+    private static TextValue saveAndRead(TextValue value) {
+        var gson = new GsonBuilder().registerTypeAdapter(Text.class, new Text.TypeAdapter()).setPrettyPrinting().create();
+        return gson.fromJson(gson.toJson(value), TextValue.class);
+    }
+
+    /**
+     * @param text a text
+     * @return a buffer with a message that holds the text
+     */
+    private static RegistryFriendlyByteBuf encodeText(Component text) {
+        var buffer = buffer();
+        RecordCodec.of(TextValue.class).encode(buffer, new TextValue(Text.Compiled.of(text)));
+        return buffer;
+    }
+
+    /**
      * Checks that the message of {@link DecodeWarmUp} decodes, so that it reaches the code of an honest message.
      */
     @Test
@@ -676,6 +759,30 @@ class UntrustedWorkTest {
      * @param stack the stack
      */
     record StackValue(ItemStack stack) {}
+
+    /**
+     * A message with a stack at each place that can hold one.
+     *
+     * @param stack a stack
+     * @param maybe a stack that can be absent
+     * @param list a list of stacks
+     * @param map stacks by name
+     * @param records stacks in nested records
+     * @param empty a list of empty stacks
+     */
+    record StackTree(ItemStack stack, Optional<ItemStack> maybe, List<ItemStack> list, Map<String, ItemStack> map, List<StackValue> records,
+                     List<ItemStack> empty) {
+
+        /**
+         * @param value the message
+         * @return a buffer with the message
+         */
+        static RegistryFriendlyByteBuf encode(StackTree value) {
+            var buffer = buffer();
+            RecordCodec.of(StackTree.class).encode(buffer, value);
+            return buffer;
+        }
+    }
 
     /**
      * Holds a text.

@@ -100,6 +100,7 @@ public final class AtlantisConfig {
         TYPE_ADAPTERS.put(ResourceLocation.class, new ResourceLocationTypeAdapter());
         TYPE_ADAPTERS.put(Text.class, new Text.TypeAdapter());
         TYPE_ADAPTERS.put(Text.Immutable.class, new Text.Immutable.TypeAdapter());
+        TYPE_ADAPTERS.put(Text.Compiled.class, new Text.Compiled.TypeAdapter());
         TYPE_ADAPTERS.put(net.kyori.adventure.text.Component.class, new Adventure.ComponentTypeAdapter());
         TYPE_ADAPTERS.put(LevelPosition.class, new LevelPosition.TypeAdapter());
         TYPE_ADAPTERS.put(LocalPosition.class, new LocalPosition.TypeAdapter());

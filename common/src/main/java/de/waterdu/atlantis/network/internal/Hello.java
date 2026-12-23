@@ -8,11 +8,13 @@ import net.minecraft.network.FriendlyByteBuf;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
 /**
- * The bodies of the {@link FrameKind#HELLO_REQUEST} and {@link FrameKind#HELLO} frames. They are sent in the
+ * The bodies of the {@link FrameKind#HELLO_REQUEST} and {@link FrameKind#HELLO} frames, and of the
+ * {@link FrameKind#ADDONS_OFF} frame, which changes a hello request later. The first two are sent in the
  * configuration phase, which has no registries, so they hold only plain types. Each body starts with the protocol
  * version and the Atlantis version, which every protocol version keeps. The rest of the body is read only when the
  * protocol version is {@link Network#PROTOCOL}. The layout of protocol 1:
@@ -74,6 +76,31 @@ public final class Hello {
      */
     public static boolean isValidVersion(String version) {
         return VERSION.matcher(version).matches();
+    }
+
+    /**
+     * Writes the body of {@link FrameKind#ADDONS_OFF}.
+     *
+     * @param buffer the buffer to write to
+     * @param ids the IDs of the addons that are off, each from a hello request that the client got
+     */
+    static void writeIds(FriendlyByteBuf buffer, Set<String> ids) {
+        buffer.writeVarInt(ids.size());
+        for (var id : ids) {
+            buffer.writeUtf(id, MAX_ID_LENGTH);
+        }
+    }
+
+    /**
+     * Reads the body of {@link FrameKind#ADDONS_OFF}.
+     *
+     * @param frame the frame
+     * @return the IDs of the addons that are off
+     * @throws BadFrameException if the read fails, there are too many addons, an ID is not valid or occurs twice, or
+     *     bytes are left
+     */
+    public static Set<String> readIds(FrameReader.Frame frame) {
+        return Set.copyOf(Hello.readAddons(frame, buffer -> true).keySet());
     }
 
     /**

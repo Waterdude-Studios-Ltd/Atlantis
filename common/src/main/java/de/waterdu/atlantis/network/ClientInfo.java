@@ -1,6 +1,7 @@
 package de.waterdu.atlantis.network;
 
 import de.waterdu.atlantis.network.internal.AddonSchemas;
+import de.waterdu.atlantis.network.internal.Handshake;
 
 import java.util.Map;
 import java.util.Objects;
@@ -47,7 +48,8 @@ public record ClientInfo(String atlantisVersion, int protocol, Map<String, Addon
 
     /**
      * Checks if the messages of an addon can go between the server and this client: the client has the addon, the
-     * schema hash of its messages is the hash on this server, and the client has the protocol version of this server.
+     * schema hash of its messages is the hash on this server, the addon is set up on this server, and the client has the
+     * protocol version of this server.
      * For an addon that the server loaded after the player joined, the sends still return {@code false} until the
      * player joins again, because the client turns on only the addons that the server had at the join.
      *
@@ -55,7 +57,7 @@ public record ClientInfo(String atlantisVersion, int protocol, Map<String, Addon
      * @return {@code true} if the client has the addon with the same messages as the server
      */
     public boolean hasAddon(String id) {
-        if (this.protocol != Network.PROTOCOL) {
+        if (this.protocol != Network.PROTOCOL || Handshake.isOff(id)) {
             return false;
         }
 

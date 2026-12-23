@@ -75,10 +75,12 @@ import java.util.function.Supplier;
  *
  * <h2>Clients</h2>
  * A client keeps the values that it got as an attachment of its connection, so they go with the connection.
- * {@link Synced#get()} gives them only while their addon is on for the connection, and otherwise the default value.
+ * {@link Synced#local()} gives them only while their addon is on for the connection, and otherwise the default value.
  * The start of a configuration of the connection clears them ({@link #onConfigurationStart(ConnectionFrames)}),
  * because the client can get new registries or another server then. Until the first {@code SYNC} after the next login,
- * {@link Synced#get()} gives the default value, and that {@code SYNC} runs the listeners for each value again.
+ * {@link Synced#local()} gives the default value, and that {@code SYNC} runs the listeners for each value again. A
+ * {@link FrameKind#ADDONS_OFF} frame clears the values of the addons that it turns off in the same way
+ * ({@link #forgetOnClient(ConnectionFrames, String)}).
  * {@link #receiveOnClient} drops, at the debug level, a value that the client does not know or whose addon is off for
  * the connection, and a value that it cannot decode. It applies the others, and runs the listeners of each value as
  * the addon that added them. A value that the schema of its addon has but that the addon did not declare yet is kept
@@ -90,7 +92,8 @@ import java.util.function.Supplier;
  * <h2>Teardown</h2>
  * {@link #removeAddon(String)} removes the values of an addon with their server state and their listeners, the
  * listeners that the addon added to the values of other addons, what each open connection sent of them, and the values
- * of the addon that this client got.
+ * of the addon that this client got. If the addon stays off, {@link Handshake} tells the clients, and
+ * {@link #onAddonsChanged(ConnectionFrames, Set)} forgets what each connection sent.
  */
 public final class SyncedValues {
 
@@ -103,6 +106,7 @@ public final class SyncedValues {
     private static final int MAX_BODY_SIZE = AtlantisFrame.MAX_CLIENTBOUND_MESSAGE_SIZE - FrameWriter.MAX_VAR_INT_SIZE;
     private static final int INITIAL_VALUE_CAPACITY = 64;
 
+    private static final StackWalker WALKER = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
     private static final Object LOCK = new Object();
     private static final Map<String, Value> VALUES = new LinkedHashMap<>();
     private static final Set<Value> GLOBAL_CHANGES = new LinkedHashSet<>();
@@ -121,22 +125,50 @@ public final class SyncedValues {
     }
 
     /**
-     * Declares a synced value of the calling addon.
+     * Finds the addon that declares a synced value: the addon that makes the current call. The class that makes the call
+     * must be of the same addon, because the scan finds the declarations in the code of the addon.
+     *
+     * @param name the name of the value
+     * @return the ID of the addon
+     * @throws IllegalArgumentException if no addon makes the call, or a class of another addon makes it, such as a class
+     *     that holds the values of an addon and that another addon loads first
+     */
+    public static String callerAddon(String name) {
+        var caller = AddonOwnership.callerAddon();
+        if (caller == null) {
+            throw new IllegalArgumentException("The synced value " + name + " is not declared by an addon. Declare it in the setup method of an addon.");
+        }
+
+        var type = SyncedValues.callerClass();
+        var owner = type == null ? null : AddonOwnership.ownerOf(type);
+        if (owner != null && !owner.equals(caller)) {
+            throw new IllegalArgumentException("The class " + type.getName() + " of addon " + owner + " declares the synced value " + name + " while addon " + caller
+                    + " runs. Declare a value of addon " + owner + " in its own setup method, and a value of addon " + caller + " in a class of addon " + caller + ".");
+        }
+
+        return caller;
+    }
+
+    /**
+     * @return the first class on the stack that is not a class of the synced values
+     */
+    private static @Nullable Class<?> callerClass() {
+        return WALKER.walk(frames -> frames.<Class<?>>map(StackWalker.StackFrame::getDeclaringClass)
+                .filter(type -> type != SyncedValues.class && type != Synced.class)
+                .findFirst()
+                .orElse(null));
+    }
+
+    /**
+     * Declares a synced value of its addon, which {@link #callerAddon(String)} found.
      *
      * @param synced the value
-     * @throws IllegalArgumentException if another addon or no addon makes the call, the name is not valid, the type is
-     *     not supported or the default value is not of the type, the scan of the addon did not find the declaration, or
-     *     the addon already declared the name
+     * @throws IllegalArgumentException if the name is not valid, the type is not supported or the default value is not
+     *     of the type, the scan of the addon did not find the declaration, or the addon already declared the name
      */
     public static void declare(Synced<?> synced) {
         var addonId = synced.addonId();
         var name = synced.name();
-        var caller = AddonOwnership.callerAddon();
-        if (!addonId.equals(caller)) {
-            var who = caller == null ? "No addon" : "Addon " + caller;
-            throw new IllegalArgumentException(who + " cannot declare the synced value " + name + " of addon " + addonId + ".");
-        }
-
         if (!ResourceLocation.isValidPath(name) || synced.id().length() > SyncedScan.MAX_ID_LENGTH) {
             throw new IllegalArgumentException("The name \"" + name + "\" of a synced value of addon " + addonId + " is not a valid resource location path, "
                     + "or the ID " + synced.id() + " is longer than " + SyncedScan.MAX_ID_LENGTH + " characters.");
@@ -222,50 +254,52 @@ public final class SyncedValues {
     }
 
     /**
-     * Gives the value of a player that the server holds, or the global value.
+     * Gives the value of a player that the server holds.
      *
      * @param synced the value
      * @param player the player
      * @return the value, or the default value if the server did not set one
      */
-    public static Object get(Synced<?> synced, ServerPlayer player) {
+    public static Object get(Synced.PerPlayer<?> synced, ServerPlayer player) {
         synchronized (LOCK) {
             var value = SyncedValues.live(synced);
-            if (value == null) {
-                return synced.defaultValue();
-            }
-
-            if (!synced.isPerPlayer()) {
-                return value.global;
-            }
-
-            var state = PLAYERS.get(player.getUUID());
-            var object = state == null ? null : state.values.get(value);
-            return object == null ? synced.defaultValue() : object;
+            return value == null ? synced.defaultValue() : SyncedValues.valueOf(PLAYERS.get(player.getUUID()), value);
         }
     }
 
     /**
-     * Gives the value on the side that asks: on a client the value that the server sent last, and on the server thread
-     * or a dedicated server the global value that the server holds.
+     * Gives the global value that the server of this game holds.
      *
      * @param synced the value
-     * @return the value
-     * @throws IllegalStateException if the server asks for a value that is per player
+     * @return the value, or the default value if the server did not set one
+     * @throws IllegalStateException if this game is a client without a server of its own
      */
-    public static Object get(Synced<?> synced) {
-        if (SyncedValues.isClientCall()) {
-            return SyncedValues.clientValue(synced);
-        }
-
-        if (synced.isPerPlayer()) {
-            throw new IllegalStateException("The synced value " + synced.id() + " is per player: on the server, get it with get(player).");
+    public static Object get(Synced.Global<?> synced) {
+        if (SyncedValues.isClient() && Mods.modLoader().server() == null) {
+            throw new IllegalStateException("The " + synced + " cannot be read with get() here, because this client has no server of its own. "
+                    + "Read the value of the client with local().");
         }
 
         synchronized (LOCK) {
             var value = SyncedValues.live(synced);
             return value == null ? synced.defaultValue() : value.global;
         }
+    }
+
+    /**
+     * Gives the value of this client.
+     *
+     * @param synced the value
+     * @return the value that the server sent last, or the default value if the client got none on its connection or the
+     *     addon of the value is off for the connection
+     * @throws IllegalStateException on a dedicated server
+     */
+    public static Object local(Synced<?> synced) {
+        if (!SyncedValues.isClient()) {
+            throw new IllegalStateException("The " + synced + " cannot be read with local() here, because a dedicated server has no client. "
+                    + "Read the value of the server with " + (synced.isPerPlayer() ? "get(player)." : "get()."));
+        }
+        return SyncedValues.clientValue(synced);
     }
 
     /**
@@ -366,7 +400,7 @@ public final class SyncedValues {
 
     /**
      * Installs the link of this client to the connection that it is in the game on. The client network calls it once.
-     * On a dedicated server it is never called, so {@link Synced#get()} always gives the value of the server there.
+     * On a dedicated server it is never called.
      *
      * @param connection gives the frame state of the connection of this client in the game, or {@code null} if there
      *     is none
@@ -391,6 +425,36 @@ public final class SyncedValues {
             values.values.clear();
             values.kept.clear();
         }
+    }
+
+    /**
+     * Forgets the values of an addon that this client got on a connection, when the server tells that the addon is off
+     * now. No listener runs, as at the start of a configuration. When the addon is on again, the server sends every
+     * value again.
+     *
+     * @param connection the frame state of the connection
+     * @param addonId the ID of the addon
+     */
+    public static void forgetOnClient(ConnectionFrames connection, String addonId) {
+        SyncedValues.forget(connection.attached(ClientValues.class), addonId);
+    }
+
+    /**
+     * Marks that a connection gets the full state again, and forgets what it sent of the addons that are off, because
+     * its client forgets their values. {@link Handshake} calls it when it told the client which addons are off. The next
+     * flush sends only the values that the client does not have.
+     *
+     * @param frames the frame state of the connection
+     * @param off the IDs of the addons that are off
+     */
+    static void onAddonsChanged(ConnectionFrames frames, Set<String> off) {
+        var session = frames.attached(Session.class);
+        if (session == null) {
+            return;
+        }
+
+        session.sent.keySet().removeIf(id -> off.contains(SyncedValues.namespace(id)));
+        session.ready = false;
     }
 
     /**
@@ -504,12 +568,7 @@ public final class SyncedValues {
             session.sent.keySet().removeIf(id -> SyncedValues.namespace(id).equals(addonId));
         }
 
-        var values = SyncedValues.clientValues();
-        if (values != null) {
-            values.values.keySet().removeIf(id -> SyncedValues.namespace(id).equals(addonId));
-            values.kept.keySet().removeIf(id -> SyncedValues.namespace(id).equals(addonId));
-        }
-
+        SyncedValues.forget(SyncedValues.clientValues(), addonId);
         return removed;
     }
 
@@ -879,8 +938,7 @@ public final class SyncedValues {
 
     /**
      * Gives the value that the client got last since the last configuration of its connection. It gives the value only
-     * while the addon is on for the connection: after the server unloaded the addon and the client got a new hello
-     * request without it, the client gives the default value.
+     * while the addon is on for the connection.
      *
      * @param synced the value
      * @return the value, or the default value if the client got none on its connection or the addon of the value is
@@ -907,18 +965,26 @@ public final class SyncedValues {
     }
 
     /**
-     * Checks if a call of {@link Synced#get()} reads the value of the client: a client is installed, and the call does
-     * not come from the thread of a server, such as the integrated server.
+     * Forgets the values of an addon.
      *
-     * @return {@code true} for the client value
+     * @param values the values that a client got on a connection, or {@code null} if it got none
+     * @param addonId the ID of the addon
      */
-    private static boolean isClientCall() {
-        if (clientConnection == null) {
-            return false;
+    private static void forget(@Nullable ClientValues values, String addonId) {
+        if (values != null) {
+            values.values.keySet().removeIf(id -> SyncedValues.namespace(id).equals(addonId));
+            values.kept.keySet().removeIf(id -> SyncedValues.namespace(id).equals(addonId));
         }
+    }
 
-        var server = Mods.modLoader().server();
-        return server == null || !server.isSameThread();
+    /**
+     * Checks if this game is a client, also one with a server of its own. The setup methods of the addons run before
+     * the client network is installed, so the loader decides then.
+     *
+     * @return {@code true} on a client, {@code false} on a dedicated server
+     */
+    private static boolean isClient() {
+        return clientConnection != null || !Mods.modLoader().isDedicatedServer();
     }
 
     /**

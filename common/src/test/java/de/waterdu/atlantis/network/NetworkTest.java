@@ -25,6 +25,8 @@ import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.config.Configurator;
@@ -39,6 +41,7 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.ServiceConfigurationError;
@@ -47,6 +50,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
@@ -77,7 +81,7 @@ class NetworkTest {
      */
     @BeforeEach
     void connect() {
-        NetworkTest.load(POINTS, Ping.class, Score.class, Ask.class, Slow.class, Raw.class);
+        NetworkTest.load(POINTS, Ping.class, Score.class, Ask.class, Slow.class, Sell.class, Raw.class);
         NetworkTest.load(SKILLS, Skill.class);
         this.player = mock(ServerPlayer.class);
         when(this.player.getUUID()).thenReturn(UUID.randomUUID());
@@ -184,9 +188,10 @@ class NetworkTest {
 
     /**
      * Checks the reason of each failure that the server sends: the reason that the handler gives, that no handler ran, or
-     * that a handler ran and possibly did its work.
+     * that a handler ran and possibly did its work. A handler with a raw type can still give a reply of another type.
      */
     @Test
+    @SuppressWarnings({"rawtypes", "unchecked"})
     void aFailedReplyTellsIfTheRequestWasHandled() {
         assertThat(NetworkTest.reason(Network.request(new Score("no handler")))).isEqualTo(Reason.NOT_HANDLED);
 
@@ -195,17 +200,18 @@ class NetworkTest {
                 case "refused" -> throw new AddonRequestException("You have no points yet.");
                 case "busy" -> throw new AddonRequestException("Try again later.", Reason.NOT_HANDLED);
                 case "null" -> null;
-                case "wrong" -> "not a number";
-                case "stage" -> CompletableFuture.failedFuture(new AddonRequestException("The bank did not answer.", Reason.UNKNOWN));
                 default -> throw new IllegalStateException("after the payment");
             });
+            BiFunction wrongType = (player, ask) -> 5;
+            Network.onRequest(Ask.class, wrongType);
+            Network.onRequestAsync(Slow.class, (player, slow) -> CompletableFuture.failedFuture(new AddonRequestException("The bank did not answer.", Reason.UNKNOWN)));
         });
 
         assertThat(NetworkTest.reason(Network.request(new Score("refused")))).isEqualTo(Reason.REFUSED);
         assertThat(NetworkTest.reason(Network.request(new Score("busy")))).isEqualTo(Reason.NOT_HANDLED);
         assertThat(NetworkTest.reason(Network.request(new Score("null")))).isEqualTo(Reason.UNKNOWN);
-        assertThat(NetworkTest.reason(Network.request(new Score("wrong")))).isEqualTo(Reason.UNKNOWN);
-        assertThat(NetworkTest.reason(Network.request(new Score("stage")))).isEqualTo(Reason.UNKNOWN);
+        assertThat(NetworkTest.reason(Network.request(new Slow()))).isEqualTo(Reason.UNKNOWN);
+        assertThat(NetworkTest.reason(Network.request(new Ask("wrong type")))).isEqualTo(Reason.UNKNOWN);
         assertThat(NetworkTest.reason(Network.request(new Score("fault")))).isEqualTo(Reason.UNKNOWN);
 
         this.server.enabled = Set.of(SKILLS);
@@ -221,7 +227,7 @@ class NetworkTest {
     @Test
     void aRequestWithoutAReplyTellsIfItWasSent() {
         var later = new CompletableFuture<Integer>();
-        AddonOwnership.runAs(POINTS, () -> Network.onRequest(Slow.class, (player, slow) -> later));
+        AddonOwnership.runAs(POINTS, () -> Network.onRequestAsync(Slow.class, (player, slow) -> later));
 
         this.client.sends = false;
         assertThat(NetworkTest.reason(Network.request(new Slow()))).isEqualTo(Reason.NOT_HANDLED);
@@ -288,7 +294,7 @@ class NetworkTest {
     @Test
     void requestReplyAsAFuture() throws Exception {
         var later = new CompletableFuture<Integer>();
-        AddonOwnership.runAs(POINTS, () -> Network.onRequest(Slow.class, (player, slow) -> later));
+        AddonOwnership.runAs(POINTS, () -> Network.onRequestAsync(Slow.class, (player, slow) -> later));
 
         var reply = Network.request(new Slow());
 
@@ -315,7 +321,7 @@ class NetworkTest {
             Network.onRequest(Ask.class, (player, ask) -> {
                 throw new AddonRequestException("You have no points yet.");
             });
-            Network.onRequest(Slow.class, (player, slow) -> later);
+            Network.onRequestAsync(Slow.class, (player, slow) -> later);
         });
 
         var score = Network.request(new Score("Water"));
@@ -383,7 +389,7 @@ class NetworkTest {
     @Test
     void anAnswerAfterTheTimeoutSendsNothing() {
         var later = new CompletableFuture<Integer>();
-        AddonOwnership.runAs(POINTS, () -> Network.onRequest(Slow.class, (player, slow) -> later));
+        AddonOwnership.runAs(POINTS, () -> Network.onRequestAsync(Slow.class, (player, slow) -> later));
         var replies = new AtomicInteger();
         this.server.onSend = frame -> replies.incrementAndGet();
         Network.request(new Slow());
@@ -515,7 +521,7 @@ class NetworkTest {
     @Test
     void aRequestAfterAReconfigurationGetsItsOwnReply() throws Exception {
         var stages = new ArrayList<CompletableFuture<Integer>>();
-        AddonOwnership.runAs(POINTS, () -> Network.onRequest(Slow.class, (player, slow) -> {
+        AddonOwnership.runAs(POINTS, () -> Network.onRequestAsync(Slow.class, (player, slow) -> {
             var stage = new CompletableFuture<Integer>();
             stages.add(stage);
             return stage;
@@ -546,7 +552,7 @@ class NetworkTest {
     void waitingRequestsHaveACap() {
         var later = new CompletableFuture<Integer>();
         AddonOwnership.runAs(POINTS, () -> {
-            Network.onRequest(Slow.class, (player, slow) -> {
+            Network.onRequestAsync(Slow.class, (player, slow) -> {
                 this.calls.add("slow");
                 return later;
             });
@@ -600,6 +606,33 @@ class NetworkTest {
             assertThat(log.events(Level.WARN).getFirst().getMessage().getFormattedMessage())
                 .contains("points:score", "from player", "network_decode_millis_per_second", "network_decode_burst_millis");
         }
+    }
+
+    /**
+     * Checks that a request with more item stacks than one message can hold gets {@link Reason#NOT_HANDLED} with the limit,
+     * runs no handler and is no bad frame, that the log gets one line with the player and the message, and that a request
+     * with the most stacks works.
+     */
+    @Test
+    void aRequestWithTooManyStacksIsNotHandled() throws Exception {
+        AddonOwnership.runAs(POINTS, () -> Network.onRequest(Sell.class, (player, sell) -> {
+            this.calls.add("sell");
+            return sell.stacks().size();
+        }));
+
+        try (var log = LogCapture.atlantis()) {
+            var reply = Network.request(new Sell(Collections.nCopies(257, new ItemStack(Items.STONE))));
+
+            assertThat(NetworkTest.reason(reply)).isEqualTo(Reason.NOT_HANDLED);
+            assertThat(reply.exceptionNow()).hasMessage("The message has more than 256 item stacks. Send them in more than one message.");
+            assertThat(this.calls).isEmpty();
+            assertThat(this.server.connection.badFrames().count()).isZero();
+            assertThat(log.events(Level.WARN)).hasSize(1);
+            assertThat(log.events(Level.WARN).getFirst().getMessage().getFormattedMessage())
+                .contains("points:sell", "from player", "more than 256 item stacks", "No setting changes this limit");
+        }
+
+        assertThat(Network.request(new Sell(Collections.nCopies(256, new ItemStack(Items.STONE)))).get()).isEqualTo(256);
     }
 
     /**
@@ -675,7 +708,7 @@ class NetworkTest {
     @Test
     void teardownFailsARequestThatWaitsOnTheServer() {
         var later = new CompletableFuture<Integer>();
-        AddonOwnership.runAs(POINTS, () -> Network.onRequest(Slow.class, (player, slow) -> later));
+        AddonOwnership.runAs(POINTS, () -> Network.onRequestAsync(Slow.class, (player, slow) -> later));
         var replies = new AtomicInteger();
         var statuses = new ArrayList<Byte>();
         var forward = this.server.onSend;
@@ -833,6 +866,13 @@ class NetworkTest {
      * A request of {@value #POINTS} whose handler answers later.
      */
     record Slow() implements AddonRequest<Integer> {}
+
+    /**
+     * A request of {@value #POINTS} with item stacks.
+     *
+     * @param stacks the stacks
+     */
+    record Sell(List<ItemStack> stacks) implements AddonRequest<Integer> {}
 
     /**
      * A request of {@value #POINTS} that does not give its reply type.

@@ -128,9 +128,10 @@ class FramesTest {
      */
     @Test
     void kindIdsAreFixed() {
-        assertThat(Arrays.stream(FrameKind.values()).mapToInt(FrameKind::id)).containsExactly(0, 1, 2, 3, 4, 5, 6);
+        assertThat(Arrays.stream(FrameKind.values()).mapToInt(FrameKind::id)).containsExactly(0, 1, 2, 3, 4, 5, 6, 7);
         assertThat(FrameKind.byId(6)).isEqualTo(FrameKind.PART);
-        assertThat(FrameKind.byId(7)).isNull();
+        assertThat(FrameKind.byId(7)).isEqualTo(FrameKind.ADDONS_OFF);
+        assertThat(FrameKind.byId(8)).isNull();
         assertThat(FrameKind.byId(-1)).isNull();
     }
 
@@ -237,7 +238,7 @@ class FramesTest {
         var parts = new PartAssembler(PacketFlow.SERVERBOUND);
 
         assertThatThrownBy(() -> FrameReader.read(new byte[0], ACCESS, parts)).isInstanceOf(BadFrameException.class);
-        assertThatThrownBy(() -> FrameReader.read(new byte[] {7, 1, 2}, ACCESS, parts)).isInstanceOf(BadFrameException.class);
+        assertThatThrownBy(() -> FrameReader.read(new byte[] {8, 1, 2}, ACCESS, parts)).isInstanceOf(BadFrameException.class);
         assertThatThrownBy(() -> FrameReader.read(new byte[] {(byte) 0xFF}, ACCESS, parts)).isInstanceOf(BadFrameException.class);
     }
 

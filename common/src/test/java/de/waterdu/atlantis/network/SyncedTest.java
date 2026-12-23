@@ -114,7 +114,7 @@ class SyncedTest {
 
         assertThat(this.viewer.sent).hasSize(2);
         assertThat(this.calls).containsExactly("points 0", "points 2");
-        assertThat(points.get()).isEqualTo(2);
+        assertThat(points.local()).isEqualTo(2);
         assertThat(points.get(this.player)).isEqualTo(2);
     }
 
@@ -157,23 +157,23 @@ class SyncedTest {
         SyncedValues.flush(List.of(this.viewer));
 
         assertThat(this.viewer.sent).isEmpty();
-        assertThat(points.get()).isZero();
+        assertThat(points.local()).isZero();
 
         this.viewer.canSend = true;
         SyncedValues.flush(List.of(this.viewer));
 
         assertThat(this.viewer.sent).hasSize(1);
-        assertThat(points.get()).isEqualTo(7);
-        assertThat(motd.get()).isEqualTo("Welcome");
-        assertThat(score.get()).isEqualTo(new Score("", 0));
+        assertThat(points.local()).isEqualTo(7);
+        assertThat(motd.local()).isEqualTo("Welcome");
+        assertThat(score.local()).isEqualTo(new Score("", 0));
 
         var later = new TestViewer();
         SyncedValues.flush(List.of(this.viewer, later));
         later.install();
 
         assertThat(later.sent).hasSize(1);
-        assertThat(motd.get()).isEqualTo("Welcome");
-        assertThat(points.get()).isZero();
+        assertThat(motd.local()).isEqualTo("Welcome");
+        assertThat(points.local()).isZero();
     }
 
     /**
@@ -191,11 +191,11 @@ class SyncedTest {
 
         assertThat(this.viewer.sent).hasSize(2);
         assertThat(second.sent).hasSize(2);
-        assertThat(motd.get()).isEqualTo("Hello");
+        assertThat(motd.local()).isEqualTo("Hello");
 
         second.install();
 
-        assertThat(motd.get()).isEqualTo("Hello");
+        assertThat(motd.local()).isEqualTo("Hello");
     }
 
     /**
@@ -226,8 +226,8 @@ class SyncedTest {
 
         other.install();
 
-        assertThat(motd.get()).isEqualTo("hi");
-        assertThat(level.get()).isEqualTo(5);
+        assertThat(motd.local()).isEqualTo("hi");
+        assertThat(level.local()).isEqualTo(5);
     }
 
     /**
@@ -269,7 +269,7 @@ class SyncedTest {
 
         assertThat(again.sent).hasSize(1);
         assertThat(this.calls).containsExactly("points 42", "points 0");
-        assertThat(points.get()).isZero();
+        assertThat(points.local()).isZero();
     }
 
     /**
@@ -290,14 +290,14 @@ class SyncedTest {
 
         this.viewer.reconfigure();
 
-        assertThat(points.get()).isZero();
-        assertThat(motd.get()).isEqualTo("hi");
+        assertThat(points.local()).isZero();
+        assertThat(motd.local()).isEqualTo("hi");
 
         SyncedValues.flush(List.of(this.viewer));
 
         assertThat(this.viewer.sent).hasSize(2);
-        assertThat(points.get()).isEqualTo(4);
-        assertThat(motd.get()).isEqualTo("Same");
+        assertThat(points.local()).isEqualTo(4);
+        assertThat(motd.local()).isEqualTo("Same");
         assertThat(this.calls).containsExactly("points 4", "points 4");
 
         points.set(this.player, 6);
@@ -305,8 +305,8 @@ class SyncedTest {
         SyncedValues.flush(List.of(this.viewer));
 
         assertThat(this.viewer.sent).hasSize(3);
-        assertThat(points.get()).isEqualTo(6);
-        assertThat(motd.get()).isEqualTo("Same");
+        assertThat(points.local()).isEqualTo(6);
+        assertThat(motd.local()).isEqualTo("Same");
     }
 
     /**
@@ -324,7 +324,7 @@ class SyncedTest {
         prize.set(this.player, stack);
         SyncedValues.flush(List.of(this.viewer));
 
-        assertThat(prize.get().getEnchantments().size()).isEqualTo(1);
+        assertThat(prize.local().getEnchantments().size()).isEqualTo(1);
 
         var renewed = SyncedTest.enchantments();
         this.viewer.reconfigure();
@@ -332,8 +332,8 @@ class SyncedTest {
         SyncedValues.flush(List.of(this.viewer));
         var sharpness = renewed.registryOrThrow(Registries.ENCHANTMENT).getHolderOrThrow(Enchantments.SHARPNESS);
 
-        assertThat(prize.get().getEnchantments().getLevel(sharpness)).isEqualTo(5);
-        assertThatCode(() -> ItemStack.STREAM_CODEC.encode(new RegistryFriendlyByteBuf(Unpooled.buffer(), renewed), prize.get())).doesNotThrowAnyException();
+        assertThat(prize.local().getEnchantments().getLevel(sharpness)).isEqualTo(5);
+        assertThatCode(() -> ItemStack.STREAM_CODEC.encode(new RegistryFriendlyByteBuf(Unpooled.buffer(), renewed), prize.local())).doesNotThrowAnyException();
     }
 
     /**
@@ -346,11 +346,11 @@ class SyncedTest {
         points.set(this.player, 5);
         SyncedValues.flush(List.of(this.viewer));
 
-        assertThat(points.get()).isEqualTo(5);
+        assertThat(points.local()).isEqualTo(5);
 
         ClientNetwork.onConfigurationStart(TestConnections.of(this.viewer.client));
 
-        assertThat(points.get()).isZero();
+        assertThat(points.local()).isZero();
     }
 
     /**
@@ -363,7 +363,7 @@ class SyncedTest {
 
         ClientNetwork.onConfigurationStart(TestConnections.of(this.viewer.client));
 
-        assertThat(AddonOwnership.runAs(POINTS, PointsAddon::points).get()).isZero();
+        assertThat(AddonOwnership.runAs(POINTS, PointsAddon::points).local()).isZero();
     }
 
     /**
@@ -402,11 +402,11 @@ class SyncedTest {
 
         assertThat(this.viewer.sent).hasSize(2);
         assertThat(this.calls).isEmpty();
-        assertThat(level.get()).isEqualTo(2);
+        assertThat(level.local()).isEqualTo(2);
 
         this.viewer.client(SyncedTest.sync(POINTS + ":points", 9));
 
-        assertThat(points.get()).isZero();
+        assertThat(points.local()).isZero();
         assertThat(AddonOwnership.runAs(POINTS, PointsAddon::points).get(this.player)).isZero();
     }
 
@@ -422,11 +422,11 @@ class SyncedTest {
         SyncedValues.flush(List.of(this.viewer));
 
         assertThat(this.viewer.sent).hasSize(1);
-        assertThat(points.get()).isEqualTo(10);
+        assertThat(points.local()).isEqualTo(10);
 
         AddonRegistries.teardownRegistries(POINTS);
 
-        assertThat(points.get()).isZero();
+        assertThat(points.local()).isZero();
 
         var again = AddonOwnership.runAs(POINTS, PointsAddon::points);
         this.listen(again);
@@ -434,7 +434,7 @@ class SyncedTest {
         SyncedValues.flush(List.of(this.viewer));
 
         assertThat(this.viewer.sent).hasSize(2);
-        assertThat(again.get()).isEqualTo(10);
+        assertThat(again.local()).isEqualTo(10);
         assertThat(this.calls).containsExactly("points 10");
     }
 
@@ -449,23 +449,23 @@ class SyncedTest {
         points.set(this.player, 5);
         SyncedValues.flush(List.of(this.viewer));
 
-        assertThat(points.get()).isEqualTo(5);
+        assertThat(points.local()).isEqualTo(5);
 
         this.viewer.enabled = Set.of(OTHER);
 
-        assertThat(points.get()).isZero();
+        assertThat(points.local()).isZero();
 
         this.viewer.enabled = Set.of(POINTS, OTHER);
         this.viewer.reconfigure();
         SyncedValues.flush(List.of(this.viewer));
 
         assertThat(this.viewer.sent).hasSize(2);
-        assertThat(points.get()).isEqualTo(5);
+        assertThat(points.local()).isEqualTo(5);
     }
 
     /**
-     * Checks that a second declaration of a name of an addon is refused, and that another addon, or code of no addon,
-     * cannot declare a value of the addon.
+     * Checks that a second declaration of a name of an addon is refused, that a class of another addon declares nothing
+     * for the addon that runs, and that code of no addon cannot declare a value.
      */
     @Test
     void secondDeclarationOfANameIsRefused() {
@@ -476,10 +476,11 @@ class SyncedTest {
                 .hasMessage("Addon points already declared the synced value points.");
         assertThatThrownBy(() -> AddonOwnership.runAs(OTHER, PointsAddon::motd))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Addon other cannot declare the synced value motd of addon points.");
-        assertThatThrownBy(() -> Synced.global(POINTS, "motd", String.class, "hi"))
+                .hasMessageContaining("PointsAddon of addon points declares the synced value motd while addon other runs");
+        assertThatThrownBy(() -> Synced.global("motd", String.class, "hi"))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("No addon cannot declare the synced value motd of addon points.");
+                .hasMessage("The synced value motd is not declared by an addon. Declare it in the setup method of an addon.");
+        assertThat(AddonOwnership.runAs(POINTS, PointsAddon::motd).id()).isEqualTo("points:motd");
     }
 
     /**
@@ -489,19 +490,19 @@ class SyncedTest {
      */
     @Test
     void unsupportedTypeIsRefused() {
-        assertThatThrownBy(() -> AddonOwnership.runAs(POINTS, () -> Synced.perPlayer(POINTS, "thread", Thread.class, Thread.currentThread())))
+        assertThatThrownBy(() -> AddonOwnership.runAs(POINTS, () -> Synced.perPlayer("thread", Thread.class, Thread.currentThread())))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("java.lang.Thread");
-        assertThatThrownBy(() -> AddonOwnership.runAs(POINTS, () -> Synced.global(POINTS, "bytes", byte[].class, new byte[0])))
+        assertThatThrownBy(() -> AddonOwnership.runAs(POINTS, () -> Synced.global("bytes", byte[].class, new byte[0])))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Arrays are not supported. Use a List in a record.");
 
         var name = String.valueOf("elsewhere");
-        assertThatThrownBy(() -> AddonOwnership.runAs(POINTS, () -> Synced.global(POINTS, name, Integer.class, 0)))
+        assertThatThrownBy(() -> AddonOwnership.runAs(POINTS, () -> Synced.global(name, Integer.class, 0)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("is not in the schema of addon points")
                 .hasMessageContaining("a name that is a string constant");
-        assertThatThrownBy(() -> AddonOwnership.runAs(POINTS, () -> Synced.global(POINTS, "points", Integer.class, 0)))
+        assertThatThrownBy(() -> AddonOwnership.runAs(POINTS, () -> Synced.global("points", Integer.class, 0)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("is not in the schema of addon points");
     }
@@ -509,23 +510,57 @@ class SyncedTest {
     /**
      * Checks that the client gets the default value until the first value comes, and that the server gives the values
      * that it set, with the default for a player without a value.
+     *
+     * @param loader the test loader
      */
     @Test
-    void clientSeesDefaultBeforeTheFirstSync() {
+    void clientSeesDefaultBeforeTheFirstSync(TestModLoader loader) {
         var points = AddonOwnership.runAs(POINTS, PointsAddon::points);
         var motd = AddonOwnership.runAs(POINTS, PointsAddon::motd);
         points.set(this.player, 3);
         motd.set("Set");
 
-        assertThat(points.get()).isZero();
-        assertThat(motd.get()).isEqualTo("hi");
+        assertThat(points.local()).isZero();
+        assertThat(motd.local()).isEqualTo("hi");
 
+        loader.server(mock(MinecraftServer.class));
+        try {
+            assertThat(motd.get()).isEqualTo("Set");
+            assertThat(points.get(this.player)).isEqualTo(3);
+            assertThat(points.get(new TestViewer().player())).isZero();
+        } finally {
+            loader.server(null);
+        }
+    }
+
+    /**
+     * Checks that {@code local()} throws on a dedicated server, with the call to use there, and that {@code get()} works
+     * there, also before the server runs.
+     */
+    @Test
+    void localThrowsOnADedicatedServer() {
+        var points = AddonOwnership.runAs(POINTS, PointsAddon::points);
+        var motd = AddonOwnership.runAs(POINTS, PointsAddon::motd);
+        motd.set("Set");
         SyncedValues.installClient(null, addonId -> false);
 
         assertThat(motd.get()).isEqualTo("Set");
-        assertThat(points.get(this.player)).isEqualTo(3);
-        assertThat(points.get(new TestViewer().player())).isZero();
-        assertThatThrownBy(points::get).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(motd::local).isInstanceOf(IllegalStateException.class).hasMessageContaining("dedicated server").hasMessageEndingWith("get().");
+        assertThatThrownBy(points::local).isInstanceOf(IllegalStateException.class).hasMessageContaining("dedicated server").hasMessageEndingWith("get(player).");
+    }
+
+    /**
+     * Checks that {@code get()} throws on a client without a server of its own, also while the client holds a value of the
+     * server that it is on, and that {@code local()} works there.
+     */
+    @Test
+    void getThrowsOnAClientWithoutAServer() {
+        var motd = AddonOwnership.runAs(POINTS, PointsAddon::motd);
+        motd.set("remote");
+        SyncedValues.flush(List.of(this.viewer));
+
+        assertThat(motd.local()).isEqualTo("remote");
+        assertThatThrownBy(motd::get).isInstanceOf(IllegalStateException.class).hasMessageContaining("no server of its own").hasMessageContaining("local()");
     }
 
     /**
@@ -544,7 +579,7 @@ class SyncedTest {
 
         var points = AddonOwnership.runAs(POINTS, PointsAddon::points);
 
-        assertThat(points.get()).isEqualTo(12);
+        assertThat(points.local()).isEqualTo(12);
     }
 
     /**
@@ -593,7 +628,7 @@ class SyncedTest {
             }, access(), PacketFlow.CLIENTBOUND));
             var points = AddonOwnership.runAs(POINTS, PointsAddon::points);
 
-            assertThat(points.get()).isZero();
+            assertThat(points.local()).isZero();
             assertThat(log.events(Level.DEBUG)).anyMatch(event -> event.getMessage().getFormattedMessage().contains("points:points: 1 bytes are left"));
         } finally {
             Configurator.setLevel("Atlantis", level);
@@ -654,8 +689,8 @@ class SyncedTest {
         SyncedValues.flush(List.of(this.viewer));
 
         assertThat(this.viewer.sent).hasSize(2);
-        assertThat(motd.get()).hasSameSizeAs(text);
-        assertThat(score.get().name()).hasSameSizeAs(text);
+        assertThat(motd.local()).hasSameSizeAs(text);
+        assertThat(score.local().name()).hasSameSizeAs(text);
     }
 
     /**
@@ -697,24 +732,28 @@ class SyncedTest {
     }
 
     /**
-     * Checks that a global value gives the value of the server on the server thread, also in a game that is a client,
-     * and that a per-player value refuses the call there.
+     * Checks that in a client with a server of its own, {@code get()} gives the value of the server and {@code local()}
+     * the value of the client, on the server thread and on any other thread.
      *
      * @param loader the test loader
      */
     @Test
-    void theServerThreadReadsTheServerValue(TestModLoader loader) {
+    void theNameTellsTheSideAndNotTheThread(TestModLoader loader) {
         var motd = AddonOwnership.runAs(POINTS, PointsAddon::motd);
         var points = AddonOwnership.runAs(POINTS, PointsAddon::points);
+        points.set(this.player, 3);
         motd.set("server");
         var server = mock(MinecraftServer.class);
         loader.server(server);
         try {
-            assertThat(motd.get()).isEqualTo("hi");
+            for (var onServerThread : List.of(false, true)) {
+                when(server.isSameThread()).thenReturn(onServerThread);
 
-            when(server.isSameThread()).thenReturn(true);
-            assertThat(motd.get()).isEqualTo("server");
-            assertThatThrownBy(points::get).isInstanceOf(IllegalStateException.class).hasMessageContaining("per player");
+                assertThat(motd.get()).isEqualTo("server");
+                assertThat(motd.local()).isEqualTo("hi");
+                assertThat(points.get(this.player)).isEqualTo(3);
+                assertThat(points.local()).isZero();
+            }
         } finally {
             loader.server(null);
         }
@@ -763,7 +802,7 @@ class SyncedTest {
         mainThread.runTasks();
 
         assertThat(this.calls).containsExactly(Thread.currentThread().getName() + " points 8");
-        assertThat(points.get()).isEqualTo(8);
+        assertThat(points.local()).isEqualTo(8);
     }
 
     /**
@@ -808,8 +847,8 @@ class SyncedTest {
 
         this.viewer.client(frames);
 
-        assertThat(points.get()).isEqualTo(4);
-        assertThat(level.get()).isEqualTo(1);
+        assertThat(points.local()).isEqualTo(4);
+        assertThat(level.local()).isEqualTo(1);
     }
 
     /**
@@ -900,28 +939,28 @@ class SyncedTest {
          * @return a new declaration of the per-player value {@code points}
          */
         static Synced.PerPlayer<Integer> points() {
-            return Synced.perPlayer(POINTS, "points", Integer.class, 0);
+            return Synced.perPlayer("points", Integer.class, 0);
         }
 
         /**
          * @return a new declaration of the global value {@code motd}
          */
         static Synced.Global<String> motd() {
-            return Synced.global(POINTS, "motd", String.class, "hi");
+            return Synced.global("motd", String.class, "hi");
         }
 
         /**
          * @return a new declaration of the per-player value {@code score}
          */
         static Synced.PerPlayer<Score> score() {
-            return Synced.perPlayer(POINTS, "score", Score.class, new Score("", 0));
+            return Synced.perPlayer("score", Score.class, new Score("", 0));
         }
 
         /**
          * @return a new declaration of the per-player value {@code prize}
          */
         static Synced.PerPlayer<ItemStack> prize() {
-            return Synced.perPlayer(POINTS, "prize", ItemStack.class, ItemStack.EMPTY);
+            return Synced.perPlayer("prize", ItemStack.class, ItemStack.EMPTY);
         }
     }
 
@@ -939,7 +978,7 @@ class SyncedTest {
          * @return a new declaration of the global value {@code level}
          */
         static Synced.Global<Integer> level() {
-            return Synced.global(OTHER, "level", Integer.class, 1);
+            return Synced.global("level", Integer.class, 1);
         }
     }
 

@@ -59,11 +59,13 @@ import java.util.concurrent.ConcurrentHashMap;
  *     <li>{@link Text}: the compiled component, with {@link ComponentSerialization#STREAM_CODEC}. It decodes to a
  *     {@link Text.Compiled}. A serverbound text gets the text rule of {@link UntrustedContent}: it loses its click
  *     events, hover events and insertions, its selector, score and NBT contents become literal text, and the decode
- *     fails if the text expands to more than the text budget or nests translatable texts deeper than
- *     {@link UntrustedContent#MAX_TRANSLATION_DEPTH} levels.</li>
+ *     fails if the text expands to more than the text budget, nests translatable texts deeper than
+ *     {@link UntrustedContent#MAX_TRANSLATION_DEPTH} levels, or nests siblings and arguments deeper than
+ *     {@link UntrustedContent#MAX_TEXT_DEPTH} levels.</li>
  *     <li>{@link ItemStack}: {@link ItemStack#OPTIONAL_STREAM_CODEC}, so the empty stack is allowed. A serverbound
  *     stack is validated with {@link ItemStack#validatedStreamCodec}, its count must not be more than its maximum
- *     stack size, and its components must be valid. Its names, lore, book pages and inline trim descriptions, also
+ *     stack size, its components must be valid, and one decode reads at most
+ *     {@link UntrustedContent#MAX_STACKS} such stacks. Its names, lore, book pages and inline trim descriptions, also
  *     in the stacks that it holds, get the text rule.</li>
  *     <li>A record: its components in declaration order.</li>
  *     <li>{@link Optional}: a boolean, then the value if it is present.</li>

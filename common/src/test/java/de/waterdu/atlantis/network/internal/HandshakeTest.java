@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -176,6 +177,93 @@ class HandshakeTest {
         frames.close();
 
         assertThat(Handshake.advertised(frames)).isEmpty();
+    }
+
+    /**
+     * Checks that a client learns that an addon went off, once, that the addon is off for its player, that a player keeps
+     * the other addons, and that the client learns when the addon is on again.
+     */
+    @Test
+    void theClientLearnsThatAnAddonIsOffAndOnAgain() {
+        var player = UUID.randomUUID();
+        var frames = HandshakeTest.join(player);
+        var told = new ArrayList<Set<String>>();
+
+        Handshake.tellAddons(frames, access(), HandshakeTest.recorder(told));
+        assertThat(told).isEmpty();
+
+        Handshake.turnOff("points");
+        assertThat(Handshake.isEnabled(player, "points")).isFalse();
+        assertThat(Handshake.enabledAddons(player)).containsExactly("skills");
+        assertThat(Handshake.info(player).hasAddon("points")).isFalse();
+        assertThat(Handshake.advertised(frames)).contains("points");
+
+        Handshake.tellAddons(frames, access(), HandshakeTest.recorder(told));
+        Handshake.tellAddons(frames, access(), HandshakeTest.recorder(told));
+        assertThat(told).containsExactly(Set.of("points"));
+
+        Handshake.turnOn("points");
+        assertThat(Handshake.isEnabled(player, "points")).isTrue();
+
+        Handshake.tellAddons(frames, access(), HandshakeTest.recorder(told));
+        assertThat(told).containsExactly(Set.of("points"), Set.of());
+    }
+
+    /**
+     * Checks that a reload, which turns an addon off and on between two ticks, tells the client nothing, and neither does
+     * an addon that the client never got in a hello request.
+     */
+    @Test
+    void aReloadTellsTheClientNothing() {
+        var frames = HandshakeTest.join(UUID.randomUUID());
+        var told = new ArrayList<Set<String>>();
+
+        Handshake.turnOff("points");
+        Handshake.turnOn("points");
+        Handshake.turnOff("other");
+        Handshake.tellAddons(frames, access(), HandshakeTest.recorder(told));
+
+        assertThat(told).isEmpty();
+    }
+
+    /**
+     * Checks that a client whose hello request is older than the change learns it after the login, that a new hello
+     * request starts with every addon on, and that a client that cannot get frames yet learns it later.
+     */
+    @Test
+    void aClientThatJoinsAtTheChangeLearnsIt() {
+        var player = UUID.randomUUID();
+        var frames = HandshakeTest.join(player);
+        var told = new ArrayList<Set<String>>();
+        Handshake.turnOff("points");
+
+        Handshake.tellAddons(frames, access(), data -> false);
+        Handshake.tellAddons(frames, access(), HandshakeTest.recorder(told));
+        assertThat(told).containsExactly(Set.of("points"));
+
+        Handshake.advertise(frames, player, Set.of("points", "skills"));
+        Handshake.tellAddons(frames, access(), HandshakeTest.recorder(told));
+        assertThat(told).containsExactly(Set.of("points"), Set.of("points"));
+
+        Handshake.advertise(frames, player, Set.of("skills"));
+        Handshake.tellAddons(frames, access(), HandshakeTest.recorder(told));
+        assertThat(told).hasSize(2);
+    }
+
+    /**
+     * Checks that a list of addons that is not valid is a bad frame.
+     */
+    @Test
+    void malformedAddonsAreABadFrame() {
+        for (var body : List.<Consumer<RegistryFriendlyByteBuf>>of(
+                buffer -> buffer.writeVarInt(-1),
+                buffer -> buffer.writeVarInt(Hello.MAX_ADDONS + 1),
+                buffer -> buffer.writeVarInt(1),
+                buffer -> buffer.writeVarInt(1).writeUtf("Not Valid"),
+                buffer -> buffer.writeVarInt(1).writeUtf("points").writeByte(1)
+        )) {
+            assertThatThrownBy(() -> Hello.readIds(frame(FrameKind.ADDONS_OFF, write(body)))).isInstanceOf(BadFrameException.class);
+        }
     }
 
     /**
@@ -396,6 +484,35 @@ class HandshakeTest {
         assertThat(Hello.Reply.read(frame(FrameKind.HELLO, write(reply::write))).info().addons()).containsOnlyKeys("points");
         assertThat(Hello.Request.read(frame(FrameKind.HELLO_REQUEST, write(request::write))).addons()).containsOnlyKeys("points");
         assertThat(Hello.isValidVersion(Atlantis.VERSION)).isTrue();
+    }
+
+    /**
+     * Loads the addons {@code points} and {@code skills}, and logs a player in whose client has both.
+     *
+     * @param player the UUID of the player
+     * @return the frame state of the connection
+     */
+    private static ConnectionFrames join(UUID player) {
+        Trident.add(container("points", Points.class));
+        Trident.add(container("skills", Skill.class));
+        var frames = new ConnectionFrames(PacketFlow.SERVERBOUND);
+        Handshake.recordForTesting(frames, player, info(Network.PROTOCOL, AddonSchemas.current()));
+        return frames;
+    }
+
+    /**
+     * Makes a client that can get frames and records the addons that are off.
+     *
+     * @param told gets the addons of each frame
+     * @return the send to the client
+     */
+    private static Predicate<List<byte[]>> recorder(List<Set<String>> told) {
+        return data -> {
+            var frame = FrameReader.read(data.getFirst(), access(), new PartAssembler(PacketFlow.CLIENTBOUND));
+            assertThat(frame).isNotNull();
+            assertThat(frame.kind()).isEqualTo(FrameKind.ADDONS_OFF);
+            return told.add(Hello.readIds(frame));
+        };
     }
 
     /**

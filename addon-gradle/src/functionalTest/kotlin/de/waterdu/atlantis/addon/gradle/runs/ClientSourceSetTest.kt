@@ -277,7 +277,7 @@ class ClientSourceSetTest {
             |    public static Synced.Global<Integer> points;
             |
             |    static void declare() {
-            |        points = Synced.global("functional", "points", Integer.class, 0);
+            |        points = Synced.global("points", Integer.class, 0);
             |    }
             |}
             |""".trimMargin()
@@ -302,7 +302,7 @@ class ClientSourceSetTest {
             |    public static Synced.PerPlayer<Integer> points;
             |
             |    static void declare() {
-            |        points = Synced.perPlayer("functional", "points", Integer.class, 0);
+            |        points = Synced.perPlayer("points", Integer.class, 0);
             |    }
             |}
             |""".trimMargin()
@@ -328,7 +328,7 @@ class ClientSourceSetTest {
             |    lateinit var points: Synced.Global<Int>
             |
             |    fun declare() {
-            |        points = Synced.global("functional", "points", Int::class.javaObjectType, 0)
+            |        points = Synced.global("points", Int::class.javaObjectType, 0)
             |    }
             |}
             |""".trimMargin()
@@ -351,7 +351,7 @@ class ClientSourceSetTest {
             |
             |public final class ExampleClient {
             |    interface Declaration {
-            |        Synced.Global<Integer> declare(String addonId, String name, Class<Integer> type, Integer defaultValue);
+            |        Synced.Global<Integer> declare(String name, Class<Integer> type, Integer defaultValue);
             |    }
             |
             |    static final Declaration DECLARATION = Synced::global;

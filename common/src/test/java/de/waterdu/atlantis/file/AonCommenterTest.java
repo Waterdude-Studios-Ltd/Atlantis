@@ -54,6 +54,17 @@ class AonCommenterTest {
     }
 
     /**
+     * Checks that a line separator other than CR and LF stays in a string, because Gson does not escape U+0085.
+     */
+    @Test
+    void anotherLineSeparatorInAStringStays() {
+        var json = AonCommenter.uncomment(this.aon, "name: \"a\u0085b\"\r\nother: \"c\"\n", Small.class);
+
+        assertThat(JsonParser.parseString(json).getAsJsonObject().get("name").getAsString()).isEqualTo("a\u0085b");
+        assertThat(JsonParser.parseString(json).getAsJsonObject().get("other").getAsString()).isEqualTo("c");
+    }
+
+    /**
      * Checks that the teardown of the addon that owns a configuration type removes the type from the caches.
      */
     @Test

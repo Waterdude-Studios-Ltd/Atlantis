@@ -10,23 +10,29 @@ import de.waterdu.atlantis.mixin.network.MixinServerConfigurationPacketListenerI
 import de.waterdu.atlantis.network.ClientInfo;
 import de.waterdu.atlantis.network.Network;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.common.ClientboundPingPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerCommonPacketListenerImpl;
 import net.minecraft.server.network.ServerConfigurationPacketListenerImpl;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Duration;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
 /**
  * The handshake of the {@code atlantis:main} channel, and the {@link ClientInfo} of each player.
@@ -62,6 +68,13 @@ import java.util.concurrent.ThreadLocalRandom;
  * of such an addon that is off for the connection is not counted as a bad frame ({@link #advertised}), and the addons
  * of the latest request apart, so that an addon that the server loaded after that request stays off for the
  * connection, as it does on the client ({@link #enabledAddons(UUID)}).
+ *
+ * <h2>Addons that go off</h2>
+ * The teardown of an addon turns it off ({@link #turnOff(String)}), and its next setup turns it on again
+ * ({@link #turnOn(String)}). At the end of the tick, {@link #tick(MinecraftServer)} sends a {@link FrameKind#ADDONS_OFF}
+ * to each client whose latest hello request has an addon that went off or on. A reload does both in one step between two
+ * ticks, so its clients get nothing if it works. A client that joins while an addon is off gets the frame on its first
+ * tick, because its hello request can be older than the change.
  */
 public final class Handshake {
 
@@ -75,6 +88,8 @@ public final class Handshake {
 
     private static final Map<UUID, Entry> PLAYERS = new ConcurrentHashMap<>();
     private static final Set<Attempt> WAITING = ConcurrentHashMap.newKeySet();
+    private static final Set<String> OFF = ConcurrentHashMap.newKeySet();
+    private static final AtomicLong CHANGES = new AtomicLong();
 
     private static volatile long timeoutNanos = DEFAULT_TIMEOUT.toNanos();
 
@@ -99,9 +114,10 @@ public final class Handshake {
 
     /**
      * Gives the addons whose messages are on for a player: the client of the player has the protocol version of this
-     * server, and has each addon with the schema hash that the addon has on this server, and the latest hello request
-     * of the connection of the player advertised the addon. The client turns on only the addons of that request, so an
-     * addon that the server loaded after it stays off until the next handshake, at a rejoin or a reconfiguration.
+     * server, and has each addon with the schema hash that the addon has on this server, the addon is not off
+     * ({@link #turnOff(String)}), and the latest hello request of the connection of the player advertised it. The client
+     * turns on only the addons of that request, so an addon that the server loaded after it stays off until the next
+     * handshake, at a rejoin or a reconfiguration.
      *
      * @param player the UUID of the player
      * @return the IDs of the addons
@@ -114,6 +130,7 @@ public final class Handshake {
 
         var enabled = new HashSet<>(Handshake.enabledAddons(entry.info(), AddonSchemas.current()));
         enabled.retainAll(entry.owner().latest);
+        enabled.removeAll(OFF);
         return Set.copyOf(enabled);
     }
 
@@ -127,6 +144,68 @@ public final class Handshake {
     public static boolean isEnabled(UUID player, String addonId) {
         var entry = PLAYERS.get(player);
         return entry != null && entry.owner().latest.contains(addonId) && entry.info().hasAddon(addonId);
+    }
+
+    /**
+     * Turns the messages and synced values of an addon off for each client, until {@link #turnOn(String)}. The teardown
+     * of the addon calls it. The clients learn about it at the end of the tick if the addon is still off then.
+     *
+     * @param addonId the ID of the addon
+     */
+    public static void turnOff(String addonId) {
+        if (OFF.add(addonId)) {
+            CHANGES.incrementAndGet();
+        }
+    }
+
+    /**
+     * Turns the messages and synced values of an addon on again. The setup of the addon calls it before the code of the
+     * addon runs, so that a message of the setup goes out.
+     *
+     * @param addonId the ID of the addon
+     */
+    public static void turnOn(String addonId) {
+        if (OFF.remove(addonId)) {
+            CHANGES.incrementAndGet();
+        }
+    }
+
+    /**
+     * @param addonId the ID of an addon
+     * @return {@code true} if the addon was torn down and not set up again
+     */
+    public static boolean isOff(String addonId) {
+        return OFF.contains(addonId);
+    }
+
+    /**
+     * Tells the client of a connection which addons are off, if it does not know it yet.
+     *
+     * @param frames the frame state of the connection, or {@code null} if it has none
+     * @param access the registries of the connection
+     * @param send sends the data of frames to the client, and gives {@code true} if they were sent. If not, the next
+     *     call tries again.
+     */
+    static void tellAddons(@Nullable ConnectionFrames frames, RegistryAccess access, Predicate<List<byte[]>> send) {
+        var session = frames == null ? null : frames.attached(Session.class);
+        if (session != null) {
+            session.tellAddons(frames, access, send);
+        }
+    }
+
+    /**
+     * Tells the client of a player that an addon is on again, before the first message of the addon goes to it. Without
+     * this, the client would drop a message that the setup of the addon sends.
+     *
+     * @param listener the game listener of the player
+     * @param addonId the ID of the addon, which is on
+     */
+    static void beforeMessage(ServerGamePacketListenerImpl listener, String addonId) {
+        var frames = Frames.frames(listener);
+        var session = frames == null ? null : frames.attached(Session.class);
+        if (session != null && session.told.contains(addonId)) {
+            session.tellAddons(frames, listener.player.server.registryAccess(), data -> Frames.send(listener, data));
+        }
     }
 
     /**
@@ -186,11 +265,22 @@ public final class Handshake {
     /**
      * Finishes each handshake whose client did not answer its barrier ping or its hello request within the timeout
      * with {@link ClientInfo#NONE}, and forgets the handshakes of connections that closed. The clock of a handshake
-     * starts when the server sends the ping or the request. The server tick calls it.
+     * starts when the server sends the ping or the request. It also tells each client in the game which addons went off
+     * or on. The server tick calls it before it sends the synced values, so that a client knows that an addon is on
+     * before the values of the addon come.
      *
      * @param server the server that ticks
      */
     public static void tick(MinecraftServer server) {
+        if (CHANGES.get() != 0) {
+            for (var player : server.getPlayerList().getPlayers()) {
+                var listener = player.connection;
+                if (listener != null && !Frames.isSwitched(listener)) {
+                    Handshake.tellAddons(Frames.frames(listener), server.registryAccess(), data -> Frames.send(listener, data));
+                }
+            }
+        }
+
         if (WAITING.isEmpty()) {
             return;
         }
@@ -253,12 +343,15 @@ public final class Handshake {
     }
 
     /**
-     * Forgets the info of every player and every handshake, and sets the timeout back to {@link #DEFAULT_TIMEOUT}.
+     * Forgets the info of every player, every handshake and the addons that are off, and sets the timeout back to
+     * {@link #DEFAULT_TIMEOUT}.
      */
     @VisibleForTesting
     public static void resetForTesting() {
         PLAYERS.clear();
         WAITING.clear();
+        OFF.clear();
+        CHANGES.set(0);
         timeoutNanos = DEFAULT_TIMEOUT.toNanos();
     }
 
@@ -598,13 +691,16 @@ public final class Handshake {
 
     /**
      * The handshake state of one connection, an attachment of its {@link ConnectionFrames}. Its fields change on the
-     * server thread, except when a task starts.
+     * server thread, except when a task starts. The addons that are off can also change with a message that an addon
+     * sends on another thread, so their methods are synchronized.
      */
     static final class Session implements AutoCloseable {
 
         private final UUID player;
         private final Set<String> advertised = ConcurrentHashMap.newKeySet();
         private volatile Set<String> latest = Set.of();
+        private volatile Set<String> told = Set.of();
+        private long seen;
         private volatile @Nullable Attempt attempt;
         private volatile @Nullable ClientInfo result;
 
@@ -619,13 +715,44 @@ public final class Handshake {
 
         /**
          * Records the addons of a hello request: they join the addons that every request of the connection advertised,
-         * and they replace the addons of the latest request.
+         * and they replace the addons of the latest request. The client turns each of them on when it reads the request,
+         * so it knows of none that is off.
          *
          * @param addons the IDs of the addons in the request
          */
-        void advertise(Collection<String> addons) {
+        synchronized void advertise(Collection<String> addons) {
             this.advertised.addAll(addons);
             this.latest = Set.copyOf(addons);
+            this.told = Set.of();
+            this.seen = 0;
+        }
+
+        /**
+         * Sends the addons of the latest request that are off, if the client does not know them yet, and then marks that
+         * the synced values go to the client again ({@link SyncedValues#onAddonsChanged(ConnectionFrames, Set)}).
+         *
+         * @param frames the frame state of the connection
+         * @param access the registries of the connection
+         * @param send sends the data of frames to the client, and gives {@code true} if they were sent
+         */
+        synchronized void tellAddons(ConnectionFrames frames, RegistryAccess access, Predicate<List<byte[]>> send) {
+            var changes = CHANGES.get();
+            if (this.seen == changes) {
+                return;
+            }
+
+            var off = this.latest.stream().filter(OFF::contains).collect(Collectors.toUnmodifiableSet());
+            if (!off.equals(this.told)) {
+                var data = FrameWriter.write(FrameKind.ADDONS_OFF, buffer -> Hello.writeIds(buffer, off), access, PacketFlow.CLIENTBOUND);
+                if (!send.test(data)) {
+                    return;
+                }
+
+                this.told = off;
+                SyncedValues.onAddonsChanged(frames, off);
+            }
+
+            this.seen = changes;
         }
 
         /**
