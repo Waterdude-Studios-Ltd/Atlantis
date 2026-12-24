@@ -3,7 +3,7 @@ package de.waterdu.atlantis.gametest.network;
 import com.mojang.brigadier.CommandDispatcher;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
-import de.waterdu.atlantis.network.internal.AtlantisFrame;
+import de.waterdu.atlantis.network.internal.frame.AtlantisFrame;
 import de.waterdu.atlantis.trident.AddonContainer;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.util.server.CommandRegistry;

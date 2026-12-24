@@ -9,7 +9,7 @@ import de.waterdu.atlantis.file.AtlantisConfigProxy;
 import de.waterdu.atlantis.file.ConfigFixtures.SamplePlayerData;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
 import de.waterdu.atlantis.network.internal.AddonSchemas;
-import de.waterdu.atlantis.network.internal.Handshake;
+import de.waterdu.atlantis.network.internal.handshake.Handshake;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.LogCapture;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;

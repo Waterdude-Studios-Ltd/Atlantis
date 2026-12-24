@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.network.internal;
 
+import de.waterdu.atlantis.network.internal.frame.ConnectionFrames;
 import net.minecraft.core.RegistryAccess;
 import org.jspecify.annotations.Nullable;
 

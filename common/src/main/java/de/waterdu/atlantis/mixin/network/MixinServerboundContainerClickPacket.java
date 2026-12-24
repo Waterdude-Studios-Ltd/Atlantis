@@ -1,6 +1,6 @@
 package de.waterdu.atlantis.mixin.network;
 
-import de.waterdu.atlantis.network.internal.ItemPackets;
+import de.waterdu.atlantis.network.internal.decode.ItemPackets;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.game.ServerboundContainerClickPacket;

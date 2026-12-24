@@ -6,6 +6,15 @@ import de.waterdu.atlantis.AtlantisLogger.Severity;
 import de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.network.Synced;
+import de.waterdu.atlantis.network.internal.frame.AtlantisFrame;
+import de.waterdu.atlantis.network.internal.frame.BadFrameException;
+import de.waterdu.atlantis.network.internal.frame.ConnectionFrames;
+import de.waterdu.atlantis.network.internal.frame.FrameKind;
+import de.waterdu.atlantis.network.internal.frame.FrameReader;
+import de.waterdu.atlantis.network.internal.frame.FrameWriter;
+import de.waterdu.atlantis.network.internal.frame.Frames;
+import de.waterdu.atlantis.network.internal.frame.HandlerFaults;
+import de.waterdu.atlantis.network.internal.handshake.Handshake;
 import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.trident.AddonReloader;
 import de.waterdu.atlantis.trident.Trident;
@@ -447,7 +456,7 @@ public final class SyncedValues {
      * @param frames the frame state of the connection
      * @param off the IDs of the addons that are off
      */
-    static void onAddonsChanged(ConnectionFrames frames, Set<String> off) {
+    public static void onAddonsChanged(ConnectionFrames frames, Set<String> off) {
         var session = frames.attached(Session.class);
         if (session == null) {
             return;

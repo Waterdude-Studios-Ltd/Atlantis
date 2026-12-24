@@ -2,7 +2,7 @@ package de.waterdu.joincheck;
 
 import de.waterdu.atlantis.network.Network;
 import de.waterdu.atlantis.network.Synced;
-import de.waterdu.atlantis.network.internal.FrameConnection;
+import de.waterdu.atlantis.network.internal.frame.FrameConnection;
 import de.waterdu.atlantis.trident.AddonContext;
 import de.waterdu.atlantis.trident.TridentLogger;
 import de.waterdu.joincheck.network.JoinDone;

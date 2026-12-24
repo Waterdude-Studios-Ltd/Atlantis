@@ -1,7 +1,7 @@
 package de.waterdu.atlantis.network;
 
-import de.waterdu.atlantis.network.internal.ConnectionFrames;
-import de.waterdu.atlantis.network.internal.FrameConnection;
+import de.waterdu.atlantis.network.internal.frame.ConnectionFrames;
+import de.waterdu.atlantis.network.internal.frame.FrameConnection;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.minecraft.network.Connection;
 

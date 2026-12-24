@@ -1,6 +1,6 @@
 package de.waterdu.atlantis.mixin.item;
 
-import de.waterdu.atlantis.network.internal.ItemPackets;
+import de.waterdu.atlantis.network.internal.decode.ItemPackets;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.PlayerHeadItem;
 import org.spongepowered.asm.mixin.Mixin;

@@ -3,6 +3,7 @@ package de.waterdu.atlantis.network.internal;
 import com.google.common.annotations.VisibleForTesting;
 import de.waterdu.atlantis.network.AddonRequestException;
 import de.waterdu.atlantis.network.AddonRequestException.Reason;
+import de.waterdu.atlantis.network.internal.frame.ConnectionFrames;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Duration;

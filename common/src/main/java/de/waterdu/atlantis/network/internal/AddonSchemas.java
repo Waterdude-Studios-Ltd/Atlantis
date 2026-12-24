@@ -3,6 +3,7 @@ package de.waterdu.atlantis.network.internal;
 import com.google.common.annotations.VisibleForTesting;
 import de.waterdu.atlantis.AtlantisLogger.Severity;
 import de.waterdu.atlantis.network.AddonMessage;
+import de.waterdu.atlantis.network.internal.handshake.Hello;
 import de.waterdu.atlantis.trident.AddonContainer;
 import de.waterdu.atlantis.trident.AddonSource;
 import de.waterdu.atlantis.trident.Trident;

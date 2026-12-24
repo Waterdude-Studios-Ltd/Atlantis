@@ -3,7 +3,7 @@ package de.waterdu.atlantis.client;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.client.network.ClientChannel;
 import de.waterdu.atlantis.client.network.ClientNetwork;
-import de.waterdu.atlantis.network.internal.AtlantisFrame;
+import de.waterdu.atlantis.network.internal.frame.AtlantisFrame;
 import net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.PacketListener;

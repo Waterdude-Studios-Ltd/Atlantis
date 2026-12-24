@@ -1,6 +1,7 @@
 package de.waterdu.atlantis.network.internal;
 
 import de.waterdu.atlantis.network.Synced;
+import de.waterdu.atlantis.network.internal.handshake.Hello;
 import de.waterdu.atlantis.test.AddonClasses;
 import example.synced.JavaDeclarations;
 import example.synced.JavaRefusals;
@@ -25,7 +26,6 @@ import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.analysis.Analyzer;
 
-import javax.tools.ToolProvider;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.net.URISyntaxException;
@@ -35,6 +35,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.TreeSet;
+import javax.tools.ToolProvider;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;

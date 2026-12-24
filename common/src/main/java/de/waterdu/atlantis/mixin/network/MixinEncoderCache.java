@@ -2,7 +2,7 @@ package de.waterdu.atlantis.mixin.network;
 
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.mojang.serialization.Codec;
-import de.waterdu.atlantis.network.internal.EncoderCacheBypass;
+import de.waterdu.atlantis.network.internal.decode.EncoderCacheBypass;
 import net.minecraft.util.EncoderCache;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;

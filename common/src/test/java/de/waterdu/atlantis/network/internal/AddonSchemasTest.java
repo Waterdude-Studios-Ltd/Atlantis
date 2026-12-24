@@ -1,13 +1,14 @@
 package de.waterdu.atlantis.network.internal;
 
-import de.waterdu.atlantis.network.MessageId;
-import de.waterdu.atlantis.network.Synced;
 import de.waterdu.atlantis.network.AddonMessage;
 import de.waterdu.atlantis.network.AddonRequest;
+import de.waterdu.atlantis.network.MessageId;
+import de.waterdu.atlantis.network.Synced;
+import de.waterdu.atlantis.network.internal.handshake.Hello;
+import de.waterdu.atlantis.test.AddonClasses;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.LogCapture;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
-import de.waterdu.atlantis.test.AddonClasses;
 import de.waterdu.atlantis.trident.AddonContainer;
 import de.waterdu.atlantis.trident.AddonMetadata;
 import de.waterdu.atlantis.trident.AddonSource;

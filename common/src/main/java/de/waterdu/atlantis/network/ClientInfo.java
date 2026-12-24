@@ -1,7 +1,7 @@
 package de.waterdu.atlantis.network;
 
 import de.waterdu.atlantis.network.internal.AddonSchemas;
-import de.waterdu.atlantis.network.internal.Handshake;
+import de.waterdu.atlantis.network.internal.handshake.Handshake;
 
 import java.util.Map;
 import java.util.Objects;

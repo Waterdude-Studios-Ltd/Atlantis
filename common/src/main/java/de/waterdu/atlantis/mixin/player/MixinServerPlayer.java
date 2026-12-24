@@ -3,7 +3,7 @@ package de.waterdu.atlantis.mixin.player;
 import com.mojang.authlib.GameProfile;
 import de.waterdu.atlantis.file.AtlantisData;
 import de.waterdu.atlantis.network.ClientInfo;
-import de.waterdu.atlantis.network.internal.Handshake;
+import de.waterdu.atlantis.network.internal.handshake.Handshake;
 import de.waterdu.atlantis.occasion.OccasionManager;
 import de.waterdu.atlantis.occasion.OccasionMark;
 import de.waterdu.atlantis.occasion.OccasionMarkHolder;

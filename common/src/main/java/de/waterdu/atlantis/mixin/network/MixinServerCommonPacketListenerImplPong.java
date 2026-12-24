@@ -1,7 +1,7 @@
 package de.waterdu.atlantis.mixin.network;
 
 import de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes;
-import de.waterdu.atlantis.network.internal.Handshake;
+import de.waterdu.atlantis.network.internal.handshake.Handshake;
 import de.waterdu.atlantis.ui.internal.CreativeSlotGuard;
 import net.minecraft.network.protocol.common.ServerboundPongPacket;
 import net.minecraft.server.network.ServerCommonPacketListenerImpl;

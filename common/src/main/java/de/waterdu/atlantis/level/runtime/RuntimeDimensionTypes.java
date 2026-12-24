@@ -10,7 +10,7 @@ import de.waterdu.atlantis.mixin.registry.MixinMappedRegistry;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.level.DimensionTypeReconfigureEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
-import de.waterdu.atlantis.network.internal.Handshake;
+import de.waterdu.atlantis.network.internal.handshake.Handshake;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import de.waterdu.atlantis.util.text.TextUtils;

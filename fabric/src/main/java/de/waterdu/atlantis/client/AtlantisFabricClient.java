@@ -2,8 +2,8 @@ package de.waterdu.atlantis.client;
 
 import de.waterdu.atlantis.client.network.ClientChannel;
 import de.waterdu.atlantis.client.network.ClientNetwork;
-import de.waterdu.atlantis.network.internal.AtlantisFrame;
-import de.waterdu.atlantis.network.internal.Frames;
+import de.waterdu.atlantis.network.internal.frame.AtlantisFrame;
+import de.waterdu.atlantis.network.internal.frame.Frames;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationNetworking;

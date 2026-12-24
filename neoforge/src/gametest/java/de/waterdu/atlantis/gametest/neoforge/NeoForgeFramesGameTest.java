@@ -8,9 +8,9 @@ import de.waterdu.atlantis.mixin.network.MixinServerCommonPacketListenerImpl;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
-import de.waterdu.atlantis.network.internal.AtlantisFrame;
-import de.waterdu.atlantis.network.internal.FrameKind;
-import de.waterdu.atlantis.network.internal.Frames;
+import de.waterdu.atlantis.network.internal.frame.AtlantisFrame;
+import de.waterdu.atlantis.network.internal.frame.FrameKind;
+import de.waterdu.atlantis.network.internal.frame.Frames;
 import de.waterdu.atlantis.trident.AddonOwnership;
 import io.netty.buffer.Unpooled;
 import net.minecraft.core.registries.Registries;
@@ -83,8 +83,8 @@ public final class NeoForgeFramesGameTest {
     @AtlantisGameTest
     public static void theOpsOfAClientStackGiveTheirRegistries(GameTestHelper helper) throws ReflectiveOperationException {
         var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), helper.getLevel().registryAccess());
-        var limit = Class.forName("de.waterdu.atlantis.network.internal.UntrustedOps").getDeclaredMethod("limit", RegistryFriendlyByteBuf.class, Class.forName("de.waterdu.atlantis.network.internal.DecodeWork"));
-        var work = Class.forName("de.waterdu.atlantis.network.internal.DecodeWork").getDeclaredMethod("unlimited", int.class);
+        var limit = Class.forName("de.waterdu.atlantis.network.internal.decode.UntrustedOps").getDeclaredMethod("limit", RegistryFriendlyByteBuf.class, Class.forName("de.waterdu.atlantis.network.internal.decode.DecodeWork"));
+        var work = Class.forName("de.waterdu.atlantis.network.internal.decode.DecodeWork").getDeclaredMethod("unlimited", int.class);
         limit.setAccessible(true);
         work.setAccessible(true);
         var limited = (RegistryFriendlyByteBuf) limit.invoke(null, buffer, work.invoke(null, 0));

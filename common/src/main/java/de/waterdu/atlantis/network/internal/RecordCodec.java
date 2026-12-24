@@ -4,6 +4,10 @@ import com.google.common.base.Throwables;
 import com.google.common.util.concurrent.ExecutionError;
 import com.google.common.util.concurrent.UncheckedExecutionException;
 import de.waterdu.atlantis.AtlantisLogger;
+import de.waterdu.atlantis.network.internal.decode.DecodeWork;
+import de.waterdu.atlantis.network.internal.decode.OverworkException;
+import de.waterdu.atlantis.network.internal.decode.UntrustedContent;
+import de.waterdu.atlantis.network.internal.decode.WorkRate;
 import de.waterdu.atlantis.trident.AddonContext;
 import de.waterdu.atlantis.util.text.Text;
 import io.netty.handler.codec.DecoderException;
@@ -271,7 +275,7 @@ public final class RecordCodec<T> {
      * @throws OverworkException if the player has too little time left, or the decode takes too long
      * @throws DecoderException if the bytes do not hold a valid value
      */
-    T decode(RegistryFriendlyByteBuf buffer, WorkRate rate, long nowNanos) {
+    public T decode(RegistryFriendlyByteBuf buffer, WorkRate rate, long nowNanos) {
         return rate.run(buffer.readableBytes(), nowNanos, work -> this.decode(buffer, work));
     }
 
@@ -343,7 +347,7 @@ public final class RecordCodec<T> {
      * @param what the name of the value that the decode read
      * @param error the stack overflow
      */
-    static void logOverflow(String what, StackOverflowError error) {
+    public static void logOverflow(String what, StackOverflowError error) {
         if (!AtlantisLogger.isEnabled(AtlantisLogger.Severity.DEBUG)) {
             return;
         }
