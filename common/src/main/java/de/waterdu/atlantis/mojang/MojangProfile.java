@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.comm;
+package de.waterdu.atlantis.mojang;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;

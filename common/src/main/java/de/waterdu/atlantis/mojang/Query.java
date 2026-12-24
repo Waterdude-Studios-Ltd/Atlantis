@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.comm;
+package de.waterdu.atlantis.mojang;
 
 import de.waterdu.atlantis.AtlantisLogger;
 
