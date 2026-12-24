@@ -133,7 +133,7 @@ public class Settings implements Configuration {
     @AonComment({"Whether warnings are sent to console if player login/logout callbacks are missing.", "Default: true"})
     private boolean warnForMissingCallbacks = true;
 
-    @AonComment({"Whether Atlantis will create an example Atlantis level.", "Default: false"})
+    @AonComment({"Whether Atlantis will create an example Atlantis level at a start without any level in levels.json.", "Default: false"})
     private boolean createDefaultAtlantisLevel = false;
 
     @AonComment({"Whether mods, addons and admins can create levels while the server runs.", "Default: true"})
@@ -869,7 +869,7 @@ public class Settings implements Configuration {
     }
 
     /**
-     * Sets if Atlantis creates an example Atlantis level.
+     * Sets if Atlantis creates an example Atlantis level at a start without any level in {@code levels.json}.
      *
      * @param createDefaultAtlantisLevel {@code true} to create the example level
      */
@@ -878,7 +878,7 @@ public class Settings implements Configuration {
     }
 
     /**
-     * @return {@code true} if Atlantis creates an example Atlantis level
+     * @return {@code true} if Atlantis creates an example Atlantis level at a start without any level in {@code levels.json}
      */
     public boolean isCreateDefaultAtlantisLevel() {
         return this.createDefaultAtlantisLevel;

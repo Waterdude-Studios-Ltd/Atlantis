@@ -335,8 +335,9 @@ load, so the command also accepts a level of such a mod. Trust only a level that
 or an experimental feature also causes the warning, it stays.
 
 To keep a world closed while an addon that makes its levels is missing or failed, see "Worlds and incomplete addons" in
-the [hotswapping guide](TRIDENT_HOTSWAPPING.md#worlds-and-incomplete-addons). If `atlantis.aon` cannot be parsed, that
-check runs only if the text of the file turns it on.
+the [hotswapping guide](TRIDENT_HOTSWAPPING.md#worlds-and-incomplete-addons). If `atlantis.aon` cannot be read, that
+check does not run, and the world opens with one error in the log. The system property
+`atlantis.trident.requireAllAddons` needs no file.
 
 ## 13. Settings
 

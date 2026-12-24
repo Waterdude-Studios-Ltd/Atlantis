@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -31,6 +32,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class AtlantisData {
 
+    private static final long READ_WARNING_MILLIS = 30_000L;
     private static final AtomicBoolean REGISTERED = new AtomicBoolean(false);
     private static volatile Map<Class<? extends Page>, Decorations> mappedDecorations = Map.of();
 
@@ -39,40 +41,17 @@ public final class AtlantisData {
     }
 
     /**
-     * Registers the configs of Atlantis and loads the fonts. Runs only once. When the configs are ready, sets the
-     * thread pool size, schedules the async autosave and the leaderboard recalculation, and maps the decorations.
-     * The decorations are mapped again after each read of the {@link Decorations} config.
+     * Registers the configs of Atlantis and loads the fonts. Runs only once. When the configs are ready, maps the
+     * decorations. When the settings are read, sets the thread pool size and schedules the async autosave and the leaderboard
+     * recalculation. The decorations are mapped again after each read of the {@link Decorations} config.
      */
     public static void register() {
         if (!AtlantisData.REGISTERED.get()) {
             AtlantisData.listenForDecorationReads();
             AtlantisConfigFinder.init(false);
 
-            Atlantis.CONFIG.enqueue(() -> {
-                var settings = Settings.get();
-                var threads = settings.getThreads();
-                if (threads <= 0) {
-                    threads = AtlantisData.automaticThreadCount(AtlantisCommand.countAtlantisMods());
-                    AtlantisLogger.info("Automatically creating {} threads", threads);
-                } else {
-                    AtlantisLogger.info("Creating {} threads", threads);
-                }
-
-                Atlantis.THREAD_POOL.setSize(threads);
-
-                if (settings.isUseAsyncAutosaver()) {
-                    var delay = settings.getAsyncSaveDelaySeconds();
-                    Atlantis.THREAD_POOL.scheduleAtFixedRate(AtlantisConfig::asyncSave, delay, delay, TimeUnit.SECONDS);
-                }
-
-                if (settings.getLeaderboardRecalculateGapSeconds() > 0) {
-                    var delay = settings.getLeaderboardRecalculateGapSeconds();
-                    var multithreaded = settings.isLeaderboardMultithreadedRecalculate();
-                    Atlantis.THREAD_POOL.scheduleAtFixedRate(() -> Leaderboard.recalculateAll(multithreaded), delay, delay, TimeUnit.SECONDS);
-                }
-
-                AtlantisData.mapDecorations();
-            });
+            Atlantis.CONFIG.enqueue(AtlantisData::mapDecorations);
+            AtlantisData.applySettingsWhenRead(READ_WARNING_MILLIS);
 
             try {
                 FontUtils.init();
@@ -81,6 +60,56 @@ public final class AtlantisData {
             }
 
             AtlantisData.REGISTERED.set(true);
+        }
+    }
+
+    /**
+     * Applies the settings after their newest read ended. Before that, {@link Settings#get()} gives the defaults, also when the
+     * configs are ready. Nothing waits for it. If the read fails, the defaults apply. If it does not end in time, one warning
+     * says so, and the settings still apply when it ends.
+     *
+     * @param warningMillis the milliseconds until the warning
+     */
+    @VisibleForTesting
+    static void applySettingsWhenRead(long warningMillis) {
+        var config = AtlantisConfig.find(Atlantis.ID, Settings.class);
+        var read = config == null ? CompletableFuture.completedFuture(false) : config.lastRead();
+        read.handle((result, error) -> Settings.get()).thenAccept(AtlantisData::apply).exceptionally(error -> {
+            AtlantisLogger.error("Failed to apply the settings of Atlantis", error);
+            return null;
+        });
+        read.copy().orTimeout(warningMillis, TimeUnit.MILLISECONDS).whenComplete((result, error) -> {
+            if (error instanceof TimeoutException) {
+                AtlantisLogger.warn("The read of atlantis.aon did not end in {} seconds, so its thread count, autosave and leaderboard settings have not applied yet", TimeUnit.MILLISECONDS.toSeconds(warningMillis));
+            }
+        });
+    }
+
+    /**
+     * Sets the size of the thread pool, and schedules the async autosave and the leaderboard recalculation.
+     *
+     * @param settings the settings
+     */
+    private static void apply(Settings settings) {
+        var threads = settings.getThreads();
+        if (threads <= 0) {
+            threads = AtlantisData.automaticThreadCount(AtlantisCommand.countAtlantisMods());
+            AtlantisLogger.info("Automatically creating {} threads", threads);
+        } else {
+            AtlantisLogger.info("Creating {} threads", threads);
+        }
+
+        Atlantis.THREAD_POOL.setSize(threads);
+
+        if (settings.isUseAsyncAutosaver()) {
+            var delay = settings.getAsyncSaveDelaySeconds();
+            Atlantis.THREAD_POOL.scheduleAtFixedRate(AtlantisConfig::asyncSave, delay, delay, TimeUnit.SECONDS);
+        }
+
+        if (settings.getLeaderboardRecalculateGapSeconds() > 0) {
+            var delay = settings.getLeaderboardRecalculateGapSeconds();
+            var multithreaded = settings.isLeaderboardMultithreadedRecalculate();
+            Atlantis.THREAD_POOL.scheduleAtFixedRate(() -> Leaderboard.recalculateAll(multithreaded), delay, delay, TimeUnit.SECONDS);
         }
     }
 

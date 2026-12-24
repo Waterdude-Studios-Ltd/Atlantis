@@ -8,7 +8,10 @@ import net.minecraft.server.level.ServerPlayer;
 
 /**
  * Holds the data of {@link UEvent#POKEMON_FRIENDSHIP_CHANGE}, which fires when the friendship of a Pokémon changes.
- * On Cobblemon, it fires only for a Pokémon in a store or in the world, not for one that is only read or copied.
+ * It fires only for a Pokémon in a storage or in the world, not for one that is only made, read or copied. On both
+ * mods, a copy that fights in place of a Pokémon also counts, in a battle with cloned teams. On Pixelmon, a change in a battle
+ * fires it at the end of the turn or of the battle, but a faint fires it at once, and the end of the turn can fire it again with
+ * the old value. The value that a capture sets fires nothing there: use {@link UEvent#POKEMON_CAPTURE_SUCCESS}.
  */
 public class FriendshipEventPayload extends PokemonEventPayload {
 

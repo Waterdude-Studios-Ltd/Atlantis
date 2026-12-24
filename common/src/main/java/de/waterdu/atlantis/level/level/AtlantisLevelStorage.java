@@ -2,6 +2,7 @@ package de.waterdu.atlantis.level.level;
 
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.Settings;
+import de.waterdu.atlantis.file.AtlantisConfigFinder;
 import de.waterdu.atlantis.file.auto.FileBackedObject;
 import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.permission.Permissions;
@@ -10,6 +11,7 @@ import de.waterdu.atlantis.util.text.Tags;
 import de.waterdu.atlantis.util.text.Text;
 
 import org.jspecify.annotations.Nullable;
+
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -17,9 +19,10 @@ import java.util.Optional;
 /**
  * Stores the Atlantis levels in {@code levels.json}, by their full level id.
  */
-@FileBackedObject(mod = Atlantis.ID, path = "levels.json")
+@FileBackedObject(mod = Atlantis.ID, path = AtlantisLevelStorage.FILE_NAME)
 public final class AtlantisLevelStorage implements Configuration {
 
+    static final String FILE_NAME = "levels.json";
     private static final Text.Immutable WARNING_MESSAGE = Text.Immutable.of(Tags.DARK_RED + "Please restart the server to enable your new Atlantis level!");
 
     private Map<String, AtlantisLevel> levels = new HashMap<>();
@@ -32,17 +35,28 @@ public final class AtlantisLevelStorage implements Configuration {
     }
 
     /**
-     * Adds the superflat level {@code atlantis:example} if the settings enable the default level and the storage is
-     * empty.
+     * Writes {@code levels.json} with the superflat level {@code atlantis:example} if the settings turn it on and the file is
+     * missing or holds no level. A file with a level, or one that cannot be read, stays as it is. It runs before any config
+     * registers, because a registration starts reads that nobody waits for: the settings then give their defaults for a
+     * moment, and an old read can replace new levels.
      */
-    public void addDefaults() {
-        if (Settings.get().isCreateDefaultAtlantisLevel() && this.levels.isEmpty()) {
-            this.addLevel(AtlantisLevel.builder("atlantis", "example")
-                    .chunkGenerator(AtlantisLevelRegistry.SUPERFLAT_CHUNK_GENERATOR)
-                    .dimensionType(AtlantisLevelRegistry.UNIQUE_OVERWORLD_DIMENSION_TYPE)
-                    .build()
-            );
+    private static void writeDefaults() {
+        var settings = AtlantisConfigFinder.readAlone(Settings.class);
+        if (settings == null || !settings.isCreateDefaultAtlantisLevel()) {
+            return;
         }
+
+        var storage = AtlantisConfigFinder.readAlone(AtlantisLevelStorage.class);
+        if (storage == null || !storage.levels.isEmpty()) {
+            return;
+        }
+
+        var example = AtlantisLevel.builder("atlantis", "example")
+                .chunkGenerator(AtlantisLevelRegistry.SUPERFLAT_CHUNK_GENERATOR)
+                .dimensionType(AtlantisLevelRegistry.UNIQUE_OVERWORLD_DIMENSION_TYPE)
+                .build(false);
+        storage.levels.put(example.id(), example);
+        AtlantisConfigFinder.writeAlone(storage);
     }
 
     /**
@@ -78,12 +92,13 @@ public final class AtlantisLevelStorage implements Configuration {
     }
 
     /**
-     * Before the configs are ready, this loads the file immediately.
+     * Before the configs are ready, this makes the file with the example level if the settings ask for it, and loads the file
+     * immediately.
      */
     public static AtlantisLevelStorage instance() {
         if (!Atlantis.CONFIG.internal().ready()) {
-            Atlantis.CONFIG.forcedImmediate(Settings.class, FileBackedObject.class, ___ -> {});
-            return Atlantis.CONFIG.forcedImmediate(AtlantisLevelStorage.class, FileBackedObject.class, AtlantisLevelStorage::addDefaults);
+            AtlantisLevelStorage.writeDefaults();
+            return Atlantis.CONFIG.forcedImmediate(AtlantisLevelStorage.class, FileBackedObject.class, ___ -> {});
         }
         return Atlantis.CONFIG.get(AtlantisLevelStorage.class);
     }

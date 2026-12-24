@@ -14,6 +14,7 @@ import de.waterdu.atlantis.file.storage.Flatfile;
 import de.waterdu.atlantis.file.storage.Storage;
 import de.waterdu.atlantis.file.storage.Unavailable;
 import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.trident.TridentLogger;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
@@ -63,6 +64,7 @@ public final class AtlantisConfigFinder {
     private static final Map<String, Set<Class<?>>> ADDON_CLASSES = new ConcurrentHashMap<>();
     private static final AtomicBoolean FOUND = new AtomicBoolean(false);
     private static final long SAVE_TIMEOUT_SECONDS = 10L;
+    private static final long ALONE_TIMEOUT_SECONDS = 10L;
 
     private AtlantisConfigFinder() {
         ExceptionUtils.throwCannotInstantiateClassException();
@@ -311,6 +313,67 @@ public final class AtlantisConfigFinder {
                 return null;
             }
         }
+    }
+
+    /**
+     * Reads the file of a configuration class and waits for it, without a registration of the class and without config events.
+     * Use it for a value that is necessary before the configs register. It uses the path of the annotation, also if a listener of
+     * {@link UEvent#REGISTER_CONFIG} changes the path of the registered config.
+     *
+     * @param clazz the configuration class, with a {@link FileBackedObject} annotation. It is no data class.
+     * @param <T> the configuration type
+     * @return the configuration, with its defaults if the file is empty or missing, or {@code null} if the file cannot be read
+     */
+    @ApiStatus.Internal
+    public static <T extends Configuration> @Nullable T readAlone(Class<T> clazz) {
+        try {
+            var config = AtlantisConfigFinder.alone(clazz.getConstructor().newInstance());
+            config.storage().read(config, true).get(ALONE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            return config.hasReadFailures() ? null : config.get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (Exception e) {
+            AtlantisLogger.error("Failed to read {} before the configs register: {}", clazz.getSimpleName(), e.toString());
+            return null;
+        }
+    }
+
+    /**
+     * Writes the file of a configuration and waits for it, without a registration of its class and without config events.
+     *
+     * @param configuration the configuration, whose class has a {@link FileBackedObject} annotation. It is no data.
+     * @param <T> the configuration type
+     */
+    @ApiStatus.Internal
+    public static <T extends Configuration> void writeAlone(T configuration) {
+        try {
+            var config = AtlantisConfigFinder.alone(configuration);
+            config.storage().write(config).get(ALONE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception e) {
+            AtlantisLogger.error("Failed to write {} before the configs register: {}", configuration.getClass().getSimpleName(), e.toString());
+        }
+    }
+
+    /**
+     * Creates a config with a {@link Flatfile} storage that is not registered.
+     *
+     * @param configuration the configuration
+     * @param <T> the configuration type
+     * @return the config
+     * @throws Exception if the storage cannot be set up
+     */
+    @SuppressWarnings("unchecked")
+    private static <T extends Configuration> Config<T> alone(T configuration) throws Exception {
+        var clazz = (Class<T>) configuration.getClass();
+        var properties = new FileProperties(clazz.getAnnotation(FileBackedObject.class));
+        var parent = AtlantisConfig.of(properties.mod());
+        var config = new Config<>(parent, properties.mod(), clazz.getCanonicalName(), parent.gson(), configuration, clazz, new Flatfile(), properties.force(), properties.aon(), properties.order());
+        config.init(properties.path());
+
+        return config;
     }
 
     /**

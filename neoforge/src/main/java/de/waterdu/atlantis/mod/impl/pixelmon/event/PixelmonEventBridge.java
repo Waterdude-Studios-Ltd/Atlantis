@@ -64,6 +64,7 @@ import de.waterdu.atlantis.mod.wrapper.pokemon.battle.UBattleResult;
 import de.waterdu.atlantis.util.config.Key;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import de.waterdu.atlantis.util.server.ServerUtils;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
@@ -96,8 +97,9 @@ public final class PixelmonEventBridge {
      * Pixelmon posts {@code MegaEvolutionEvent.Post} up to two more times for it, and also for each other change of the
      * form with an animation, such as a nectar.
      * <p>
-     * The friendship and faint events do not fire on the client thread: Pixelmon's Pokémon editor screen changes copies of
-     * the Pokémon there, and the server fires the events when it applies the changes.
+     * The faint event does not fire on the client thread. On another thread than the server thread, it fires only for a Pokémon
+     * that a party or a PC holds, see {@link #isReal(Pokemon)}. The friendship event fires only for a new value of a Pokémon that
+     * a storage holds or that is out, see {@link #exists(Pokemon)}.
      *
      * @param bus the Pixelmon event bus
      */
@@ -183,14 +185,14 @@ public final class PixelmonEventBridge {
             }
         });
         bus.addListener(FriendshipChangedEvent.class, event -> {
-            if (!ClientThread.isCurrent()) {
+            if (event.getPreviousFriendshipAmount() != event.getActualNextFriendshipAmount() && PixelmonEventBridge.exists(event.getPokemon())) {
                 emit(UEvent.POKEMON_FRIENDSHIP_CHANGE, new FriendshipEventPayload(
                         event, event.getPokemon().getOwnerPlayer(), pokemon(event.getPokemon()), event.getPreviousFriendshipAmount(), event.getActualNextFriendshipAmount()
                 ));
             }
         });
         bus.addListener(PixelmonFaintEvent.Post.class, event -> {
-            if (!ClientThread.isCurrent()) {
+            if (PixelmonEventBridge.isReal(event.getPokemon())) {
                 emit(UEvent.POKEMON_FAINT, new FaintEventPayload(event, event.getPlayer(), pokemon(event.getPokemon())));
             }
         });
@@ -279,6 +281,59 @@ public final class PixelmonEventBridge {
                 emit(UEvent.POKEMON_HELD_ITEM_POST, payload);
             }
         });
+    }
+
+    /**
+     * Checks if a faint of a Pokémon is one for listeners, which expect the server thread. Pixelmon posts its events also in two
+     * other cases. The Pokémon editor screen changes copies on the client thread, and
+     * the server fires the events when it applies the changes. The world generation makes wild Pokémon for new structures on
+     * its own threads, and sets their values before they are in the world. A Pokémon in a party or a PC counts on each thread of
+     * the server, so that a change by an addon on another thread is not lost.
+     *
+     * @param pokemon the Pokémon
+     * @return {@code true} if the event must fire
+     */
+    private static boolean isReal(Pokemon pokemon) {
+        if (ClientThread.isCurrent()) {
+            return false;
+        }
+
+        var server = ServerUtils.server();
+        return server != null && server.isSameThread() || PixelmonSlots.isHeld(pokemon);
+    }
+
+    /**
+     * Checks if a storage holds the Pokémon, or if it is out. Pixelmon also sets the friendship of a Pokémon that it only makes,
+     * reads or copies, before it is in a storage or in the world. Checked in Pixelmon 9.4.2: a battle changes its own copy, a
+     * {@link PixelmonWrapper}, and writes the value to the Pokémon itself at the end of each turn and of the battle, so the event
+     * fires then and not for the copy. An entity counts only on the server thread, and only if it has this object, because a copy
+     * has the same UUID. An entity that a battle sent out has the copy of the battle.
+     *
+     * @param pokemon the Pokémon
+     * @return {@code true} if it is held, or has an entity on the server side
+     */
+    private static boolean exists(Pokemon pokemon) {
+        if (ClientThread.isCurrent() || pokemon instanceof PixelmonWrapper) {
+            return false;
+        }
+
+        if (PixelmonSlots.isHeld(pokemon)) {
+            return true;
+        }
+
+        var server = ServerUtils.server();
+        if (server == null || !server.isSameThread()) {
+            return false;
+        }
+
+        for (var level : server.getAllLevels()) {
+            if (level.getEntity(pokemon.getUUID()) instanceof PixelmonEntity entity) {
+                var shown = entity.getPokemon();
+                return shown == pokemon || shown instanceof PixelmonWrapper wrapper && wrapper.getOriginalPokemon() == pokemon;
+            }
+        }
+
+        return false;
     }
 
     /**

@@ -4,6 +4,7 @@ import com.pixelmonmod.pixelmon.Pixelmon;
 import com.pixelmonmod.pixelmon.api.events.EvolveEvent;
 import com.pixelmonmod.pixelmon.api.events.MegaEvolutionEvent;
 import com.pixelmonmod.pixelmon.api.events.PokemonReceivedEvent;
+import com.pixelmonmod.pixelmon.api.pokemon.Pokemon;
 import com.pixelmonmod.pixelmon.battles.BattleRegistry;
 import com.pixelmonmod.pixelmon.config.starter.StarterList;
 import com.pixelmonmod.pixelmon.entities.pixelmon.helpers.EvolutionQuery;
@@ -12,6 +13,7 @@ import com.pixelmonmod.pixelmon.init.registry.ItemRegistration;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.mod.impl.pixelmon.event.ClientThread;
 import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.mod.impl.common.event.pokemon.PokemonEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.BattleEndReason;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.BattleSettings;
@@ -19,12 +21,18 @@ import de.waterdu.atlantis.mod.wrapper.pokemon.battle.UBattle;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Predicate;
 
 /**
  * Tests that the Pixelmon events reach the loader-neutral events once and with the right meaning.
@@ -53,6 +61,128 @@ public final class PixelmonEventGameTest {
             throw new IllegalStateException("A dedicated server asks for the client");
         }), "a dedicated server counts");
         helper.succeed();
+    }
+
+    /**
+     * Checks that no event fires for a Pokémon that another thread makes, as the world generation does for a structure, and
+     * that a Pokémon of a player still counts there.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void aPokemonThatAnotherThreadMakesFiresNothing(GameTestHelper helper) {
+        var owned = PixelmonFixture.give(PixelmonFixture.player(helper), "pikachu");
+        var made = PixelmonFixture.pokemon("eevee");
+        var events = Collections.synchronizedList(new ArrayList<UUID>());
+        Predicate<PokemonEventPayload> ours = payload -> Set.of(owned.getUUID(), made.getUUID()).contains(payload.pokemon().uuid());
+        PixelmonFixture.listen(UEvent.POKEMON_FRIENDSHIP_CHANGE, ours::test, payload -> events.add(payload.pokemon().uuid()));
+        PixelmonFixture.listen(UEvent.POKEMON_FAINT, ours::test, payload -> events.add(payload.pokemon().uuid()));
+
+        CompletableFuture.runAsync(() -> {
+            made.setFriendship(200);
+            made.setHealth(0);
+        }).join();
+        helper.assertTrue(events.isEmpty(), "a Pokémon that is only made fired an event");
+
+        CompletableFuture.runAsync(() -> owned.setFriendship(200)).join();
+        helper.assertValueEqual(events, List.of(owned.getUUID()), "events of the Pokémon of the player");
+
+        helper.succeed();
+    }
+
+    /**
+     * Checks that a Pokémon that is only made, read or copied on the server thread fires no friendship event, and that it does
+     * not when it enters a party.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void aPokemonThatIsOnlyMadeFiresNoFriendshipEvent(GameTestHelper helper) {
+        var player = PixelmonFixture.player(helper);
+        var made = PixelmonFixture.pokemon("eevee");
+        var events = PixelmonEventGameTest.friendships(made);
+
+        made.setFriendship(100);
+        PixelmonFixture.party(player).add(made);
+        helper.assertTrue(events.isEmpty(), "a Pokémon that is only made fired an event");
+
+        made.getOrSpawnPixelmon(player);
+        PixelmonFixture.wrap(made).copy().setFriendship(50);
+        Mods.pokemon().parsePokemon(PixelmonFixture.wrap(made).toCompoundTag()).setFriendship(60);
+        helper.assertTrue(events.isEmpty(), "a copy of a Pokémon that is out fired an event");
+        helper.succeed();
+    }
+
+    /**
+     * Checks that each new value of a Pokémon in a party, in a PC and in the world fires one friendship event, and that the same
+     * value fires none.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void eachRealFriendshipChangeFiresOnce(GameTestHelper helper) {
+        var player = PixelmonFixture.player(helper);
+        var owned = PixelmonFixture.give(player, "pikachu");
+        var stored = PixelmonFixture.pokemon("eevee");
+        Mods.pokemon().pc(PlayerReference.get(player)).add(PixelmonFixture.wrap(stored));
+        var wild = PixelmonFixture.pokemon("bidoof");
+        var entity = PixelmonFixture.wrap(wild).spawn(helper.getLevel(), helper.absoluteVec(new Vec3(1.5, 2, 1.5)));
+
+        for (var pokemon : List.of(owned, stored, wild)) {
+            pokemon.setFriendship(10);
+            var events = PixelmonEventGameTest.friendships(pokemon);
+
+            PixelmonFixture.wrap(pokemon).setFriendship(20);
+            pokemon.increaseFriendship(5);
+            pokemon.setFriendship(25);
+
+            helper.assertValueEqual(events, List.of(20, 25), "friendship events of " + pokemon.getSpecies().getName());
+        }
+
+        ((Entity) entity.dereference()).discard();
+        helper.succeed();
+    }
+
+    /**
+     * Checks that a change in a battle fires one friendship event, when Pixelmon writes the value of its copy to the Pokémon.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void aFriendshipChangeInABattleFiresOnce(GameTestHelper helper) {
+        var player = PixelmonFixture.player(helper);
+        var other = PixelmonFixture.player(helper);
+        var pokemon = PixelmonFixture.give(player, "pikachu", "lvl:20");
+        PixelmonFixture.give(other, "eevee", "lvl:20");
+        pokemon.setFriendship(100);
+        var events = PixelmonEventGameTest.friendships(pokemon);
+        var battle = Mods.pokemon().startPlayerBattle(player, null, other, null, BattleSettings.defaults()).join();
+        helper.assertTrue(battle != null, "the battle did not start");
+
+        helper.runAfterDelay(30, () -> {
+            var fighter = BattleRegistry.getBattle(player).getParticipantForEntity(player).allPokemon[0];
+            helper.assertTrue(events.isEmpty(), "the start of the battle fired " + events);
+
+            fighter.adjustFriendship(5);
+            fighter.writeChangesToOriginalPokemon();
+            helper.assertValueEqual(events, List.of(105), "friendship events in the battle");
+
+            battle.end(BattleEndReason.OTHER);
+            helper.assertValueEqual(events, List.of(105), "friendship events after the battle");
+            helper.succeed();
+        });
+    }
+
+    /**
+     * Records the new values of the friendship events of a Pokémon and its copies from now on.
+     *
+     * @param pokemon the Pokémon
+     * @return the live list of the values
+     */
+    private static List<Integer> friendships(Pokemon pokemon) {
+        var values = new ArrayList<Integer>();
+        PixelmonFixture.listen(UEvent.POKEMON_FRIENDSHIP_CHANGE, payload -> payload.pokemon().uuid().equals(pokemon.getUUID()), payload -> values.add(payload.newFriendship()));
+        return values;
     }
 
     /**
