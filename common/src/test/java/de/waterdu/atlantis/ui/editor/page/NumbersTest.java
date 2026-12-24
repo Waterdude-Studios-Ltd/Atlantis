@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.ui.editor;
+package de.waterdu.atlantis.ui.editor.page;
 
 import org.junit.jupiter.api.Test;
 

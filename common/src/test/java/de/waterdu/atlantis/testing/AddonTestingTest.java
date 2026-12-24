@@ -11,7 +11,7 @@ import de.waterdu.atlantis.ui.api.button.ButtonCollector;
 import de.waterdu.atlantis.ui.editor.Binding;
 import de.waterdu.atlantis.ui.editor.EditorFields;
 import de.waterdu.atlantis.ui.editor.EditorPage;
-import de.waterdu.atlantis.ui.editor.SettingsPage;
+import de.waterdu.atlantis.ui.editor.page.SettingsPage;
 import de.waterdu.atlantis.util.config.DatabaseSettings;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.item.ConfigurableItemStack;

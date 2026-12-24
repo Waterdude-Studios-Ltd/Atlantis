@@ -1,8 +1,10 @@
-package de.waterdu.atlantis.ui.editor;
+package de.waterdu.atlantis.ui.editor.page;
 
 import de.waterdu.atlantis.ui.api.button.Button;
 import de.waterdu.atlantis.ui.api.button.ButtonCollector;
 import de.waterdu.atlantis.ui.api.page.Page;
+import de.waterdu.atlantis.ui.editor.Binding;
+import de.waterdu.atlantis.ui.editor.EditorPage;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.level.ConfigurableLevel;
 import de.waterdu.atlantis.util.level.LevelPosition;
@@ -12,6 +14,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
 import java.math.BigDecimal;
@@ -59,7 +62,8 @@ public final class LocationPage extends EditorPage {
      * @return the binding
      * @throws IllegalArgumentException if the value is not a {@link LevelPosition} or a {@link LocalPosition}
      */
-    static Binding<?> check(Binding<?> binding) {
+    @ApiStatus.Internal
+    public static Binding<?> check(Binding<?> binding) {
         if (!binding.is(LevelPosition.class) && !binding.is(LocalPosition.class)) {
             throw new IllegalArgumentException("A location page needs a LevelPosition or a LocalPosition, but " + binding.name() + " is " + binding.type().getSimpleName());
         }
@@ -211,7 +215,8 @@ public final class LocationPage extends EditorPage {
      * @param value a {@link LevelPosition}, a {@link LocalPosition} or {@code null}
      * @return the lines: the coordinates, the rotation and, for a {@link LevelPosition}, the level
      */
-    static List<String> describe(@Nullable Object value) {
+    @ApiStatus.Internal
+    public static List<String> describe(@Nullable Object value) {
         var lines = new ArrayList<String>();
         LocalPosition position = null;
         if (value instanceof LevelPosition level) {

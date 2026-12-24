@@ -1,13 +1,18 @@
-package de.waterdu.atlantis.ui.editor;
+package de.waterdu.atlantis.ui.editor.page;
 
 import de.waterdu.atlantis.ui.api.button.Button;
 import de.waterdu.atlantis.ui.api.button.ButtonCollector;
 import de.waterdu.atlantis.ui.api.page.Page;
+import de.waterdu.atlantis.ui.editor.Binding;
+import de.waterdu.atlantis.ui.editor.EditorButtons;
+import de.waterdu.atlantis.ui.editor.EditorFields;
+import de.waterdu.atlantis.ui.editor.EditorPage;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.text.Tags;
 import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.world.item.Items;
 import org.apache.commons.lang3.StringUtils;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -73,7 +78,8 @@ public final class ChoicePage<T> extends EditorPage {
      * @return the constants, in order
      * @throws IllegalArgumentException if the value is not of an enum type
      */
-    static List<Enum<?>> constants(Binding<?> binding) {
+    @ApiStatus.Internal
+    public static List<Enum<?>> constants(Binding<?> binding) {
         var constants = binding.type().getEnumConstants();
         if (constants == null) {
             throw new IllegalArgumentException("A choice of an enum needs an enum, but " + binding.name() + " is " + binding.type().getSimpleName());

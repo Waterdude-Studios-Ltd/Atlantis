@@ -27,7 +27,7 @@ import de.waterdu.atlantis.ui.api.button.ButtonCollector;
 import de.waterdu.atlantis.ui.api.button.Click;
 import de.waterdu.atlantis.ui.api.page.Navigation;
 import de.waterdu.atlantis.ui.api.page.Page;
-import de.waterdu.atlantis.ui.editor.SettingsPage;
+import de.waterdu.atlantis.ui.editor.page.SettingsPage;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.minecraft.SharedConstants;

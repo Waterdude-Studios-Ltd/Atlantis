@@ -1,12 +1,15 @@
-package de.waterdu.atlantis.ui.editor;
+package de.waterdu.atlantis.ui.editor.page;
 
 import de.waterdu.atlantis.ui.api.button.Button;
 import de.waterdu.atlantis.ui.api.button.ButtonCollector;
 import de.waterdu.atlantis.ui.api.page.Page;
+import de.waterdu.atlantis.ui.editor.Binding;
+import de.waterdu.atlantis.ui.editor.EditorPage;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.text.Colors;
 import de.waterdu.atlantis.util.text.Tags;
 import net.minecraft.world.item.DyeColor;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
@@ -50,7 +53,8 @@ public final class ColorPage extends EditorPage {
      * @return the binding
      * @throws IllegalArgumentException if the value is not a {@link String} or a {@link DyeColor}
      */
-    static Binding<?> check(Binding<?> binding) {
+    @ApiStatus.Internal
+    public static Binding<?> check(Binding<?> binding) {
         if (!binding.is(String.class) && !binding.is(DyeColor.class)) {
             throw new IllegalArgumentException("A color page needs a String or a DyeColor, but " + binding.name() + " is " + binding.type().getSimpleName());
         }

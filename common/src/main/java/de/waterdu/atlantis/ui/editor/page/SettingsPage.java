@@ -1,8 +1,11 @@
-package de.waterdu.atlantis.ui.editor;
+package de.waterdu.atlantis.ui.editor.page;
 
 import de.waterdu.atlantis.ui.api.button.ButtonCollector;
 import de.waterdu.atlantis.ui.api.page.Navigation;
 import de.waterdu.atlantis.ui.api.page.Page;
+import de.waterdu.atlantis.ui.editor.EditorButtons;
+import de.waterdu.atlantis.ui.editor.EditorFields;
+import de.waterdu.atlantis.ui.editor.EditorPage;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.text.TextUtils;
 import org.jetbrains.annotations.ApiStatus;
@@ -187,7 +190,8 @@ public abstract class SettingsPage extends EditorPage {
      *
      * @param page the page
      */
-    final void keepPage(int page) {
+    @ApiStatus.Internal
+    public final void keepPage(int page) {
         this.page = page;
     }
 

@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.ui.editor;
+package de.waterdu.atlantis.ui.editor.page;
 
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import org.jspecify.annotations.Nullable;

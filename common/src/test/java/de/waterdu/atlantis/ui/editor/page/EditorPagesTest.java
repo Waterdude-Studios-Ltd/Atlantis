@@ -1,6 +1,8 @@
-package de.waterdu.atlantis.ui.editor;
+package de.waterdu.atlantis.ui.editor.page;
 
 import de.waterdu.atlantis.trident.AddonOwnership;
+import de.waterdu.atlantis.ui.editor.Binding;
+import de.waterdu.atlantis.ui.editor.EditorButtons;
 import de.waterdu.atlantis.util.level.LocalPosition;
 import org.junit.jupiter.api.Test;
 

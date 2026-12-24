@@ -11,6 +11,7 @@ import de.waterdu.atlantis.util.text.Tags;
 import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
@@ -292,7 +293,8 @@ public final class EditorButtons {
      * @param perPage the number of entries on one page
      * @return the number of pages, at least 1
      */
-    static int pages(int entries, int perPage) {
+    @ApiStatus.Internal
+    public static int pages(int entries, int perPage) {
         return perPage <= 0 ? 1 : Math.max(1, (entries + perPage - 1) / perPage);
     }
 }

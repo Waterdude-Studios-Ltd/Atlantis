@@ -1,8 +1,9 @@
-package de.waterdu.atlantis.ui.editor;
+package de.waterdu.atlantis.ui.editor.page;
 
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.testing.AddonTesting;
 import de.waterdu.atlantis.ui.api.button.Button;
+import de.waterdu.atlantis.ui.editor.Binding;
 import de.waterdu.atlantis.util.item.PokemonItems;
 import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.world.item.Items;

@@ -1,5 +1,6 @@
-package de.waterdu.atlantis.ui.editor;
+package de.waterdu.atlantis.ui.editor.page;
 
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -8,7 +9,8 @@ import org.jspecify.annotations.Nullable;
  * @param singular the unit after 1
  * @param plural the unit after any other number
  */
-record Unit(String singular, String plural) {
+@ApiStatus.Internal
+public record Unit(String singular, String plural) {
 
     /**
      * Shows a number with the unit.
@@ -32,7 +34,7 @@ record Unit(String singular, String plural) {
      * @param value the number, or {@code null}
      * @return the number with the unit, or the number alone
      */
-    static String format(@Nullable Unit unit, @Nullable Number value) {
+    public static String format(@Nullable Unit unit, @Nullable Number value) {
         return unit == null ? Numbers.format(value) : unit.format(value);
     }
 }

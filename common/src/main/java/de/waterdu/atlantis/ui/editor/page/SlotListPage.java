@@ -1,8 +1,10 @@
-package de.waterdu.atlantis.ui.editor;
+package de.waterdu.atlantis.ui.editor.page;
 
 import de.waterdu.atlantis.ui.api.button.Button;
 import de.waterdu.atlantis.ui.api.button.ButtonCollector;
 import de.waterdu.atlantis.ui.api.page.Page;
+import de.waterdu.atlantis.ui.editor.Binding;
+import de.waterdu.atlantis.ui.editor.EditorPage;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.text.Tags;
 import net.minecraft.world.item.Items;

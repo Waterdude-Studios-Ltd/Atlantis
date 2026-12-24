@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.ui.editor;
+package de.waterdu.atlantis.ui.editor.page;
 
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.testing.AddonTesting;
@@ -6,6 +6,8 @@ import de.waterdu.atlantis.ui.api.ChatPrompt;
 import de.waterdu.atlantis.ui.api.button.Button;
 import de.waterdu.atlantis.ui.api.page.Navigation;
 import de.waterdu.atlantis.ui.api.page.Page;
+import de.waterdu.atlantis.ui.editor.Binding;
+import de.waterdu.atlantis.ui.editor.EditorPage;
 import de.waterdu.atlantis.util.level.LevelPosition;
 import de.waterdu.atlantis.util.level.LocalPosition;
 import de.waterdu.atlantis.util.text.Tags;

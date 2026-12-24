@@ -3,6 +3,8 @@ package de.waterdu.atlantis.ui.editor;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.testing.AddonTesting;
+import de.waterdu.atlantis.ui.editor.page.NumberPage;
+import de.waterdu.atlantis.ui.editor.page.SettingsPage;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;

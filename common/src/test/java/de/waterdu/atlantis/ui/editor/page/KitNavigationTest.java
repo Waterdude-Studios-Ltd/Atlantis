@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.ui.editor;
+package de.waterdu.atlantis.ui.editor.page;
 
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.testing.AddonTesting;
@@ -7,6 +7,10 @@ import de.waterdu.atlantis.ui.api.button.ButtonCollector;
 import de.waterdu.atlantis.ui.api.page.Navigation;
 import de.waterdu.atlantis.ui.api.page.Page;
 import de.waterdu.atlantis.ui.api.page.PageOptions;
+import de.waterdu.atlantis.ui.editor.Binding;
+import de.waterdu.atlantis.ui.editor.EditorButtons;
+import de.waterdu.atlantis.ui.editor.EditorFields;
+import de.waterdu.atlantis.ui.editor.EditorPage;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.item.ConfigurableItemStack;
 import de.waterdu.atlantis.util.level.LocalPosition;

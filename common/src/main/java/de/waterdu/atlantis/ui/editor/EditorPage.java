@@ -10,6 +10,9 @@ import de.waterdu.atlantis.ui.api.button.ButtonCollector;
 import de.waterdu.atlantis.ui.api.page.Navigation;
 import de.waterdu.atlantis.ui.api.page.Page;
 import de.waterdu.atlantis.ui.api.page.PageOptions;
+import de.waterdu.atlantis.ui.editor.page.ListPage;
+import de.waterdu.atlantis.ui.editor.page.NumberPage;
+import de.waterdu.atlantis.ui.editor.page.SettingsPage;
 import de.waterdu.atlantis.ui.internal.AtlantisContainerMenuInternal;
 import de.waterdu.atlantis.util.concurrency.Concurrency;
 import de.waterdu.atlantis.util.entity.PlayerReference;
@@ -297,7 +300,8 @@ public abstract class EditorPage implements Page {
      * @param button the button
      * @param gates the permission nodes and their defaults
      */
-    final void gate(Button button, List<Map.Entry<String, PermissionDefault>> gates) {
+    @ApiStatus.Internal
+    public final void gate(Button button, List<Map.Entry<String, PermissionDefault>> gates) {
         if (!gates.isEmpty()) {
             this.buttonGates.put(button, gates.stream().map(gate -> new Gate(gate.getKey(), gate.getValue())).toList());
         }

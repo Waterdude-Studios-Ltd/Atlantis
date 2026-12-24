@@ -1,14 +1,17 @@
-package de.waterdu.atlantis.ui.editor;
+package de.waterdu.atlantis.ui.editor.page;
 
 import de.waterdu.atlantis.ui.api.ChatPrompt;
 import de.waterdu.atlantis.ui.api.button.Button;
 import de.waterdu.atlantis.ui.api.button.ButtonCollector;
 import de.waterdu.atlantis.ui.api.page.Page;
+import de.waterdu.atlantis.ui.editor.Binding;
+import de.waterdu.atlantis.ui.editor.EditorPage;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.text.Tags;
 import de.waterdu.atlantis.util.text.Text;
 import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.world.level.block.Blocks;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
 import java.util.function.Function;
@@ -53,7 +56,8 @@ public final class TextPage extends EditorPage {
      * @return the binding
      * @throws IllegalArgumentException if the value is not a {@link String} or a {@link Text}
      */
-    static Binding<?> check(Binding<?> binding) {
+    @ApiStatus.Internal
+    public static Binding<?> check(Binding<?> binding) {
         if (!binding.is(String.class) && !binding.is(Text.class)) {
             throw new IllegalArgumentException("A text page needs a String or a Text, but " + binding.name() + " is " + binding.type().getSimpleName());
         }
@@ -185,7 +189,8 @@ public final class TextPage extends EditorPage {
      * @param value the value, or {@code null}
      * @return the text with its tags and color codes, or an empty string for {@code null}
      */
-    static String raw(@Nullable Object value) {
+    @ApiStatus.Internal
+    public static String raw(@Nullable Object value) {
         return value == null ? "" : TextUtils.asString(value);
     }
 

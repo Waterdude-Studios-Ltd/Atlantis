@@ -1,6 +1,7 @@
-package de.waterdu.atlantis.ui.editor;
+package de.waterdu.atlantis.ui.editor.page;
 
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
 import java.math.BigDecimal;
@@ -11,7 +12,8 @@ import java.util.Set;
  * Integer types use {@code long} arithmetic, so a {@code long} never passes through an {@code int}. Decimal types use
  * {@link BigDecimal}, so a step of {@code 0.1} gives no rounding noise.
  */
-final class Numbers {
+@ApiStatus.Internal
+public final class Numbers {
 
     private static final Set<Class<?>> INTEGERS = Set.of(Byte.class, Short.class, Integer.class, Long.class);
     private static final Set<Class<?>> DECIMALS = Set.of(Float.class, Double.class);
@@ -27,7 +29,7 @@ final class Numbers {
      * @return {@code true} for {@code Byte}, {@code Short}, {@code Integer}, {@code Long}, {@code Float} and
      *     {@code Double}
      */
-    static boolean isNumber(Class<?> type) {
+    public static boolean isNumber(Class<?> type) {
         return INTEGERS.contains(type) || DECIMALS.contains(type);
     }
 

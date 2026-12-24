@@ -5,6 +5,17 @@ import de.waterdu.atlantis.ui.api.AtlantisUI;
 import de.waterdu.atlantis.ui.api.button.Button;
 import de.waterdu.atlantis.ui.api.button.ButtonCollector;
 import de.waterdu.atlantis.ui.api.page.Page;
+import de.waterdu.atlantis.ui.editor.page.ChoicePage;
+import de.waterdu.atlantis.ui.editor.page.ColorPage;
+import de.waterdu.atlantis.ui.editor.page.ItemPage;
+import de.waterdu.atlantis.ui.editor.page.LocationPage;
+import de.waterdu.atlantis.ui.editor.page.NumberPage;
+import de.waterdu.atlantis.ui.editor.page.Numbers;
+import de.waterdu.atlantis.ui.editor.page.SettingsPage;
+import de.waterdu.atlantis.ui.editor.page.SlotListPage;
+import de.waterdu.atlantis.ui.editor.page.SlotPage;
+import de.waterdu.atlantis.ui.editor.page.TextPage;
+import de.waterdu.atlantis.ui.editor.page.Unit;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.item.ConfigurableItemStack;
 import de.waterdu.atlantis.util.text.Colors;
@@ -16,6 +27,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ItemLike;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -55,7 +67,8 @@ public final class EditorFields {
      * @param page the settings page
      * @param player the player who views the page
      */
-    EditorFields(SettingsPage page, PlayerReference player) {
+    @ApiStatus.Internal
+    public EditorFields(SettingsPage page, PlayerReference player) {
         this.page = page;
         this.player = player;
     }
@@ -375,7 +388,8 @@ public final class EditorFields {
      * @param perPage the number of slots for fields on one page, a multiple of 9
      * @return the number of pages
      */
-    int collect(ButtonCollector buttons, int perPage) {
+    @ApiStatus.Internal
+    public int collect(ButtonCollector buttons, int perPage) {
         var layout = this.layout();
         for (var placed : layout.fields()) {
             buttons.collect(placed.field().build(this.page, this.player, placed.slot() % perPage, List.of()).page(placed.slot() / perPage));
@@ -457,7 +471,8 @@ public final class EditorFields {
      * @param title the plain title path of this page
      * @param counts receives the number of fields for each title path
      */
-    void count(String title, Map<String, Integer> counts) {
+    @ApiStatus.Internal
+    public void count(String title, Map<String, Integer> counts) {
         var layout = this.layout();
         counts.merge(title, layout.fields().size(), Math::max);
         for (var placed : layout.fields()) {
@@ -507,7 +522,8 @@ public final class EditorFields {
      * @param slots the slots that the fields need
      * @return one row for each nine slots, from 1 to 6. The buttons of the page are below the chest.
      */
-    static int rows(int slots) {
+    @ApiStatus.Internal
+    public static int rows(int slots) {
         return Math.clamp((slots + 8) / 9, 1, 6);
     }
 
@@ -531,7 +547,8 @@ public final class EditorFields {
      * @return the button
      * @throws IllegalArgumentException for any other object
      */
-    static Button.Builder item(Button.Builder builder, Object item) {
+    @ApiStatus.Internal
+    public static Button.Builder item(Button.Builder builder, Object item) {
         return switch (item) {
             case Item value -> builder.item(value);
             case Block value -> builder.item(value);

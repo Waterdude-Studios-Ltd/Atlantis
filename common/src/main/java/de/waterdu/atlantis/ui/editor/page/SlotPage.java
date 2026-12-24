@@ -1,12 +1,16 @@
-package de.waterdu.atlantis.ui.editor;
+package de.waterdu.atlantis.ui.editor.page;
 
 import de.waterdu.atlantis.ui.api.button.Button;
 import de.waterdu.atlantis.ui.api.button.ButtonCollector;
 import de.waterdu.atlantis.ui.api.page.Navigation;
 import de.waterdu.atlantis.ui.api.page.Page;
+import de.waterdu.atlantis.ui.editor.Binding;
+import de.waterdu.atlantis.ui.editor.EditorFields;
+import de.waterdu.atlantis.ui.editor.EditorPage;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.text.Tags;
 import net.minecraft.world.level.block.Blocks;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -233,7 +237,8 @@ public final class SlotPage extends EditorPage {
      *
      * @return the value text with its color: white for a slot, gray for a choice or no slot
      */
-    String describe() {
+    @ApiStatus.Internal
+    public String describe() {
         var value = this.binding.get();
         for (var choice : this.choices) {
             if (Objects.equals(value, choice.value())) {
@@ -347,7 +352,8 @@ public final class SlotPage extends EditorPage {
      * @return the rows
      * @throws IllegalArgumentException if the rows are not from 1 to 6
      */
-    static int checkRows(int rows) {
+    @ApiStatus.Internal
+    public static int checkRows(int rows) {
         if (rows < 1 || rows > 6) {
             throw new IllegalArgumentException("A menu has 1 to 6 rows, not " + rows);
         }
