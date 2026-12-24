@@ -1,6 +1,7 @@
-package de.waterdu.atlantis.mod.impl.common.event.pokemon;
+package de.waterdu.atlantis.mod.impl.common.event.pokemon.ownership;
 
 import de.waterdu.atlantis.mod.impl.common.event.Cancellable;
+import de.waterdu.atlantis.mod.impl.common.event.pokemon.PokemonEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.mod.wrapper.pokemon.entity.UPokemonEntity;
 import de.waterdu.atlantis.mod.wrapper.pokemon.pokemon.UPokemon;

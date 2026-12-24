@@ -1,6 +1,7 @@
-package de.waterdu.atlantis.mod.impl.common.event.pokemon;
+package de.waterdu.atlantis.mod.impl.common.event.pokemon.battle;
 
 import de.waterdu.atlantis.mod.impl.common.event.Cancellable;
+import de.waterdu.atlantis.mod.impl.common.event.pokemon.PokemonModEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.BattleEndReason;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.UBattle;

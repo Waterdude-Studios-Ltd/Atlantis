@@ -5,7 +5,7 @@ import com.cobblemon.mod.common.entity.pokemon.PokemonEntity;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.cobblemon.wrapper.pokemon.entity.CobblemonPokemonEntity;
 import de.waterdu.atlantis.mod.impl.cobblemon.wrapper.pokemon.pokemon.properties.CobblemonPokeBall;
-import de.waterdu.atlantis.mod.impl.common.event.pokemon.CaptureEventPayload;
+import de.waterdu.atlantis.mod.impl.common.event.pokemon.ownership.CaptureEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.minecraft.server.level.ServerPlayer;

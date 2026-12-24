@@ -1,5 +1,6 @@
-package de.waterdu.atlantis.mod.impl.common.event.pokemon;
+package de.waterdu.atlantis.mod.impl.common.event.pokemon.battle;
 
+import de.waterdu.atlantis.mod.impl.common.event.pokemon.PokemonEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.mod.wrapper.pokemon.pokemon.UPokemon;
 import de.waterdu.atlantis.util.config.Key;

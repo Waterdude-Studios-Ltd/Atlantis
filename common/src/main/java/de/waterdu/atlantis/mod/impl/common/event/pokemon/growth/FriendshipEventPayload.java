@@ -1,10 +1,11 @@
-package de.waterdu.atlantis.mod.impl.common.event.pokemon;
+package de.waterdu.atlantis.mod.impl.common.event.pokemon.growth;
 
+import de.waterdu.atlantis.mod.impl.common.event.pokemon.PokemonEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.mod.wrapper.pokemon.pokemon.UPokemon;
 import de.waterdu.atlantis.util.config.Key;
-import org.jspecify.annotations.Nullable;
 import net.minecraft.server.level.ServerPlayer;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Holds the data of {@link UEvent#POKEMON_FRIENDSHIP_CHANGE}, which fires when the friendship of a Pokémon changes.
