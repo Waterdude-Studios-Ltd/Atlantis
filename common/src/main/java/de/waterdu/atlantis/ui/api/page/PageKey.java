@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.ui.api;
+package de.waterdu.atlantis.ui.api.page;
 
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;

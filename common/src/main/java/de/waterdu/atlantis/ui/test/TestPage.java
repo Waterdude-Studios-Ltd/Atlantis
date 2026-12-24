@@ -1,11 +1,11 @@
 package de.waterdu.atlantis.ui.test;
 
-import de.waterdu.atlantis.ui.api.Button;
-import de.waterdu.atlantis.ui.api.ButtonCollector;
-import de.waterdu.atlantis.ui.api.Click;
-import de.waterdu.atlantis.ui.api.Page;
-import de.waterdu.atlantis.ui.api.PageKey;
-import de.waterdu.atlantis.ui.api.PageOptions;
+import de.waterdu.atlantis.ui.api.button.Button;
+import de.waterdu.atlantis.ui.api.button.ButtonCollector;
+import de.waterdu.atlantis.ui.api.button.Click;
+import de.waterdu.atlantis.ui.api.page.Page;
+import de.waterdu.atlantis.ui.api.page.PageKey;
+import de.waterdu.atlantis.ui.api.page.PageOptions;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.item.ConfigurableItemStack;
 import de.waterdu.atlantis.util.text.Tags;

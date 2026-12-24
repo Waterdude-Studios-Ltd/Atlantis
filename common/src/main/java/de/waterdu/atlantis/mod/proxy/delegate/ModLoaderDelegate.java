@@ -45,7 +45,7 @@ import de.waterdu.atlantis.trident.AddonContext;
 import de.waterdu.atlantis.trident.TridentHost;
 import de.waterdu.atlantis.trident.reload.AddonReloader;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
-import de.waterdu.atlantis.ui.api.PageOptions;
+import de.waterdu.atlantis.ui.api.page.PageOptions;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import de.waterdu.atlantis.util.config.Key;
 import de.waterdu.atlantis.util.entity.PlayerReference;

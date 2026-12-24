@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.ui.api;
+package de.waterdu.atlantis.ui.api.button;
 
 import de.waterdu.atlantis.util.item.ConfigurableItemStack;
 import de.waterdu.atlantis.util.text.TextUtils;

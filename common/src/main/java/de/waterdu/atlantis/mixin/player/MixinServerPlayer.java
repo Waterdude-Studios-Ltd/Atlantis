@@ -10,7 +10,7 @@ import de.waterdu.atlantis.occasion.OccasionMarkHolder;
 import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.permission.Permissions;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
-import de.waterdu.atlantis.ui.api.Page;
+import de.waterdu.atlantis.ui.api.page.Page;
 import de.waterdu.atlantis.util.entity.PersistentDataHolder;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.interfaces.Lazy;

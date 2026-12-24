@@ -1,5 +1,8 @@
 package de.waterdu.atlantis.ui.api;
 
+import de.waterdu.atlantis.ui.api.button.ButtonCollector;
+import de.waterdu.atlantis.ui.api.page.Page;
+import de.waterdu.atlantis.ui.api.page.PageOptions;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import net.minecraft.world.entity.player.Player;
 import org.junit.jupiter.api.Test;

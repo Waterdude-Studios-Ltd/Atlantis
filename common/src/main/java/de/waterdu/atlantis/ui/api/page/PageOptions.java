@@ -1,7 +1,10 @@
-package de.waterdu.atlantis.ui.api;
+package de.waterdu.atlantis.ui.api.page;
 
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.ui.api.AtlantisUI;
+import de.waterdu.atlantis.ui.api.button.ButtonCollector;
+import de.waterdu.atlantis.ui.api.button.Click;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.text.Text;
 import de.waterdu.atlantis.util.text.TextUtils;

@@ -2,6 +2,9 @@ package de.waterdu.atlantis.ui.api;
 
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.testing.AddonTesting;
+import de.waterdu.atlantis.ui.api.button.ButtonCollector;
+import de.waterdu.atlantis.ui.api.page.Page;
+import de.waterdu.atlantis.ui.api.page.PageOptions;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;

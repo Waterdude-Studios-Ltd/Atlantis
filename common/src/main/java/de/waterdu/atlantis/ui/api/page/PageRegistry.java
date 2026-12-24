@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.ui.api;
+package de.waterdu.atlantis.ui.api.page;
 
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import de.waterdu.atlantis.util.config.Key;

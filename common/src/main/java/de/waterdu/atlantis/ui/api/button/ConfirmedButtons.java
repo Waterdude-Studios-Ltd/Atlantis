@@ -1,10 +1,11 @@
-package de.waterdu.atlantis.ui.api;
+package de.waterdu.atlantis.ui.api.button;
 
 import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.Strings;
 import de.waterdu.atlantis.ui.internal.AtlantisContainerMenuInternal;
 import de.waterdu.atlantis.ui.internal.PageClock;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Map;
@@ -161,7 +162,8 @@ public final class ConfirmedButtons {
      *
      * @param player the UUID of the player
      */
-    static void forget(UUID player) {
+    @ApiStatus.Internal
+    public static void forget(UUID player) {
         SHIFT_CLICKS.remove(player);
     }
 }

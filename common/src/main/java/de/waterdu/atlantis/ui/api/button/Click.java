@@ -1,6 +1,8 @@
-package de.waterdu.atlantis.ui.api;
+package de.waterdu.atlantis.ui.api.button;
 
 import de.waterdu.atlantis.Settings;
+import de.waterdu.atlantis.ui.api.AtlantisUI;
+import de.waterdu.atlantis.ui.api.page.Page;
 import de.waterdu.atlantis.ui.internal.Buttons;
 import de.waterdu.atlantis.ui.internal.PageClock;
 import de.waterdu.atlantis.util.entity.PlayerReference;

@@ -2,8 +2,8 @@ package de.waterdu.atlantis.ui.internal;
 
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
-import de.waterdu.atlantis.ui.api.Button;
-import de.waterdu.atlantis.ui.api.PageOptions;
+import de.waterdu.atlantis.ui.api.button.Button;
+import de.waterdu.atlantis.ui.api.page.PageOptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
@@ -121,7 +121,7 @@ class ButtonsTest {
     /**
      * Counts its runs.
      */
-    private static final class ButtonUpdateTaskProbe extends de.waterdu.atlantis.ui.api.ButtonUpdateTask {
+    private static final class ButtonUpdateTaskProbe extends de.waterdu.atlantis.ui.api.button.ButtonUpdateTask {
 
         /**
          * Creates a task that runs on each tick and counts its runs.

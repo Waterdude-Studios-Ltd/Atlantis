@@ -1,8 +1,8 @@
 package de.waterdu.atlantis.ui.internal;
 
 import de.waterdu.atlantis.AtlantisLogger;
-import de.waterdu.atlantis.ui.api.Button;
-import de.waterdu.atlantis.ui.api.PageOptions;
+import de.waterdu.atlantis.ui.api.button.Button;
+import de.waterdu.atlantis.ui.api.page.PageOptions;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.collection.ArrayUtils;
 import net.minecraft.core.NonNullList;
@@ -23,7 +23,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * current page of each group is visible.
  * <p>
  * Threads can change and read it at the same time, because the suppliers of
- * {@link de.waterdu.atlantis.ui.api.ButtonCollector#collectLater} set their buttons while the page is open. The changes
+ * {@link de.waterdu.atlantis.ui.api.button.ButtonCollector#collectLater} set their buttons while the page is open. The changes
  * hold the lock of this object, and the groups and pages can be read during a change.
  */
 public class Buttons {
@@ -174,7 +174,7 @@ public class Buttons {
 
     /**
      * Runs the update tasks of the buttons on the current page of each group, as they are placed now. A task that a
-     * button gets later, also from a click handler or {@link de.waterdu.atlantis.ui.api.Page#onUpdate}, runs from the
+     * button gets later, also from a click handler or {@link de.waterdu.atlantis.ui.api.page.Page#onUpdate}, runs from the
      * next update on. The tasks of a button are read from a copy, so a task can end itself. A task that more than one
      * viewer shares runs at most once for each tick.
      *

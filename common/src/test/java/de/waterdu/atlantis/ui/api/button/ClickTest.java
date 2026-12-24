@@ -1,8 +1,8 @@
-package de.waterdu.atlantis.ui.api;
+package de.waterdu.atlantis.ui.api.button;
 
-import net.minecraft.world.inventory.ClickType;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
+import net.minecraft.world.inventory.ClickType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;

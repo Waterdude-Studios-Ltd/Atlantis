@@ -6,7 +6,7 @@ import de.waterdu.atlantis.mod.impl.common.event.pokemon.HeldItemEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.mod.wrapper.pokemon.pokemon.UPokemon;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
-import de.waterdu.atlantis.ui.api.PageOptions;
+import de.waterdu.atlantis.ui.api.page.PageOptions;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;

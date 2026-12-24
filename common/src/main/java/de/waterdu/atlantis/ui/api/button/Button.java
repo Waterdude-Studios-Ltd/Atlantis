@@ -1,8 +1,11 @@
-package de.waterdu.atlantis.ui.api;
+package de.waterdu.atlantis.ui.api.button;
 
 import com.google.common.collect.Lists;
 import com.mojang.datafixers.util.Either;
 import de.waterdu.atlantis.Settings;
+import de.waterdu.atlantis.ui.api.AtlantisUI;
+import de.waterdu.atlantis.ui.api.page.Navigation;
+import de.waterdu.atlantis.ui.api.page.Page;
 import de.waterdu.atlantis.ui.internal.AtlantisContainerMenuInternal;
 import de.waterdu.atlantis.ui.internal.Buttons;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;

@@ -9,7 +9,7 @@ import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.entity.VillagerTradeEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
-import de.waterdu.atlantis.ui.api.Page;
+import de.waterdu.atlantis.ui.api.page.Page;
 import de.waterdu.atlantis.util.config.Key;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import net.minecraft.gametest.framework.GameTestHelper;

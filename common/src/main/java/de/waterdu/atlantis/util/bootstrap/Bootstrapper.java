@@ -12,7 +12,7 @@ import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.trident.TridentHost;
 import de.waterdu.atlantis.trident.WorldGuard;
 import de.waterdu.atlantis.trident.reload.AddonReloader;
-import de.waterdu.atlantis.ui.api.PageKey;
+import de.waterdu.atlantis.ui.api.page.PageKey;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 
 import java.lang.annotation.Annotation;

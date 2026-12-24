@@ -2,6 +2,8 @@ package de.waterdu.atlantis.ui.api;
 
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
+import de.waterdu.atlantis.ui.api.button.Click;
+import de.waterdu.atlantis.ui.api.page.Page;
 import de.waterdu.atlantis.util.config.Key;
 import de.waterdu.atlantis.util.item.ConfigurableItemStack;
 import de.waterdu.atlantis.util.text.Placeholder;

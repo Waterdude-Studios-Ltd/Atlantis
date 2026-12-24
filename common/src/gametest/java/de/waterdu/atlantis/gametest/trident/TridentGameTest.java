@@ -10,8 +10,8 @@ import de.waterdu.atlantis.trident.addon.AddonSource;
 import de.waterdu.atlantis.trident.reload.AddonLeakDetector;
 import de.waterdu.atlantis.trident.reload.AddonReloader;
 import de.waterdu.atlantis.trident.reload.TridentInstrumentation;
-import de.waterdu.atlantis.ui.api.Page;
-import de.waterdu.atlantis.ui.api.PageRegistry;
+import de.waterdu.atlantis.ui.api.page.Page;
+import de.waterdu.atlantis.ui.api.page.PageRegistry;
 import de.waterdu.atlantis.util.config.Key;
 import net.minecraft.gametest.framework.GameTestHelper;
 

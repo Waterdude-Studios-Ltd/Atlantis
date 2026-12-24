@@ -1,5 +1,6 @@
-package de.waterdu.atlantis.ui.api;
+package de.waterdu.atlantis.ui.api.button;
 
+import de.waterdu.atlantis.ui.api.page.PageOptions;
 import de.waterdu.atlantis.util.java.interfaces.TriConsumer;
 
 import java.util.HashMap;

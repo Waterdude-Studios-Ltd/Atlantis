@@ -3,10 +3,10 @@ package de.waterdu.atlantis.ui.editor;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.testing.AddonTesting;
-import de.waterdu.atlantis.ui.api.Button;
-import de.waterdu.atlantis.ui.api.Click;
-import de.waterdu.atlantis.ui.api.ConfirmedButtons;
-import de.waterdu.atlantis.ui.api.Page;
+import de.waterdu.atlantis.ui.api.button.Button;
+import de.waterdu.atlantis.ui.api.button.Click;
+import de.waterdu.atlantis.ui.api.button.ConfirmedButtons;
+import de.waterdu.atlantis.ui.api.page.Page;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.level.LocalPosition;
 import de.waterdu.atlantis.util.text.TextUtils;
@@ -298,7 +298,7 @@ class EditorGatesTest {
         protected void addFields(PlayerReference player, EditorFields fields) {}
 
         @Override
-        protected void addControls(PlayerReference player, de.waterdu.atlantis.ui.api.ButtonCollector buttons) {
+        protected void addControls(PlayerReference player, de.waterdu.atlantis.ui.api.button.ButtonCollector buttons) {
             buttons.collect(ConfirmedButtons.confirmed(Button.builder().name("Delete").item(Items.BARRIER).index(this.navigation().action(8)), click -> this.runs.incrementAndGet()));
         }
     }

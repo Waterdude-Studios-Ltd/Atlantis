@@ -1,13 +1,12 @@
 package de.waterdu.atlantis.ext.player;
 
 import de.waterdu.atlantis.network.ClientInfo;
-import de.waterdu.atlantis.ui.api.Page;
+import de.waterdu.atlantis.ui.api.page.Page;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import net.kyori.adventure.audience.Audience;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.item.ItemStack;
 import org.jspecify.annotations.Nullable;
-
 
 /**
  * Adds player reference, UI, container, Adventure and client info helpers to {@link net.minecraft.world.entity.player.Player}. The

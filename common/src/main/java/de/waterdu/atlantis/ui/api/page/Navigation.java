@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.ui.api;
+package de.waterdu.atlantis.ui.api.page;
 
 /**
  * Gives the standard places of the navigation of a page, so that every page puts "Go Back", the page buttons and its

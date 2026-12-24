@@ -1,9 +1,9 @@
 package de.waterdu.atlantis.ui.editor;
 
-import de.waterdu.atlantis.ui.api.Button;
-import de.waterdu.atlantis.ui.api.ButtonCollector;
-import de.waterdu.atlantis.ui.api.Navigation;
-import de.waterdu.atlantis.ui.api.Page;
+import de.waterdu.atlantis.ui.api.button.Button;
+import de.waterdu.atlantis.ui.api.button.ButtonCollector;
+import de.waterdu.atlantis.ui.api.page.Navigation;
+import de.waterdu.atlantis.ui.api.page.Page;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.text.Tags;
 import net.minecraft.world.level.block.Blocks;

@@ -1,7 +1,9 @@
-package de.waterdu.atlantis.ui.api;
+package de.waterdu.atlantis.ui.api.page;
 
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
+import de.waterdu.atlantis.ui.api.button.Button;
+import de.waterdu.atlantis.ui.api.button.ButtonCollector;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;

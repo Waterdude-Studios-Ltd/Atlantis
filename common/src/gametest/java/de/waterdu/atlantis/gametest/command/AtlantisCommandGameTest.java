@@ -8,7 +8,7 @@ import de.waterdu.atlantis.gametest.GameTestPlayers;
 import de.waterdu.atlantis.mod.impl.common.battle.BattleEnds;
 import de.waterdu.atlantis.trident.AddonContext;
 import de.waterdu.atlantis.trident.AddonOwnership;
-import de.waterdu.atlantis.ui.api.PageRegistry;
+import de.waterdu.atlantis.ui.api.page.PageRegistry;
 import de.waterdu.atlantis.util.server.CommandRegistration;
 import de.waterdu.atlantis.util.server.CommandRegistry;
 import net.minecraft.commands.CommandSourceStack;

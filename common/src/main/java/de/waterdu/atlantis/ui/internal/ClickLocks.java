@@ -2,7 +2,7 @@ package de.waterdu.atlantis.ui.internal;
 
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
-import de.waterdu.atlantis.ui.api.Page;
+import de.waterdu.atlantis.ui.api.page.Page;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;

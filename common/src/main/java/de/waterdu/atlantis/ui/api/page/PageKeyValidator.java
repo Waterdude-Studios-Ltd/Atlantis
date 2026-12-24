@@ -1,5 +1,7 @@
-package de.waterdu.atlantis.ui.api;
+package de.waterdu.atlantis.ui.api.page;
 
+import java.util.Set;
+import java.util.regex.Pattern;
 import javax.annotation.processing.AbstractProcessor;
 import javax.annotation.processing.RoundEnvironment;
 import javax.annotation.processing.SupportedAnnotationTypes;
@@ -9,17 +11,15 @@ import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.TypeElement;
 import javax.tools.Diagnostic;
-import java.util.Set;
-import java.util.regex.Pattern;
 
 /**
  * Checks {@link PageKey} classes at compile time.
  */
-@SupportedAnnotationTypes("de.waterdu.atlantis.ui.api.PageKey")
+@SupportedAnnotationTypes("de.waterdu.atlantis.ui.api.page.PageKey")
 @SupportedSourceVersion(SourceVersion.RELEASE_21)
 public final class PageKeyValidator extends AbstractProcessor {
 
-    private static final String PAGE = "de.waterdu.atlantis.ui.api.Page";
+    private static final String PAGE = "de.waterdu.atlantis.ui.api.page.Page";
     private static final Pattern KEY = Pattern.compile("[a-z0-9_.-]+:[a-z0-9_./-]+");
 
     /**

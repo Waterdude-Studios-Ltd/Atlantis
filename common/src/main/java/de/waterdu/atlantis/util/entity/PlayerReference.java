@@ -19,7 +19,7 @@ import de.waterdu.atlantis.permission.Permissions;
 import de.waterdu.atlantis.playerdata.AtlantisPlayer;
 import de.waterdu.atlantis.playerdata.UUIDNameCache;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
-import de.waterdu.atlantis.ui.api.Page;
+import de.waterdu.atlantis.ui.api.page.Page;
 import de.waterdu.atlantis.ui.internal.Buttons;
 import de.waterdu.atlantis.util.concurrency.Concurrency;
 import de.waterdu.atlantis.util.java.interfaces.ResettableLazy;
@@ -39,8 +39,6 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 
-import org.jspecify.annotations.NonNull;
-import org.jspecify.annotations.Nullable;
 import java.lang.reflect.Type;
 import java.net.SocketAddress;
 import java.util.Map;
@@ -48,6 +46,8 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Refers to a player by UUID, online or offline. It caches the name, the online player and loaded player data.

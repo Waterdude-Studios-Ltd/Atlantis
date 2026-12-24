@@ -1,5 +1,8 @@
-package de.waterdu.atlantis.ui.api;
+package de.waterdu.atlantis.ui.api.page;
 
+import de.waterdu.atlantis.ui.api.button.Button;
+import de.waterdu.atlantis.ui.api.button.ButtonCollector;
+import de.waterdu.atlantis.ui.api.button.Click;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 
 import java.util.ArrayList;

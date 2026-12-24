@@ -7,6 +7,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonSerializationContext;
 import com.google.gson.JsonSerializer;
+import de.waterdu.atlantis.ui.api.page.Page;
 import de.waterdu.atlantis.util.config.Key;
 
 import java.lang.reflect.Type;

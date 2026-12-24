@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.ui.api;
+package de.waterdu.atlantis.ui.api.button;
 
 import com.google.common.collect.Sets;
 import de.waterdu.atlantis.Atlantis;

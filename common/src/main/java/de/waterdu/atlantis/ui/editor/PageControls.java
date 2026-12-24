@@ -1,7 +1,7 @@
 package de.waterdu.atlantis.ui.editor;
 
-import de.waterdu.atlantis.ui.api.Button;
-import de.waterdu.atlantis.ui.api.ButtonCollector;
+import de.waterdu.atlantis.ui.api.button.Button;
+import de.waterdu.atlantis.ui.api.button.ButtonCollector;
 
 import java.util.ArrayList;
 import java.util.List;

@@ -7,7 +7,7 @@ import de.waterdu.atlantis.file.storage.Volatile;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.LogCapture;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
-import de.waterdu.atlantis.ui.api.Decorations;
+import de.waterdu.atlantis.ui.api.button.Decorations;
 import de.waterdu.atlantis.ui.test.TestPage;
 import org.apache.logging.log4j.Level;
 import org.junit.jupiter.api.Test;

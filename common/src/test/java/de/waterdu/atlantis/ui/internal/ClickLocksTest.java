@@ -1,6 +1,6 @@
 package de.waterdu.atlantis.ui.internal;
 
-import de.waterdu.atlantis.ui.api.Page;
+import de.waterdu.atlantis.ui.api.page.Page;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 

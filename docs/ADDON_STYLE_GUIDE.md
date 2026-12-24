@@ -1145,7 +1145,7 @@ buttons with `buttons.collect(...)`. `AtlantisUI.currentContainer(player)` retur
 
 The chest rows of a page hold its content. How the player moves, and the actions of the page, go in the inventory
 section below the chest, in the same places on every page, whatever the number of rows. Hide the inventory with
-`PageOptions.builder().inventoryNavigation()`, and get each place from `de.waterdu.atlantis.ui.api.Navigation`. Do not
+`PageOptions.builder().inventoryNavigation()`, and get each place from `de.waterdu.atlantis.ui.api.page.Navigation`. Do not
 count slots.
 
 ```

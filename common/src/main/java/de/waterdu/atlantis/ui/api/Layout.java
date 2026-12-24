@@ -12,6 +12,11 @@ import com.google.gson.JsonSerializer;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.file.typeadapters.NumberListTypeAdapter;
 import de.waterdu.atlantis.trident.AddonContext;
+import de.waterdu.atlantis.ui.api.button.Button;
+import de.waterdu.atlantis.ui.api.button.ButtonCollector;
+import de.waterdu.atlantis.ui.api.button.Click;
+import de.waterdu.atlantis.ui.api.page.Page;
+import de.waterdu.atlantis.ui.api.page.PageOptions;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.item.ConfigurableItemStack;
 import de.waterdu.atlantis.util.java.JsonUtils;
@@ -25,7 +30,6 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Items;
 import org.jspecify.annotations.NonNull;
 
-import org.jspecify.annotations.Nullable;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -36,6 +40,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Describes a page that can be configured: its rows, title, button data, slot ranges and items. Button data can

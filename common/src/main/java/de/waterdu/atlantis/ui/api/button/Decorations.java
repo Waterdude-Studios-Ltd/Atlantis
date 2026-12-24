@@ -1,9 +1,10 @@
-package de.waterdu.atlantis.ui.api;
+package de.waterdu.atlantis.ui.api.button;
 
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.file.auto.FileBackedObject;
 import de.waterdu.atlantis.file.datatypes.NamedData;
+import de.waterdu.atlantis.ui.api.page.Page;
 import de.waterdu.atlantis.util.item.ConfigurableItemStack;
 import de.waterdu.atlantis.util.java.interfaces.Lazy;
 import de.waterdu.atlantis.util.java.interfaces.ResettableLazy;

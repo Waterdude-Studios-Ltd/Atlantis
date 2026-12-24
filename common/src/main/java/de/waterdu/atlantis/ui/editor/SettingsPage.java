@@ -1,8 +1,8 @@
 package de.waterdu.atlantis.ui.editor;
 
-import de.waterdu.atlantis.ui.api.ButtonCollector;
-import de.waterdu.atlantis.ui.api.Navigation;
-import de.waterdu.atlantis.ui.api.Page;
+import de.waterdu.atlantis.ui.api.button.ButtonCollector;
+import de.waterdu.atlantis.ui.api.page.Navigation;
+import de.waterdu.atlantis.ui.api.page.Page;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.text.TextUtils;
 import org.jetbrains.annotations.ApiStatus;

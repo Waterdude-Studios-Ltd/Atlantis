@@ -1,6 +1,7 @@
-package de.waterdu.atlantis.ui.api;
+package de.waterdu.atlantis.ui.api.page;
 
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
+import de.waterdu.atlantis.ui.api.button.Button;
 import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;

@@ -3,7 +3,7 @@ package de.waterdu.atlantis.mixin.player;
 import com.mojang.authlib.GameProfile;
 import de.waterdu.atlantis.file.AtlantisData;
 import de.waterdu.atlantis.permission.PermissionDefault;
-import de.waterdu.atlantis.ui.api.Page;
+import de.waterdu.atlantis.ui.api.page.Page;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.interfaces.Lazy;
 import net.minecraft.client.player.LocalPlayer;
