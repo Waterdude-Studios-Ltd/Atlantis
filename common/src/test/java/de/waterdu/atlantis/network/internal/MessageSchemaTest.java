@@ -1,13 +1,13 @@
 package de.waterdu.atlantis.network.internal;
 
-import de.waterdu.atlantis.network.MessageId;
 import de.waterdu.atlantis.network.AddonMessage;
+import de.waterdu.atlantis.network.MessageId;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
-import de.waterdu.atlantis.trident.AddonContainer;
-import de.waterdu.atlantis.trident.AddonMetadata;
-import de.waterdu.atlantis.trident.AddonSource;
 import de.waterdu.atlantis.trident.Trident;
+import de.waterdu.atlantis.trident.addon.AddonContainer;
+import de.waterdu.atlantis.trident.addon.AddonMetadata;
+import de.waterdu.atlantis.trident.addon.AddonSource;
 import de.waterdu.atlantis.util.text.Text;
 import net.minecraft.core.Direction;
 import net.minecraft.world.item.ItemStack;

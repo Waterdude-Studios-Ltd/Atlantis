@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.trident;
+package de.waterdu.atlantis.trident.mixin;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;

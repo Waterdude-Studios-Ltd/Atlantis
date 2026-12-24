@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.trident;
+package de.waterdu.atlantis.trident.reload;
 
 import com.mojang.brigadier.CommandDispatcher;
 import de.waterdu.atlantis.client.AtlantisClient;
@@ -14,6 +14,11 @@ import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.LogCapture;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.test.TestModLoader;
+import de.waterdu.atlantis.trident.AddonRegistries;
+import de.waterdu.atlantis.trident.Trident;
+import de.waterdu.atlantis.trident.TridentTest;
+import de.waterdu.atlantis.trident.addon.AddonMetadata;
+import de.waterdu.atlantis.trident.addon.AddonSource;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.server.MinecraftServer;
@@ -58,7 +63,7 @@ public class AddonReloaderTest {
             import de.waterdu.atlantis.mod.Mods;
             import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
             import de.waterdu.atlantis.trident.Addon;
-            import de.waterdu.atlantis.trident.AddonReloaderTest;
+            import de.waterdu.atlantis.trident.reload.AddonReloaderTest;
             import net.minecraft.world.InteractionResult;
 
             @Addon
@@ -94,7 +99,7 @@ public class AddonReloaderTest {
 
             import de.waterdu.atlantis.network.Synced;
             import de.waterdu.atlantis.trident.Addon;
-            import de.waterdu.atlantis.trident.AddonReloaderTest;
+            import de.waterdu.atlantis.trident.reload.AddonReloaderTest;
 
             @Addon
             public class Main {
@@ -136,7 +141,7 @@ public class AddonReloaderTest {
 
             import de.waterdu.atlantis.file.ConfigFixtures.SamplePlayerData;
             import de.waterdu.atlantis.file.auto.FileBackedObject;
-            import de.waterdu.atlantis.trident.AddonReloaderTest;
+            import de.waterdu.atlantis.trident.reload.AddonReloaderTest;
             import net.minecraft.server.level.ServerPlayer;
 
             @FileBackedObject(mod = "p", path = "progress")
@@ -158,7 +163,7 @@ public class AddonReloaderTest {
             package a.client;
 
             import de.waterdu.atlantis.trident.Addon;
-            import de.waterdu.atlantis.trident.AddonReloaderTest;
+            import de.waterdu.atlantis.trident.reload.AddonReloaderTest;
 
             public class Hud {
                 @Addon.Client

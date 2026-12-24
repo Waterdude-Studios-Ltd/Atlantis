@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.trident;
+package de.waterdu.atlantis.trident.addon;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;

@@ -1,8 +1,9 @@
-package de.waterdu.atlantis.trident;
+package de.waterdu.atlantis.trident.validation;
 
 import com.google.testing.compile.Compilation;
 import com.google.testing.compile.JavaFileObjects;
 import de.waterdu.atlantis.network.internal.AddonMessageValidator;
+import de.waterdu.atlantis.trident.Addon;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;

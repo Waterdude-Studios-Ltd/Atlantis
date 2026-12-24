@@ -1,7 +1,9 @@
-package de.waterdu.atlantis.trident;
+package de.waterdu.atlantis.trident.reload;
 
 import com.google.common.annotations.VisibleForTesting;
 import de.waterdu.atlantis.Atlantis;
+import de.waterdu.atlantis.trident.AddonContext;
+import de.waterdu.atlantis.trident.TridentLogger;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import org.jspecify.annotations.Nullable;
 

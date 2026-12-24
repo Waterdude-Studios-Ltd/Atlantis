@@ -1,6 +1,7 @@
-package de.waterdu.atlantis.trident;
+package de.waterdu.atlantis.trident.reload;
 
 import com.sun.management.HotSpotDiagnosticMXBean;
+import de.waterdu.atlantis.trident.TridentLogger;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import org.jspecify.annotations.Nullable;
 

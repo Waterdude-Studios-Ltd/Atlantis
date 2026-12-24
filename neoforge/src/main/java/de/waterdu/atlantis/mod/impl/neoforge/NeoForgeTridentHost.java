@@ -2,9 +2,9 @@ package de.waterdu.atlantis.mod.impl.neoforge;
 
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionCheck;
-import de.waterdu.atlantis.trident.AddonContainer;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.trident.TridentHost;
+import de.waterdu.atlantis.trident.addon.AddonContainer;
 import net.neoforged.fml.loading.FMLLoader;
 import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforgespi.language.IModInfo;

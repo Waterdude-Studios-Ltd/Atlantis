@@ -4,6 +4,10 @@ import com.google.testing.compile.JavaFileObjects;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.LogCapture;
 import de.waterdu.atlantis.test.TestModLoader;
+import de.waterdu.atlantis.trident.addon.AddonContainer;
+import de.waterdu.atlantis.trident.addon.AddonMetadata;
+import de.waterdu.atlantis.trident.addon.AddonSource;
+import de.waterdu.atlantis.trident.addon.ClientPart;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import io.github.classgraph.ClassGraph;
@@ -16,7 +20,6 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import javax.tools.JavaFileObject;
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -40,6 +43,7 @@ import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
+import javax.tools.JavaFileObject;
 
 import static com.google.testing.compile.CompilationSubject.assertThat;
 import static com.google.testing.compile.Compiler.javac;
@@ -1260,7 +1264,7 @@ public class TridentTest {
      * @param classes a map from each class file path to its bytes
      * @return the path of the jar
      */
-    static Path jar(Path directory, String name, @Nullable String metadata, Map<String, byte[]> classes) throws IOException {
+    public static Path jar(Path directory, String name, @Nullable String metadata, Map<String, byte[]> classes) throws IOException {
         Files.createDirectories(directory);
         var jar = directory.resolve(name);
         try (var output = new JarOutputStream(Files.newOutputStream(jar))) {

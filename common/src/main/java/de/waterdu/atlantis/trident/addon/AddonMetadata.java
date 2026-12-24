@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.trident;
+package de.waterdu.atlantis.trident.addon;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;

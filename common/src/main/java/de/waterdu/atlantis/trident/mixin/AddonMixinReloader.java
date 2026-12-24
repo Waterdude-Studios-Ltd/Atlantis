@@ -1,6 +1,12 @@
-package de.waterdu.atlantis.trident;
+package de.waterdu.atlantis.trident.mixin;
 
+import de.waterdu.atlantis.trident.TridentHost;
+import de.waterdu.atlantis.trident.TridentLogger;
+import de.waterdu.atlantis.trident.reload.AddonDiff;
+import de.waterdu.atlantis.trident.reload.TridentInstrumentation;
+import de.waterdu.atlantis.trident.reload.TridentRedefinitionListener;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.tree.ClassNode;
@@ -296,7 +302,8 @@ public final class AddonMixinReloader {
      * @return {@code true} if a selected config declares the class and it applies to nothing. {@code false} if no
      *     selected config declares it, or if Mixin should have applied it
      */
-    static boolean appliesToNothing(String mixinClassName) {
+    @ApiStatus.Internal
+    public static boolean appliesToNothing(String mixinClassName) {
         var access = AddonMixinReloader.access();
         var name = AddonMixinReloader.binaryName(mixinClassName);
         List<Object> configs;

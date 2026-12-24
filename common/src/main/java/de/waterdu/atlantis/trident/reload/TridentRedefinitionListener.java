@@ -1,5 +1,7 @@
-package de.waterdu.atlantis.trident;
+package de.waterdu.atlantis.trident.reload;
 
+import de.waterdu.atlantis.trident.AddonOwnership;
+import de.waterdu.atlantis.trident.TridentLogger;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.instrument.ClassFileTransformer;

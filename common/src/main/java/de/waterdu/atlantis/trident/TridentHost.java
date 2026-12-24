@@ -1,6 +1,8 @@
 package de.waterdu.atlantis.trident;
 
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
+import de.waterdu.atlantis.trident.addon.AddonContainer;
+import de.waterdu.atlantis.trident.addon.AddonSource;
 
 import org.jspecify.annotations.Nullable;
 

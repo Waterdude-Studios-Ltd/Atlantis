@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.trident;
+package de.waterdu.atlantis.trident.reload;
 
 import org.junit.jupiter.api.Test;
 

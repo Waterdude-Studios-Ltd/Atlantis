@@ -1,8 +1,12 @@
-package de.waterdu.atlantis.trident;
+package de.waterdu.atlantis.trident.reload;
 
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.test.TestModLoader;
+import de.waterdu.atlantis.trident.AddonRegistries;
+import de.waterdu.atlantis.trident.Trident;
+import de.waterdu.atlantis.trident.TridentTest;
+import de.waterdu.atlantis.trident.addon.AddonContainer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;

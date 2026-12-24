@@ -4,6 +4,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import de.waterdu.atlantis.mod.impl.neoforge.NeoForgeTridentHost;
+import de.waterdu.atlantis.trident.mixin.AddonMixins;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import org.jspecify.annotations.Nullable;
 import org.objectweb.asm.tree.ClassNode;

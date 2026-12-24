@@ -1,5 +1,7 @@
-package de.waterdu.atlantis.trident;
+package de.waterdu.atlantis.trident.reload;
 
+import de.waterdu.atlantis.trident.TridentMessage;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Opcodes;
@@ -277,7 +279,8 @@ public record AddonDiff(Set<String> added, Set<String> removed, Map<String, Clas
      * @param node the class node
      * @return the binary names of the targets, sorted
      */
-    static List<String> mixinTargets(ClassNode node) {
+    @ApiStatus.Internal
+    public static List<String> mixinTargets(ClassNode node) {
         var targets = new TreeSet<String>();
         var annotation = AddonDiff.mixinAnnotation(node);
         if (annotation == null || annotation.values == null) {

@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.trident;
+package de.waterdu.atlantis.trident.reload;
 
 import com.google.common.annotations.VisibleForTesting;
 import com.google.gson.JsonParser;
@@ -17,11 +17,28 @@ import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.network.internal.AddonSchemas;
 import de.waterdu.atlantis.network.internal.handshake.Handshake;
 import de.waterdu.atlantis.permission.PermissionRegistry;
+import de.waterdu.atlantis.trident.Addon;
+import de.waterdu.atlantis.trident.AddonContext;
+import de.waterdu.atlantis.trident.AddonOwnership;
+import de.waterdu.atlantis.trident.AddonProblem;
+import de.waterdu.atlantis.trident.AddonRegistries;
+import de.waterdu.atlantis.trident.Trident;
+import de.waterdu.atlantis.trident.TridentHost;
+import de.waterdu.atlantis.trident.TridentLogger;
+import de.waterdu.atlantis.trident.TridentMessage;
+import de.waterdu.atlantis.trident.WorldGuard;
+import de.waterdu.atlantis.trident.addon.AddonContainer;
+import de.waterdu.atlantis.trident.addon.AddonMetadata;
+import de.waterdu.atlantis.trident.addon.ClientPart;
+import de.waterdu.atlantis.trident.mixin.AddonMixinReloader;
+import de.waterdu.atlantis.trident.mixin.AddonMixins;
+import de.waterdu.atlantis.trident.validation.AddonClientApi;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.server.CommandRegistry;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.TickTask;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.annotation.Annotation;
@@ -1610,7 +1627,8 @@ public final class AddonReloader {
      *
      * @param container the addon
      */
-    static void setUpAtStart(AddonContainer container) {
+    @ApiStatus.Internal
+    public static void setUpAtStart(AddonContainer container) {
         var id = container.id();
         var failures = new ArrayList<Throwable>();
         try {
@@ -1795,7 +1813,8 @@ public final class AddonReloader {
      * @param id the ID of the addon
      * @return {@code true} if {@link #turnOff} must keep them
      */
-    static boolean isNeededByContent(String id) {
+    @ApiStatus.Internal
+    public static boolean isNeededByContent(String id) {
         return AddonReloader.withDependents(id).stream().anyMatch(AddonReloader::hasContent);
     }
 
@@ -1805,7 +1824,8 @@ public final class AddonReloader {
      * @param id the ID of the addon
      * @return {@code true} if it did
      */
-    static boolean hasContent(String id) {
+    @ApiStatus.Internal
+    public static boolean hasContent(String id) {
         var context = AddonContext.find(id);
         return AddonRegistries.hasContent(id) || KEPT_CONTENT.containsKey(id) || (context != null && context.hasContent());
     }

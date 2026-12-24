@@ -13,6 +13,7 @@ import de.waterdu.atlantis.ui.api.AtlantisUI;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.server.CommandRegistry;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
 import java.util.LinkedHashMap;
@@ -107,7 +108,8 @@ public final class AddonRegistries {
      *     addon that stays registered can read them
      * @return the number of removed registrations, by registry
      */
-    static Map<String, Integer> teardownRegistries(String addonId, boolean keepConfigs) {
+    @ApiStatus.Internal
+    public static Map<String, Integer> teardownRegistries(String addonId, boolean keepConfigs) {
         var removed = new LinkedHashMap<String, Integer>();
         removed.put(PAGES, AddonRegistries.closeUIs(addonId));
         removed.put(LISTENERS, AddonRegistries.safely(addonId, LISTENERS, () -> ListenerEvent.unlistenAll(addonId)));
@@ -197,7 +199,8 @@ public final class AddonRegistries {
      * @param addonId the ID of the addon
      * @return {@code true} if the addon registered such content
      */
-    static boolean hasContent(String addonId) {
+    @ApiStatus.Internal
+    public static boolean hasContent(String addonId) {
         return RESTART_REQUIRED.getOrDefault(addonId, Set.of()).stream().anyMatch(reason -> !NO_CONTENT.contains(reason));
     }
 

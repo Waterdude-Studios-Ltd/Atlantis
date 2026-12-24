@@ -1,5 +1,7 @@
-package de.waterdu.atlantis.trident;
+package de.waterdu.atlantis.trident.addon;
 
+import de.waterdu.atlantis.trident.TridentTest;
+import de.waterdu.atlantis.trident.reload.AddonDiff;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 

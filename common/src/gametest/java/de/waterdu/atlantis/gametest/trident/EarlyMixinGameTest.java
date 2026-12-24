@@ -2,8 +2,8 @@ package de.waterdu.atlantis.gametest.trident;
 
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.mod.Mods;
-import de.waterdu.atlantis.trident.AddonReloader;
 import de.waterdu.atlantis.trident.Trident;
+import de.waterdu.atlantis.trident.reload.AddonReloader;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.MinecraftServer;
 

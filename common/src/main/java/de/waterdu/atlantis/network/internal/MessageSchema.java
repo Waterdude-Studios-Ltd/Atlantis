@@ -1,9 +1,9 @@
 package de.waterdu.atlantis.network.internal;
 
-import de.waterdu.atlantis.network.MessageId;
 import de.waterdu.atlantis.network.AddonMessage;
-import de.waterdu.atlantis.trident.AddonContainer;
+import de.waterdu.atlantis.network.MessageId;
 import de.waterdu.atlantis.trident.Trident;
+import de.waterdu.atlantis.trident.addon.AddonContainer;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.minecraft.resources.ResourceLocation;
 import org.jspecify.annotations.NullMarked;

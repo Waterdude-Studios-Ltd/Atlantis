@@ -1,7 +1,10 @@
-package de.waterdu.atlantis.trident;
+package de.waterdu.atlantis.trident.mixin;
 
 import com.google.common.base.Throwables;
+import de.waterdu.atlantis.trident.TridentLogger;
+import de.waterdu.atlantis.trident.addon.AddonContainer;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 import org.spongepowered.asm.mixin.MixinEnvironment;
 import org.spongepowered.asm.mixin.Mixins;
@@ -30,7 +33,8 @@ import java.util.function.Supplier;
  * On NeoForge, the addon locator registers most configs before the game loads, and {@code AddonMixinGate} runs the
  * discovery while Mixin selects them. This class only adds the configs that the locator did not register.
  */
-final class AddonMixins {
+@ApiStatus.Internal
+public final class AddonMixins {
 
     private static final String MOD_ID_DECORATION = "fabric-modId";
     private static final String CONFIG_CLASS = "org.spongepowered.asm.mixin.transformer.Config";
@@ -57,7 +61,7 @@ final class AddonMixins {
      *
      * @param addons the addons in load order
      */
-    static void register(Collection<AddonContainer> addons) {
+    public static void register(Collection<AddonContainer> addons) {
         var owners = new LinkedHashMap<String, String>();
         for (var addon : addons) {
             for (var config : addon.metadata().mixins()) {
@@ -108,7 +112,7 @@ final class AddonMixins {
      * Adds the configs that {@link #register(Collection)} kept because Mixin was selecting configs. It does nothing if
      * there are none, or if this thread is still in {@link #whileSelecting(Supplier)}. Other threads never stop it.
      */
-    static void registerDeferred() {
+    public static void registerDeferred() {
         AddonMixins.registerDeferred(AddonMixins::add);
     }
 
@@ -132,7 +136,7 @@ final class AddonMixins {
      * Logs an error that names each config that {@link #register(Collection)} kept and that was never added. The
      * bootstrap calls this after its discovery, when every kept config must have been added.
      */
-    static synchronized void reportDeferred() {
+    public static synchronized void reportDeferred() {
         if (DEFERRED.isEmpty()) {
             return;
         }
@@ -149,7 +153,7 @@ final class AddonMixins {
      * @param <T> the type of the result
      * @return the result of the action
      */
-    static <T> T whileSelecting(Supplier<T> action) {
+    public static <T> T whileSelecting(Supplier<T> action) {
         var outer = SELECTING.get();
         SELECTING.set(true);
         try {
@@ -172,7 +176,7 @@ final class AddonMixins {
     /**
      * Drops the configs that {@link #register(Collection)} kept, so that {@link #registerDeferred()} adds nothing.
      */
-    static synchronized void clearDeferred() {
+    public static synchronized void clearDeferred() {
         DEFERRED.clear();
     }
 
@@ -358,7 +362,7 @@ final class AddonMixins {
      * @param config the resource name of the config
      * @return {@code true} if the config was left out
      */
-    static boolean isLeftOut(String config) {
+    public static boolean isLeftOut(String config) {
         return LEFT_OUT.contains(config);
     }
 
@@ -415,7 +419,7 @@ final class AddonMixins {
      *
      * @return the registered configs by name, or an empty map if the configs of Mixin cannot be read
      */
-    static Map<String, IMixinConfig> registeredConfigs() {
+    public static Map<String, IMixinConfig> registeredConfigs() {
         var all = AddonMixins.allConfigs();
         var configs = new LinkedHashMap<String, IMixinConfig>();
         for (var phase : PHASES) {
@@ -652,7 +656,7 @@ final class AddonMixins {
      * @return the private lookup
      * @throws IllegalAccessException if the module of the type does not allow private access
      */
-    static MethodHandles.Lookup lookup(Class<?> type) throws IllegalAccessException {
+    public static MethodHandles.Lookup lookup(Class<?> type) throws IllegalAccessException {
         return MethodHandles.privateLookupIn(type, MethodHandles.lookup());
     }
 }

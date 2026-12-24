@@ -1,9 +1,10 @@
-package de.waterdu.atlantis.trident;
+package de.waterdu.atlantis.trident.addon;
 
 import de.waterdu.atlantis.mod.version.UpdateChecker;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 import de.waterdu.atlantis.network.AddonMessage;
 import de.waterdu.atlantis.network.AddonRequest;
+import de.waterdu.atlantis.trident.Addon;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.annotation.Annotation;

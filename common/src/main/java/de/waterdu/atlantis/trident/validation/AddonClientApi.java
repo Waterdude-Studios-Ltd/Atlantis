@@ -1,6 +1,11 @@
-package de.waterdu.atlantis.trident;
+package de.waterdu.atlantis.trident.validation;
 
+import de.waterdu.atlantis.trident.TridentMessage;
+import de.waterdu.atlantis.trident.addon.AddonContainer;
+import de.waterdu.atlantis.trident.addon.AddonSource;
+import de.waterdu.atlantis.trident.reload.AddonReloader;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 import org.objectweb.asm.ClassReader;
 
@@ -17,7 +22,8 @@ import java.util.regex.Pattern;
  * a compile reaches a watching server, and a jar from another build reaches any server, without that task.
  * The check reads only bytes, so it loads no class.
  */
-final class AddonClientApi {
+@ApiStatus.Internal
+public final class AddonClientApi {
 
     /**
      * The client package of Atlantis, with dots, because the isolation checks of Atlantis' own build refuse a constant
@@ -48,7 +54,7 @@ final class AddonClientApi {
      * @return the problem, which names the classes and the client types, without an end mark, or {@code null} if
      *     there is none
      */
-    static @Nullable TridentMessage problem(AddonContainer container, boolean dedicatedServer, boolean runtimeChange) {
+    public static @Nullable TridentMessage problem(AddonContainer container, boolean dedicatedServer, boolean runtimeChange) {
         var source = container.source().snapshot();
         var uses = new ArrayList<TridentMessage>();
         for (var name : source.classNames()) {

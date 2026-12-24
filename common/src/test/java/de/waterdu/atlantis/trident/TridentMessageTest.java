@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.trident;
 
+import de.waterdu.atlantis.trident.reload.AddonReloader;
 import de.waterdu.atlantis.util.text.Tags;
 import org.junit.jupiter.api.Test;
 

@@ -1,7 +1,10 @@
-package de.waterdu.atlantis.trident;
+package de.waterdu.atlantis.trident.reload;
 
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.Settings;
+import de.waterdu.atlantis.trident.Trident;
+import de.waterdu.atlantis.trident.TridentLogger;
+import de.waterdu.atlantis.trident.addon.AddonContainer;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import org.jspecify.annotations.Nullable;
 

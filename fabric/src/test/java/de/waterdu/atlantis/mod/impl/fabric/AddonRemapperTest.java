@@ -1,10 +1,10 @@
 package de.waterdu.atlantis.mod.impl.fabric;
 
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
-import de.waterdu.atlantis.trident.AddonContainer;
-import de.waterdu.atlantis.trident.AddonSource;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.trident.TridentHost;
+import de.waterdu.atlantis.trident.addon.AddonContainer;
+import de.waterdu.atlantis.trident.addon.AddonSource;
 import net.fabricmc.mappingio.MappingReader;
 import net.fabricmc.mappingio.tree.MemoryMappingTree;
 import org.junit.jupiter.api.Test;

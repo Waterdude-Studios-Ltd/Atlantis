@@ -3,6 +3,7 @@ package de.waterdu.atlantis.trident;
 import com.google.common.annotations.VisibleForTesting;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.mod.Mods;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -195,7 +196,8 @@ public final class AddonContext {
     /**
      * Undoes the registrations of {@link #recordContent(Runnable)}, in reverse order.
      */
-    void undoContent() {
+    @ApiStatus.Internal
+    public void undoContent() {
         this.undo(this.takeContent());
     }
 
@@ -204,7 +206,8 @@ public final class AddonContext {
      *
      * @param actions the actions, in the order of recording
      */
-    void undo(List<Runnable> actions) {
+    @ApiStatus.Internal
+    public void undo(List<Runnable> actions) {
         actions.reversed().forEach(this::runSafely);
     }
 
@@ -215,7 +218,8 @@ public final class AddonContext {
      *
      * @param needed {@code true} if content needs the addon
      */
-    void turnOff(boolean needed) {
+    @ApiStatus.Internal
+    public void turnOff(boolean needed) {
         var content = this.takeContent();
         var own = new ArrayList<Runnable>();
         if (needed) {
@@ -239,7 +243,8 @@ public final class AddonContext {
      *
      * @return the undo actions, in the order of recording
      */
-    synchronized List<Runnable> takeContent() {
+    @ApiStatus.Internal
+    public synchronized List<Runnable> takeContent() {
         var content = List.copyOf(this.contentUndo);
         this.contentUndo.clear();
         return content;

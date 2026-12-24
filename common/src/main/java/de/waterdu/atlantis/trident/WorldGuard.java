@@ -4,7 +4,9 @@ import com.google.common.annotations.VisibleForTesting;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.file.AtlantisConfig;
+import de.waterdu.atlantis.trident.reload.AddonReloader;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
 import java.nio.file.Path;
@@ -103,7 +105,8 @@ public final class WorldGuard {
      *
      * @param problem the problem
      */
-    static synchronized void record(AddonProblem problem) {
+    @ApiStatus.Internal
+    public static synchronized void record(AddonProblem problem) {
         var id = problem.id();
         if (id == null || RECORDED.stream().noneMatch(recorded -> id.equals(recorded.id()))) {
             RECORDED.add(problem);
@@ -116,7 +119,8 @@ public final class WorldGuard {
      *
      * @param problem the problem of an addon whose ID is known
      */
-    static synchronized void replace(AddonProblem problem) {
+    @ApiStatus.Internal
+    public static synchronized void replace(AddonProblem problem) {
         RECORDED.removeIf(recorded -> Objects.equals(recorded.id(), problem.id()));
         RECORDED.add(problem);
     }
@@ -139,7 +143,8 @@ public final class WorldGuard {
      *
      * @param id the ID of the addon
      */
-    static synchronized void forget(String id) {
+    @ApiStatus.Internal
+    public static synchronized void forget(String id) {
         RECORDED.removeIf(problem -> id.equals(problem.id()));
     }
 
@@ -149,7 +154,8 @@ public final class WorldGuard {
      *
      * @param id the ID of the addon
      */
-    static void recovered(String id) {
+    @ApiStatus.Internal
+    public static void recovered(String id) {
         if (AddonReloader.hasContent(id)) {
             return;
         }
@@ -367,7 +373,8 @@ public final class WorldGuard {
      * @param error the failure
      * @return the text
      */
-    static TridentMessage data(Throwable error) {
+    @ApiStatus.Internal
+    public static TridentMessage data(Throwable error) {
         String text;
         try {
             text = error.toString();

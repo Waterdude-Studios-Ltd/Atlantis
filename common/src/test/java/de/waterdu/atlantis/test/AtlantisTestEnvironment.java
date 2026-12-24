@@ -17,7 +17,7 @@ import de.waterdu.atlantis.network.internal.handshake.Handshake;
 import de.waterdu.atlantis.trident.AddonContext;
 import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.trident.AddonRegistries;
-import de.waterdu.atlantis.trident.AddonReloader;
+import de.waterdu.atlantis.trident.reload.AddonReloader;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import de.waterdu.atlantis.util.config.Leaderboard;
 import de.waterdu.atlantis.util.placeholder.AtlantisPlaceholderProxy;

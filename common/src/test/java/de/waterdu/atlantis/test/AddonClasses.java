@@ -1,8 +1,8 @@
 package de.waterdu.atlantis.test;
 
-import de.waterdu.atlantis.trident.AddonContainer;
-import de.waterdu.atlantis.trident.AddonMetadata;
-import de.waterdu.atlantis.trident.AddonSource;
+import de.waterdu.atlantis.trident.addon.AddonContainer;
+import de.waterdu.atlantis.trident.addon.AddonMetadata;
+import de.waterdu.atlantis.trident.addon.AddonSource;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;

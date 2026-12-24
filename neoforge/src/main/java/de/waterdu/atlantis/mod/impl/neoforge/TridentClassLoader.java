@@ -2,9 +2,9 @@ package de.waterdu.atlantis.mod.impl.neoforge;
 
 import cpw.mods.cl.ModuleClassLoader;
 import cpw.mods.modlauncher.Launcher;
-import de.waterdu.atlantis.trident.AddonContainer;
-import de.waterdu.atlantis.trident.AddonSource;
 import de.waterdu.atlantis.trident.TridentLogger;
+import de.waterdu.atlantis.trident.addon.AddonContainer;
+import de.waterdu.atlantis.trident.addon.AddonSource;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;

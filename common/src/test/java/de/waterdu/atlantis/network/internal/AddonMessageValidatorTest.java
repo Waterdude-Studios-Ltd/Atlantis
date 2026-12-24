@@ -3,16 +3,14 @@ package de.waterdu.atlantis.network.internal;
 import com.google.testing.compile.Compilation;
 import com.google.testing.compile.JavaFileObjects;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
-import de.waterdu.atlantis.trident.AddonSourceSets;
-import de.waterdu.atlantis.trident.AddonValidator;
+import de.waterdu.atlantis.trident.validation.AddonSourceSets;
+import de.waterdu.atlantis.trident.validation.AddonValidator;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import javax.annotation.processing.Processor;
-import javax.tools.JavaFileObject;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -22,6 +20,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.ServiceLoader;
+import javax.annotation.processing.Processor;
+import javax.tools.JavaFileObject;
 
 import static com.google.testing.compile.CompilationSubject.assertThat;
 import static com.google.testing.compile.Compiler.javac;

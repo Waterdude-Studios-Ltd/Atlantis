@@ -8,10 +8,10 @@ import de.waterdu.atlantis.file.auto.FileBackedObject;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import de.waterdu.atlantis.trident.AddonOwnership;
-import de.waterdu.atlantis.trident.AddonReloader;
-import de.waterdu.atlantis.trident.TridentHost;
 import de.waterdu.atlantis.trident.Trident;
+import de.waterdu.atlantis.trident.TridentHost;
 import de.waterdu.atlantis.trident.WorldGuard;
+import de.waterdu.atlantis.trident.reload.AddonReloader;
 import de.waterdu.atlantis.ui.api.PageKey;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 

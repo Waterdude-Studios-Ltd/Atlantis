@@ -1,5 +1,6 @@
-package de.waterdu.atlantis.trident;
+package de.waterdu.atlantis.trident.addon;
 
+import de.waterdu.atlantis.trident.reload.AddonDiff;
 import org.jspecify.annotations.Nullable;
 
 import java.io.ByteArrayInputStream;

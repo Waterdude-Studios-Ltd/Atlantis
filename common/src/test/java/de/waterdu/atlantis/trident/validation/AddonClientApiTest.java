@@ -1,5 +1,8 @@
-package de.waterdu.atlantis.trident;
+package de.waterdu.atlantis.trident.validation;
 
+import de.waterdu.atlantis.trident.addon.AddonContainer;
+import de.waterdu.atlantis.trident.addon.AddonMetadata;
+import de.waterdu.atlantis.trident.addon.AddonSource;
 import org.junit.jupiter.api.Test;
 import org.objectweb.asm.Attribute;
 import org.objectweb.asm.ByteVector;

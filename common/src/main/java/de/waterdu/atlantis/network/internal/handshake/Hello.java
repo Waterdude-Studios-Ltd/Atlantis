@@ -6,7 +6,7 @@ import de.waterdu.atlantis.network.internal.AddonSchemas;
 import de.waterdu.atlantis.network.internal.frame.BadFrameException;
 import de.waterdu.atlantis.network.internal.frame.FrameKind;
 import de.waterdu.atlantis.network.internal.frame.FrameReader;
-import de.waterdu.atlantis.trident.AddonMetadata;
+import de.waterdu.atlantis.trident.addon.AddonMetadata;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.minecraft.network.FriendlyByteBuf;
 

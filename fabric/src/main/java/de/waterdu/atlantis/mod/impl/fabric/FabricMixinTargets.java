@@ -1,6 +1,6 @@
 package de.waterdu.atlantis.mod.impl.fabric;
 
-import de.waterdu.atlantis.trident.AddonMixinReloader;
+import de.waterdu.atlantis.trident.mixin.AddonMixinReloader;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.impl.launch.FabricLauncherBase;

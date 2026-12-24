@@ -6,6 +6,14 @@ import de.waterdu.atlantis.file.FileExtensions;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 import de.waterdu.atlantis.network.AddonMessage;
 import de.waterdu.atlantis.network.AddonRequest;
+import de.waterdu.atlantis.trident.addon.AddonContainer;
+import de.waterdu.atlantis.trident.addon.AddonMetadata;
+import de.waterdu.atlantis.trident.addon.AddonSource;
+import de.waterdu.atlantis.trident.addon.ClientPart;
+import de.waterdu.atlantis.trident.mixin.AddonMixins;
+import de.waterdu.atlantis.trident.reload.AddonDiff;
+import de.waterdu.atlantis.trident.reload.AddonReloader;
+import de.waterdu.atlantis.trident.validation.AddonClientApi;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import de.waterdu.atlantis.util.bootstrap.Entrypoint;
@@ -14,6 +22,7 @@ import de.waterdu.atlantis.util.java.version.Version;
 import de.waterdu.atlantis.util.java.version.VersionRange;
 import io.github.classgraph.ClassGraph;
 import io.github.classgraph.ClassInfo;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Opcodes;
@@ -391,7 +400,8 @@ public final class Trident {
      * @return the problems, or an empty list if the replacement is valid
      * @throws IllegalStateException if Trident has not discovered addons yet
      */
-    static List<TridentMessage> replacementProblems(AddonMetadata metadata) {
+    @ApiStatus.Internal
+    public static List<TridentMessage> replacementProblems(AddonMetadata metadata) {
         var host = Trident.requireHost();
         var id = metadata.id();
         var problems = new ArrayList<TridentMessage>();
@@ -446,7 +456,8 @@ public final class Trident {
      * @param next the metadata of the new generation
      * @return the problem, or {@code null} if the value stays
      */
-    static @Nullable TridentMessage clientChange(AddonMetadata current, AddonMetadata next) {
+    @ApiStatus.Internal
+    public static @Nullable TridentMessage clientChange(AddonMetadata current, AddonMetadata next) {
         if (next.client() == current.client()) {
             return null;
         }
@@ -472,7 +483,8 @@ public final class Trident {
      * @return the problems, or an empty list if the addon can be added
      * @throws IllegalStateException if Trident has not discovered addons yet
      */
-    static List<TridentMessage> additionProblems(AddonMetadata metadata) {
+    @ApiStatus.Internal
+    public static List<TridentMessage> additionProblems(AddonMetadata metadata) {
         var host = Trident.requireHost();
         var id = metadata.id();
         var problems = new ArrayList<TridentMessage>();
@@ -940,7 +952,8 @@ public final class Trident {
      * @param jar the file
      * @return the name of the folder and the file
      */
-    static String describe(Path jar) {
+    @ApiStatus.Internal
+    public static String describe(Path jar) {
         var folder = jar.toAbsolutePath().normalize().getParent();
         return folder == null || folder.getFileName() == null ? jar.getFileName().toString() : folder.getFileName() + "/" + jar.getFileName();
     }
@@ -951,7 +964,8 @@ public final class Trident {
      * @param folder the folder
      * @return the relative path, or the absolute path if the folder is outside the working folder
      */
-    static String display(Path folder) {
+    @ApiStatus.Internal
+    public static String display(Path folder) {
         var working = Path.of("").toAbsolutePath().normalize();
         var absolute = folder.toAbsolutePath().normalize();
         return absolute.startsWith(working) && !absolute.equals(working) ? working.relativize(absolute).toString() : absolute.toString();
@@ -1098,7 +1112,8 @@ public final class Trident {
      *
      * @return the paths, or {@code null} if the property is not set or no path exists
      */
-    static @Nullable List<Path> devAddon() {
+    @ApiStatus.Internal
+    public static @Nullable List<Path> devAddon() {
         var property = System.getProperty(DEV_PROPERTY);
         if (property == null || property.isBlank()) {
             return null;
@@ -1115,7 +1130,8 @@ public final class Trident {
      * @param paths the paths of the addon
      * @return {@code true} if the property names each of the paths
      */
-    static boolean isDevAddon(List<Path> paths) {
+    @ApiStatus.Internal
+    public static boolean isDevAddon(List<Path> paths) {
         var property = System.getProperty(DEV_PROPERTY);
         return property != null && !paths.isEmpty() && Trident.declaredDevPaths(property).containsAll(paths);
     }
@@ -1139,7 +1155,8 @@ public final class Trident {
      *
      * @return the ID, or {@code null} if there is no dev addon or it has no valid {@code addon.json}
      */
-    static @Nullable String devAddonId() {
+    @ApiStatus.Internal
+    public static @Nullable String devAddonId() {
         var paths = Trident.devAddon();
         if (paths == null) {
             return null;
@@ -1740,7 +1757,8 @@ public final class Trident {
      * @return the host that Trident used for discovery
      * @throws IllegalStateException if Trident has not discovered addons yet
      */
-    static TridentHost requireHost() {
+    @ApiStatus.Internal
+    public static TridentHost requireHost() {
         var current = host;
         if (current == null) {
             throw new IllegalStateException("Trident has not discovered addons yet");

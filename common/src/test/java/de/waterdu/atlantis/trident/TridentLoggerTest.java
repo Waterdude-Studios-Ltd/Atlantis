@@ -2,6 +2,9 @@ package de.waterdu.atlantis.trident;
 
 import de.waterdu.atlantis.AtlantisLogger.Severity;
 import de.waterdu.atlantis.test.LogCapture;
+import de.waterdu.atlantis.trident.addon.AddonContainer;
+import de.waterdu.atlantis.trident.addon.AddonMetadata;
+import de.waterdu.atlantis.trident.addon.AddonSource;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;

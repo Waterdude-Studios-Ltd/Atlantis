@@ -17,6 +17,7 @@ import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.LogCapture;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.test.TestModLoader;
+import de.waterdu.atlantis.trident.reload.AddonReloader;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import net.minecraft.core.MappedRegistry;
 import net.minecraft.core.registries.Registries;
