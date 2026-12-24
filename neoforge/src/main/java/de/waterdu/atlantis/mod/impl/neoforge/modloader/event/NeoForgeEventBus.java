@@ -5,6 +5,7 @@ import de.waterdu.atlantis.mod.object.ModObjectKey;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEventBus;
 import de.waterdu.atlantis.trident.AddonContext;
 import de.waterdu.atlantis.trident.AddonOwnership;
+import de.waterdu.atlantis.trident.AddonRegistries;
 import de.waterdu.atlantis.trident.TridentLogger;
 import net.neoforged.bus.api.Event;
 import net.neoforged.bus.api.IEventBus;
@@ -91,7 +92,8 @@ public class NeoForgeEventBus extends UEventBus<IEventBus, Event> {
 
     /**
      * Records the undo action of a listener. A listener of the mod bus counts as content of the registries, because the
-     * mod bus posts the events that register blocks, items and other entries.
+     * mod bus posts the events that register blocks, items and other entries. The addon then needs a restart for a reload or
+     * unload, because these events do not come again.
      *
      * @param addonId the ID of the addon
      * @param undo the action that removes the listener
@@ -100,6 +102,7 @@ public class NeoForgeEventBus extends UEventBus<IEventBus, Event> {
         var context = AddonContext.of(addonId);
         if (this.isModBus()) {
             context.recordContent(undo);
+            AddonRegistries.markRestartRequired(addonId, "listens to the mod event bus of NeoForge");
         } else {
             context.record(undo);
         }

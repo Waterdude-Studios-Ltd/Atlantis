@@ -18,6 +18,7 @@ import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.level.ConfigurableLevel;
 import de.waterdu.atlantis.util.level.LevelPosition;
 import de.waterdu.atlantis.util.level.LocalPosition;
+import de.waterdu.atlantis.util.server.ServerUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.Connection;
@@ -25,6 +26,7 @@ import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.server.level.ServerBossEvent;
 import net.minecraft.server.level.ServerPlayer;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -122,6 +124,174 @@ public final class OccasionGameTest {
     }
 
     /**
+     * Checks that a member of a queue stays where they are when they are removed, when the queue ends, and when its
+     * {@code onComplete} puts them into a match, and that the end of the match still brings them back.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void aQueueMovesNobody(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var home = position(helper, new BlockPos(2, 2, 2));
+        var arena = position(helper, new BlockPos(3, 2, 3));
+        var recovery = position(helper, new BlockPos(1, 2, 1));
+        home.teleport(player);
+        var queue = Occasion.builder().newMoment().build().build();
+        queue.addMembers(player);
+        queue.removeMember(player);
+        assertAt(helper, player, home);
+
+        queue.addMembers(player);
+        queue.complete();
+        assertAt(helper, player, home);
+
+        var match = Occasion.builder().recoveryPosition(recovery).newMoment().startPosition(arena).build().build();
+        var next = Occasion.builder().onComplete(__ -> {
+            match.addMembers(player);
+            match.teleportAllToStart();
+        }).newMoment().build().build();
+        next.addMembers(player);
+        next.complete();
+        assertAt(helper, player, arena);
+        helper.assertTrue(match.isMember(player), "the match has no member");
+
+        match.complete();
+        assertAt(helper, player, recovery);
+        helper.succeed();
+    }
+
+    /**
+     * Checks that a player of a match in a tournament goes back to the lobby of the tournament when the match ends, and to the
+     * recovery position when the tournament ends.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void aMatchEndsInTheLobbyOfItsTournament(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var lobby = position(helper, new BlockPos(2, 2, 2));
+        var arena = position(helper, new BlockPos(3, 2, 3));
+        var recovery = position(helper, new BlockPos(1, 2, 1));
+        var tournament = Occasion.builder().recoveryPosition(recovery).newMoment().startPosition(lobby).build().build();
+        tournament.addMembers(player);
+        tournament.teleportAllToStart();
+        var match = Occasion.builder().recoveryPosition(recovery).newMoment().startPosition(arena).build().build();
+        match.addMembers(player);
+        match.teleportAllToStart();
+        assertAt(helper, player, arena);
+
+        match.complete();
+        assertAt(helper, player, lobby);
+
+        tournament.complete();
+        assertAt(helper, player, recovery);
+        helper.succeed();
+    }
+
+    /**
+     * Checks that a player stays in the match where they stand when a sign-up with a recovery position ends, also if they are in a
+     * tournament with a start position too. Several players make the random order of the occasions show a fault.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void aSignUpThatEndsKeepsThePlayerInTheirMatch(GameTestHelper helper) {
+        var lobby = position(helper, new BlockPos(2, 2, 2));
+        var arena = position(helper, new BlockPos(3, 2, 3));
+        var recovery = position(helper, new BlockPos(1, 2, 1));
+        for (var i = 0; i < 10; i++) {
+            var player = GameTestPlayers.mock(helper);
+            var tournament = Occasion.builder().newMoment().startPosition(lobby).build().build();
+            var match = Occasion.builder().newMoment().startPosition(arena).build().newMoment().build().build();
+            for (var occasion : List.of(tournament, match)) {
+                occasion.addMembers(player);
+                occasion.teleportAllToStart();
+            }
+
+            match.incrementMoment();
+            var signUp = Occasion.builder().recoveryPosition(recovery).newMoment().build().build();
+            signUp.addMembers(player);
+            signUp.complete();
+            assertAt(helper, player, arena);
+            match.complete();
+            tournament.complete();
+        }
+
+        helper.succeed();
+    }
+
+    /**
+     * Checks that an {@code onEnd} can start its own moment again, for example for the next round, and that each round starts and
+     * ends once.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void aMomentCanRepeatItself(GameTestHelper helper) {
+        var calls = new ArrayList<String>();
+        var occasion = Occasion.builder()
+                .onComplete(__ -> calls.add("complete"))
+                .newMoment().onStart(__ -> calls.add("start")).onEnd(moment -> {
+                    calls.add("end");
+                    if (calls.size() < 4) {
+                        moment.occasion().gotoMoment(0);
+                    }
+                }).build()
+                .build();
+
+        helper.assertFalse(occasion.incrementMoment(), "the occasion completed after the first round");
+        helper.assertValueEqual(calls, List.of("start", "end", "start"), "calls after the first round");
+        helper.assertTrue(occasion.incrementMoment(), "the occasion goes on after the last round");
+        helper.assertValueEqual(calls, List.of("start", "end", "start", "end", "complete"), "calls after the last round");
+        helper.succeed();
+    }
+
+    /**
+     * Checks that members who wait in a moment without a start position stay where they are when the match is called off, and that
+     * members whose addon teleported them itself leave the arena, also from a later moment without a start position.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void onlyAMomentThatRanMovesItsMembers(GameTestHelper helper) {
+        var home = position(helper, new BlockPos(2, 2, 2));
+        var arena = position(helper, new BlockPos(3, 2, 3));
+        for (var completes : List.of(true, false)) {
+            var player = GameTestPlayers.mock(helper);
+            home.teleport(player);
+            var calledOff = Occasion.builder().newMoment().build().newMoment().startPosition(arena).build().build();
+            calledOff.addMembers(player);
+            OccasionGameTest.end(calledOff, player, completes);
+            assertAt(helper, player, home);
+
+            var match = Occasion.builder().newMoment().startPosition(arena).build().newMoment().build().build();
+            match.addMembers(player);
+            arena.teleport(player);
+            match.incrementMoment();
+            OccasionGameTest.end(match, player, completes);
+            var spawn = ServerUtils.spawnPoint().position().getBlockPos();
+            helper.assertTrue(player.blockPosition().equals(spawn), "the player is at " + player.blockPosition() + ", not at the spawn " + spawn);
+        }
+
+        helper.succeed();
+    }
+
+    /**
+     * Takes the only member out of an occasion.
+     *
+     * @param occasion the occasion
+     * @param player the member
+     * @param completes {@code true} to complete the occasion, {@code false} to remove the member
+     */
+    private static void end(Occasion occasion, ServerPlayer player, boolean completes) {
+        if (completes) {
+            occasion.complete();
+        } else {
+            occasion.removeMember(player);
+        }
+    }
+
+    /**
      * Checks that every member leaves the arena when the callbacks at the end of an occasion throw.
      *
      * @param helper the GameTest helper
@@ -169,6 +339,7 @@ public final class OccasionGameTest {
     public static void theCallbacksOfTheEndCanCompleteTheOccasion(GameTestHelper helper) {
         var completions = new AtomicInteger();
         var removals = new AtomicInteger();
+        var ends = new AtomicInteger();
         for (var increments : List.of(true, false)) {
             var players = List.of(GameTestPlayers.mock(helper), GameTestPlayers.mock(helper));
             var occasion = Occasion.builder()
@@ -180,7 +351,10 @@ public final class OccasionGameTest {
                             match.complete();
                         }
                     })
-                    .newMoment().onEnd(moment -> moment.occasion().complete()).build()
+                    .newMoment().onEnd(moment -> {
+                        ends.incrementAndGet();
+                        moment.occasion().complete();
+                    }).build()
                     .build();
             players.forEach(occasion::addMembers);
 
@@ -190,10 +364,13 @@ public final class OccasionGameTest {
                 occasion.removeMember(players.getFirst());
             }
 
+            occasion.complete();
+            helper.assertTrue(occasion.incrementMoment(), "a completed occasion goes on");
             helper.assertTrue(occasion.completed(), "the occasion is not completed");
             helper.assertValueEqual(countMembers(occasion), 0, "members");
         }
 
+        helper.assertValueEqual(ends.get(), 2, "calls of onEnd");
         helper.assertValueEqual(completions.get(), 2, "calls of onComplete");
         helper.assertValueEqual(removals.get(), 4, "calls of onPlayerRemoved");
         helper.succeed();

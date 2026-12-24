@@ -431,6 +431,24 @@ public final class OccasionRecoveryGameTest {
     }
 
     /**
+     * Checks that a member of a queue who logs out stays where they were, also when the queue removes them while they are offline.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void aMemberOfAQueueWhoLogsOutStays(GameTestHelper helper) {
+        var member = new OccasionMember(helper);
+        var queue = Occasion.builder().newMoment().timeout(OccasionMember.LONG_TIMEOUT).build().build();
+        queue.addMembers(member.player);
+        GameTestPlayers.logOut(member.player);
+        queue.removeMember(member.reference);
+        queue.complete();
+
+        member.logInAndAssertAt(OccasionMember.HOME);
+        helper.succeed();
+    }
+
+    /**
      * Checks that a player who was removed from a queue while offline stays in the match that still runs, and that the
      * entry of the queue is not used later.
      *

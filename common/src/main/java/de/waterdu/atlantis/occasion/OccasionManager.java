@@ -43,6 +43,7 @@ public final class OccasionManager {
     private static final Set<Occasion> OCCASIONS = Sets.newConcurrentHashSet();
     private static final Map<UUID, Occasion> UUID_MAP = new ConcurrentHashMap<>();
     private static final Map<PlayerReference, Occasion> PLAYER_MAP = new ConcurrentHashMap<>();
+    private static final Map<PlayerReference, Occasion> MOVED_LAST = new ConcurrentHashMap<>();
     private static final Map<PlayerReference, OccasionMark> SENT_BACK = new ConcurrentHashMap<>();
 
     private OccasionManager() {
@@ -370,7 +371,38 @@ public final class OccasionManager {
      * @return {@code true} if the player is a member of such an occasion
      */
     static boolean hasPlace(PlayerReference reference) {
-        return OccasionManager.activeOccasion(reference, occasion -> occasion.hasPlaceFor(reference)) != null;
+        return OccasionManager.placeOf(reference) != null;
+    }
+
+    /**
+     * Finds an occasion that runs and has a place for a player.
+     *
+     * @param reference the player
+     * @return the occasion, or {@code null} if there is none
+     */
+    static @Nullable Occasion placeOf(PlayerReference reference) {
+        return OccasionManager.activeOccasion(reference, occasion -> occasion.hasPlaceFor(reference));
+    }
+
+    /**
+     * Records that an occasion teleported a member to its start.
+     *
+     * @param reference the player
+     * @param occasion the occasion
+     */
+    static void movedBy(PlayerReference reference, Occasion occasion) {
+        MOVED_LAST.put(reference, occasion);
+    }
+
+    /**
+     * Checks if the occasion that teleported a player last still runs and has a place for them.
+     *
+     * @param reference the player
+     * @return {@code true} if the player stands where that occasion wants them
+     */
+    static boolean isInPlace(PlayerReference reference) {
+        var occasion = MOVED_LAST.get(reference);
+        return occasion != null && occasion.active() && !occasion.waiting() && occasion.isMember(reference) && occasion.hasPlaceFor(reference);
     }
 
     /**
@@ -532,6 +564,7 @@ public final class OccasionManager {
         OCCASIONS.clear();
         UUID_MAP.clear();
         PLAYER_MAP.clear();
+        MOVED_LAST.clear();
         SENT_BACK.clear();
         OccasionResumes.clear();
         OccasionCheckpoints.onServerStopped();
@@ -542,6 +575,20 @@ public final class OccasionManager {
      */
     static boolean runsTyped() {
         return OCCASIONS.stream().anyMatch(occasion -> occasion.type() != null && occasion.active() && !occasion.waiting());
+    }
+
+    /**
+     * Adds a copy of the data of each occasion of a type that runs or waits, or that completes and then repeats.
+     *
+     * @param type the key of the type
+     * @param data the list to add to
+     */
+    static void collectData(String type, List<CompoundTag> data) {
+        for (var occasion : OCCASIONS) {
+            if ((occasion.active() || occasion.repeats()) && occasion.type() != null && type.equals(occasion.type().key())) {
+                data.add(occasion.data().copy());
+            }
+        }
     }
 
     /**
@@ -625,6 +672,7 @@ public final class OccasionManager {
      */
     static void removePlayer(PlayerReference reference, Occasion occasion) {
         PLAYER_MAP.remove(reference, occasion);
+        MOVED_LAST.remove(reference, occasion);
     }
 
     /**

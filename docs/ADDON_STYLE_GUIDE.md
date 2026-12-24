@@ -659,6 +659,9 @@ Mark each config class with `@FileBackedObject(mod = ..., path = ...)`. Get conf
   uses hold `NULL` (it keeps the column and its data), and drops a unique index whose field no longer has
   `uniqueKey`. It logs each change. It does not change the type of a column or drop a column. Rows that exist read a
   new field as its default value. In a column with `notNull = false` and `uniqueKey`, they read `null`.
+- Several servers can share a database, but Atlantis does not move the data of a player who changes servers through a proxy.
+  The new server can read the data before the old one saved it at the logout. Its next save then replaces what the player did
+  on the old server since the last save there. Do not keep one inventory, balance or progress for several servers in this data.
 - If a server reads that a UUID has no data, and another server on the same database then stores data for that UUID, the
   next save of new data on the first server replaces it.
 - A save to a database never changes the row of another UUID. If another row already has the value of a `uniqueKey`
@@ -2059,10 +2062,12 @@ public final class AquaGymsEvents {
 
 ### Occasions
 
-An `Occasion` runs a sequence of moments for a group of players, such as a match in an arena. Atlantis brings its members
-out of the arena when the occasion ends without them. It does this for each member that the occasion *moves*: it sent the
-member to the start of a moment, the current moment has a start position, or a recovery position is set. A member of any
-other occasion, such as a queue, stays where they are.
+An `Occasion` runs a sequence of moments for a group of players, such as a match in an arena. Atlantis brings its
+members out of the arena when the occasion ends without them. It does this for each member that the occasion *moves*: it
+sent the member to the start of a moment, the current moment or one before it has a start position, or a recovery
+position is set. A member of any other occasion, such as a queue, stays where they are. A member who has a place in
+another occasion that runs stays there, for example when the `onComplete` of a queue puts its members into a match, or
+goes to its start, for example from a match back to the lobby of a tournament.
 
 ```java
 var match = Occasion.builder()
@@ -2074,7 +2079,9 @@ match.teleportAllToStart();
 ```
 
 - **Set a recovery position.** `recoveryPosition(...)` is for the occasion and `setSpecificRecoveryPosition(...)` for one
-  member. Without one, the member goes to the world spawn. Atlantis does not remember where the player stood before.
+  member. Without one, a member that the occasion moved goes to the world spawn. Atlantis does not remember where the player
+  stood before. If your addon teleports the members itself and no moment has a start position, set a recovery position, or
+  the members stay in the arena.
 - **A stop and a crash of the server need no code.** Each save of the player data holds the recovery position next to the
   position of the player. At the next login, the player goes there if the occasion does not run any more. This also covers
   a match that ended after the last save before a crash.
@@ -2231,8 +2238,15 @@ back.
   on, and the `timeout` of the moment decides about the others. While it waits (`waiting()`), it does not tick and gets no
   events. A member who gets a place in another occasion leaves it. With `Duration.ZERO`, an occasion with members ends at each
   restart. A restart during the wait starts the time again.
-- **Do not start the same occasion at each start of the server.** An occasion that resumed would then exist twice. Look for it
-  first, or give it no `onResume`.
+- **Do not start the same occasion at each start of the server.** An occasion that resumes would then exist twice. In the
+  `SERVER_STARTED` listener, look at `existing()` of the type first: it gives the `data()` of each occasion of the type, also of
+  those that Atlantis builds again after the listener. If one cannot go on, `onAbandoned` runs, so start it again there.
+
+  ```java
+  if (arenas.existing().stream().noneMatch(data -> data.getString("arena").equals("spawn"))) {
+      startArena("spawn");
+  }
+  ```
 - **The arena level can come later.** A transient level is gone after a restart. Create it again in a `SERVER_STARTED` listener:
   the occasion waits for it in the same time. Atlantis does not reset blocks and entities, so do that in `onResume`.
 - **An occasion ends instead** if its moment cannot resume, nobody comes back in time, the level is not there, the factory or

@@ -72,8 +72,9 @@ such as an error in its class, fails the change.
 Static initializers do not run again when a class is redefined. New static fields start at `null`, `0` or `false`.
 
 Some registrations cannot be undone at runtime: registry injection, startup dimensions (`levels.json`) and item or block
-registration. An addon that uses them is marked `restartRequired`. Trident refuses to reload or unload it. Reinit is
-still allowed, but what the addon registered stays registered, and the registry events do not fire again, so the addon
+registration. An addon that uses them is marked `restartRequired`. Trident refuses to reload or unload it. On NeoForge, each
+listener on the mod event bus counts as item or block registration. On Fabric, an addon registers items and blocks directly,
+which Trident cannot see: restart the server yourself in place of a reload or unload of such an addon. Reinit is still allowed, but what the addon registered stays registered, and the registry events do not fire again, so the addon
 must not expect to register it a second time. Levels created with `RuntimeLevels` are removed with their addon instead;
 see [Runtime levels](RUNTIME_LEVELS.md#8-addons).
 
