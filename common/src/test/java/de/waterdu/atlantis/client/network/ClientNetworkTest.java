@@ -12,6 +12,7 @@ import de.waterdu.atlantis.network.internal.FrameRate;
 import de.waterdu.atlantis.network.internal.FrameReader;
 import de.waterdu.atlantis.network.internal.FrameWriter;
 import de.waterdu.atlantis.network.internal.Frames;
+import de.waterdu.atlantis.network.internal.Handshake;
 import de.waterdu.atlantis.network.internal.Hello;
 import de.waterdu.atlantis.network.internal.SyncedValues;
 import de.waterdu.atlantis.test.AddonClasses;
@@ -187,6 +188,28 @@ class ClientNetworkTest {
         ClientNetwork.onConfigurationStart(TestConnections.of(this.frames));
         assertThat(ClientNetwork.enabledAddons(this.frames)).isEmpty();
         assertThat(ClientNetwork.advertisedAddons(this.frames)).isEmpty();
+    }
+
+    /**
+     * Checks that the hello leaves out an addon that is off on this client, for example because its setup failed, so that
+     * the server uses its fallback for a client without the addon.
+     */
+    @Test
+    void theHelloLeavesOutAnAddonThatIsOff() {
+        SyncedValues.installClient(() -> this.frames, addonId -> false);
+        ClientNetworkTest.declare("points", PointsAddon.class, PointsAddon::declare);
+        ClientNetworkTest.declare("skills", SkillsAddon.class, SkillsAddon::declare);
+        Handshake.turnOff("points");
+
+        try {
+            this.requestHello();
+        } finally {
+            Handshake.turnOn("points");
+        }
+
+        var frame = FrameReader.read(this.sent.getFirst(), RegistryAccess.EMPTY, new ConnectionFrames(PacketFlow.SERVERBOUND).parts());
+        assertThat(frame).isNotNull();
+        assertThat(Hello.Reply.read(frame).info().addons()).containsOnlyKeys("skills");
     }
 
     /**

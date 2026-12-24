@@ -718,6 +718,27 @@ public class AddonReloaderTest {
     }
 
     /**
+     * Checks that a change that gets to its server-thread step only after the server stopped fails at once, while the loader
+     * still has the server, so that the changes in the next world do not wait on it.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void aStepAfterTheStopOfTheServerFails(TestModLoader loader) throws Exception {
+        TridentTest.jar(loader, "a.jar", """
+                {"id": "a", "version": "1.0.0", "reloadable": true}
+                """, TridentTest.compile(Map.of("a.Main", MAIN.formatted("a"))));
+        TridentTest.bootstrap(loader);
+        loader.server(Mockito.mock(MinecraftServer.class));
+        AddonReloader.onServerStopped();
+
+        var result = AddonReloader.reinit("a", false).get(30, TimeUnit.SECONDS);
+
+        assertThat(result.success()).isFalse();
+        assertThat(result.messages().getLast()).contains("server stopped");
+    }
+
+    /**
      * Checks that on a client, an addon whose {@code @Addon.Client} method ran refuses a reinitialize, a reload, a
      * hotswap and an unload, with a message that names its client part, and that nothing runs again.
      *

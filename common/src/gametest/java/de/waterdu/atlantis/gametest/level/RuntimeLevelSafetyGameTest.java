@@ -850,7 +850,6 @@ public final class RuntimeLevelSafetyGameTest {
                 })
                 .thenWaitUntil(() -> helper.assertTrue(gone.get() != null, "teardown did not run"))
                 .thenExecute(() -> {
-                    StoredLevels.call("markCreated", spec.key());
                     helper.assertTrue(RuntimeLevels.isStoredPersistent(spec.key()), "the level is not stored");
                     player.setRespawnPosition(spec.key(), new BlockPos(0, -59, 0), 0, true, false);
                     player.moveTo(1000.5, -59, 1000.5, 0, 0);
@@ -956,7 +955,6 @@ public final class RuntimeLevelSafetyGameTest {
                 })
                 .thenWaitUntil(() -> helper.assertTrue(gone.get() != null, "teardown did not run"))
                 .thenExecute(() -> {
-                    StoredLevels.call("markCreated", spec.key());
 
                     var again = GameTestPlayers.mock(helper, player.getGameProfile());
 

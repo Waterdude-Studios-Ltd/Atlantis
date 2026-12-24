@@ -157,11 +157,11 @@ Set these in `config/atlantis/atlantis.aon`. A system property (`-D<name>=<value
 
 | `atlantis.aon` key | System property | Default | What it does |
 | --- | --- | --- | --- |
-| `tridentHotswapEnabled` | `atlantis.trident.hotswap.enabled` | `false` | Allows `hotswap`, `reload`, `load` and `unload`. Reinit is always available for reloadable addons. |
-| `tridentHotswapAttach` | `atlantis.trident.hotswap.attach` | `false` | Attaches the Atlantis agent with a helper process when the server did not start with `-javaagent`. |
-| `tridentWatch` | `atlantis.trident.watch` | `AUTO` | Watches the addon folders (the Trident directory and `mods/`) and the dev addon paths, and acts when files change. It acts on `*.addon` and `*.jar` files; in `mods/`, a `*.jar` file must be an addon and not a mod. Changes are debounced until writes stop. `AUTO` watches only when `atlantis.trident.dev` is set; `ON` and `OFF` (`true` and `false` as a property) always or never watch. |
-| `tridentWatchAction` | `atlantis.trident.watch.action` | `HOTSWAP` | What the watcher does on a change: `HOTSWAP`, `RELOAD` or `NOTIFY` (log only). |
-| `tridentReloadReplayLogins` | `atlantis.trident.reload.replayLogins` | `true` | Replays the login event of each online player to an addon after a reinit or reload. An addon can turn this off with `reloadReplaysLogins`. |
+| `trident_hotswap_enabled` | `atlantis.trident.hotswap.enabled` | `false` | Allows `hotswap`, `reload`, `load` and `unload`. Reinit is always available for reloadable addons. |
+| `trident_hotswap_attach` | `atlantis.trident.hotswap.attach` | `false` | Attaches the Atlantis agent with a helper process when the server did not start with `-javaagent`. |
+| `trident_watch` | `atlantis.trident.watch` | `AUTO` | Watches the addon folders (the Trident directory and `mods/`) and the dev addon paths, and acts when files change. It acts on `*.addon` and `*.jar` files; in `mods/`, a `*.jar` file must be an addon and not a mod. Changes are debounced until writes stop. `AUTO` watches only when `atlantis.trident.dev` is set; `ON` and `OFF` (`true` and `false` as a property) always or never watch. |
+| `trident_watch_action` | `atlantis.trident.watch.action` | `HOTSWAP` | What the watcher does on a change: `HOTSWAP`, `RELOAD` or `NOTIFY` (log only). |
+| `trident_reload_replay_logins` | `atlantis.trident.reload.replayLogins` | `true` | Replays the login event of each online player to an addon after a reinit or reload. An addon can turn this off with `reloadReplaysLogins`. |
 | `trident_require_all_addons` | `atlantis.trident.requireAllAddons` | `false` | Refuses to open a world when an installed addon failed or was skipped when the game started, or failed in a `REGISTRY_INJECT` listener while the world loaded. See [Worlds and incomplete addons](#worlds-and-incomplete-addons). |
 | none | `atlantis.trident.dev` | none | One extra addon, as paths joined by the path separator, for example its classes and resources directories. |
 | none | `atlantis.trident.mods` | `true` | Finds addons in the mods folder of the loader too. Trident reads it at discovery, before `atlantis.aon` loads, so it is a system property only. |

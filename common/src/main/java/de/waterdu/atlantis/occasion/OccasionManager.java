@@ -30,6 +30,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 /**
@@ -150,14 +151,13 @@ public final class OccasionManager {
     }
 
     /**
-     * Passes the event to every occasion.
+     * Passes the event to every occasion. A handler that throws does not keep the event from the other occasions. The
+     * exception is logged with its occasion.
      *
      * @param payload the event payload
      */
     public static void handleEvent(EventPayload payload) {
-        for (var occasion : OCCASIONS) {
-            occasion.handleEvent(payload);
-        }
+        OccasionManager.forEachOccasion(occasion -> occasion.handleEvent(payload));
     }
 
     /**
@@ -173,7 +173,7 @@ public final class OccasionManager {
 
         var addon = AddonOwnership.callerAddon();
         if (addon != null) {
-            AddonContext.of(addon).record(() -> OccasionManager.discard(occasion));
+            occasion.recordTeardown(AddonContext.of(addon), () -> OccasionManager.discard(occasion));
         }
 
         return occasion;
@@ -253,14 +253,16 @@ public final class OccasionManager {
     }
 
     /**
-     * Finds the active occasion that moves the player. The occasion that the player joined last comes first, because a
-     * player can also be a member of an occasion that does not move them, such as a queue.
+     * Finds the active occasion that moves the player. An occasion that has a place for the player comes first, because the
+     * player can also be a member of one that only has a recovery position, such as a queue. Of several, the occasion that
+     * the player joined last comes first.
      *
      * @param reference the player
      * @return the occasion, or {@code null} if no occasion moves the player
      */
     private static @Nullable Occasion movingOccasion(PlayerReference reference) {
-        return OccasionManager.activeOccasion(reference, occasion -> occasion.moves(reference));
+        var occasion = OccasionManager.activeOccasion(reference, candidate -> candidate.hasPlaceFor(reference));
+        return occasion != null ? occasion : OccasionManager.activeOccasion(reference, candidate -> candidate.moves(reference));
     }
 
     /**
@@ -526,6 +528,7 @@ public final class OccasionManager {
      * do not run in the next one.
      */
     public static void onServerStopped() {
+        OCCASIONS.forEach(Occasion::forgetTeardown);
         OCCASIONS.clear();
         UUID_MAP.clear();
         PLAYER_MAP.clear();
@@ -562,6 +565,7 @@ public final class OccasionManager {
     private static void remove(Occasion occasion) {
         OCCASIONS.remove(occasion);
         UUID_MAP.remove(occasion.uuid());
+        occasion.forgetTeardown();
 
         for (var reference : occasion.membersDirect()) {
             OccasionManager.removePlayer(reference, occasion);
@@ -626,23 +630,32 @@ public final class OccasionManager {
     /**
      * Resumes the occasions that waited long enough with {@link OccasionResumes#tick()}, sends the members of discarded
      * occasions that did not resume back with {@link #sendBack()}, then ticks every occasion. Removes each
-     * occasion that is completed and does not repeat, together with the player mappings of its members.
+     * occasion that is completed and does not repeat, together with the player mappings of its members. An occasion that
+     * throws does not stop the others. The exception is logged with its occasion.
      */
     static void tick() {
         OccasionResumes.tick();
         OccasionManager.sendBack();
 
-        OCCASIONS.removeIf(occasion -> {
+        OccasionManager.forEachOccasion(occasion -> {
             if (occasion.tick()) {
-                UUID_MAP.remove(occasion.uuid());
-
-                for (var reference : occasion.membersDirect()) {
-                    OccasionManager.removePlayer(reference, occasion);
-                }
-
-                return true;
+                OccasionManager.remove(occasion);
             }
-            return false;
         });
+    }
+
+    /**
+     * Runs the action for each occasion. An exception is logged with its occasion, and the action goes on with the next one.
+     *
+     * @param action the action
+     */
+    private static void forEachOccasion(Consumer<Occasion> action) {
+        for (var occasion : OCCASIONS) {
+            try {
+                action.accept(occasion);
+            } catch (RuntimeException | LinkageError e) {
+                occasion.logFailure(e);
+            }
+        }
     }
 }

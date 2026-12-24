@@ -1,10 +1,12 @@
 package de.waterdu.atlantis.occasion;
 
 import com.google.common.collect.Lists;
+import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.level.runtime.RuntimeLevels;
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.entity.PlayerEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
+import de.waterdu.atlantis.trident.AddonContext;
 import de.waterdu.atlantis.util.config.Key;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.EventHandler;
@@ -35,6 +37,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -52,6 +55,7 @@ public class Occasion extends EventHandler<Occasion> {
 
     public static final Occasion VOID = new Occasion(Util.NIL_UUID, null, new CompoundTag());
     private static final int UNSTABLE_TICKS = 1200;
+    private static final long FAILURE_LOG_NANOS = TimeUnit.MINUTES.toNanos(1);
 
     protected final UUID uuid;
     private final @Nullable OccasionType type;
@@ -72,6 +76,11 @@ public class Occasion extends EventHandler<Occasion> {
     protected final Map<PlayerReference, LevelPosition> specificRecoveryPositions;
     protected final Map<PlayerReference, Long> logouts;
     private final Set<PlayerReference> moved;
+    private final Map<Class<?>, Long> failures;
+    private @Nullable Runnable teardown;
+    private @Nullable String owner;
+    private boolean completing;
+    private int completions;
     protected final AtomicReference<LevelPosition> recoveryPosition;
 
     protected final AtomicReference<Consumer<Occasion>> onComplete;
@@ -97,6 +106,7 @@ public class Occasion extends EventHandler<Occasion> {
         this.tracksLogouts = new AtomicBoolean(false);
         this.unstableTicks = new AtomicInteger(0);
         this.awaited = ConcurrentHashMap.newKeySet();
+        this.failures = new ConcurrentHashMap<>();
         this.repeats = new AtomicBoolean(false);
         this.tick = new AtomicLong(0);
         this.members = Lists.newCopyOnWriteArrayList();
@@ -443,8 +453,13 @@ public class Occasion extends EventHandler<Occasion> {
      * occasion.
      */
     public void reset() {
-        this.removeAllMembers();
+        Callbacks.runAll(this::removeAllMembers, this::resetMoments);
+    }
 
+    /**
+     * Goes back to the first moment and forgets the recovery positions of single players, if the occasion repeats.
+     */
+    private void resetMoments() {
         if (this.repeats()) {
             this.resetTick();
             this.currentMoment.set(0);
@@ -654,13 +669,22 @@ public class Occasion extends EventHandler<Occasion> {
      *
      * @return {@code true} if there is no next moment, or if the start of the next moment completed an occasion that does not
      *     repeat. The occasion then ran its completion callback once and reset. A repeating occasion then starts its first
-     *     moment again.
+     *     moment again. Also {@code true} if the occasion completes already, for example because {@code onEnd} completed it.
      */
     public boolean incrementMoment() {
+        if (this.completing) {
+            return true;
+        }
+
         this.endWait();
+        var completionsBefore = this.completions;
         var prevMoment = this.currentMoment();
         if (prevMoment != null) {
             prevMoment.onEnd.get().accept(prevMoment);
+            if (this.completions != completionsBefore) {
+                return true;
+            }
+
             prevMoment.updateBossBar(ServerBossEvent::removeAllPlayers);
             this.forEachMember(member -> prevMoment.updateIndividualBossBar(member, ServerBossEvent::removeAllPlayers));
         }
@@ -674,8 +698,7 @@ public class Occasion extends EventHandler<Occasion> {
             return this.completed();
         }
 
-        this.onComplete.get().accept(this);
-        this.resetAndRestart();
+        this.runCompletion();
         return true;
     }
 
@@ -711,29 +734,99 @@ public class Occasion extends EventHandler<Occasion> {
 
     /**
      * Ends the current moment, runs the completion callback and resets the occasion. The reset removes all members.
-     * A repeating occasion then starts its first moment again.
+     * A repeating occasion then starts its first moment again. Does nothing if the occasion completes already, so the
+     * callbacks that run at the end can call this.
      */
     public void complete() {
-        this.endWait();
-        var moment = this.currentMoment();
-        if (moment != null) {
-            moment.onEnd.get().accept(moment);
-            moment.updateBossBar(ServerBossEvent::removeAllPlayers);
-            this.forEachMember(member -> moment.updateIndividualBossBar(member, ServerBossEvent::removeAllPlayers));
+        if (this.completing) {
+            return;
         }
 
-        this.currentMoment.set(this.momentCount());
-        this.saveMoment();
-        this.onComplete.get().accept(this);
-        this.resetAndRestart();
+        this.completing = true;
+        try {
+            this.endWait();
+            var moment = this.currentMoment();
+            if (moment != null) {
+                moment.onEnd.get().accept(moment);
+                moment.updateBossBar(ServerBossEvent::removeAllPlayers);
+                this.forEachMember(member -> moment.updateIndividualBossBar(member, ServerBossEvent::removeAllPlayers));
+            }
+
+            this.currentMoment.set(this.momentCount());
+            this.saveMoment();
+            this.runCompletion();
+        } finally {
+            this.completing = false;
+        }
     }
 
     /**
-     * Resets the occasion. If it repeats, starts its first moment again.
+     * @return how many times the occasion completed
      */
-    private void resetAndRestart() {
-        this.reset();
+    int completions() {
+        return this.completions;
+    }
 
+    /**
+     * Records an action in the context of the addon that owns this occasion, which runs when the addon is torn down.
+     *
+     * @param context the context of the addon
+     * @param action the action
+     */
+    void recordTeardown(AddonContext context, Runnable action) {
+        context.record(action);
+        this.owner = context.addonId();
+        this.teardown = () -> context.forget(action);
+    }
+
+    /**
+     * Forgets the action of {@link #recordTeardown}, because the occasion ended, so that the context does not keep the
+     * occasion in memory.
+     */
+    void forgetTeardown() {
+        if (this.teardown != null) {
+            this.teardown.run();
+            this.teardown = null;
+        }
+    }
+
+    /**
+     * Runs the completion callback, then resets the occasion. If it repeats, starts its first moment again. A callback that
+     * throws stops none of this, so that no member stays in the arena. The exception is thrown at the end.
+     */
+    private void runCompletion() {
+        this.completing = true;
+        this.completions++;
+        Callbacks.runAll(
+                () -> this.onComplete.get().accept(this),
+                this::reset,
+                () -> this.completing = false,
+                this::restart
+        );
+    }
+
+    /**
+     * Logs an exception of a callback or handler of this occasion with the addon or the type of the occasion, at most one line
+     * for each type of exception and minute.
+     *
+     * @param failure the exception
+     */
+    void logFailure(Throwable failure) {
+        var now = System.nanoTime();
+        var last = this.failures.get(failure.getClass());
+        if (last != null && now - last < FAILURE_LOG_NANOS) {
+            return;
+        }
+
+        this.failures.put(failure.getClass(), now);
+        var source = this.type != null ? "of the type " + this.type : this.owner != null ? "of the addon " + this.owner : this.uuid.toString();
+        AtlantisLogger.error("The occasion " + source + " failed", failure);
+    }
+
+    /**
+     * Starts the first moment again if the occasion repeats.
+     */
+    private void restart() {
         if (this.repeats()) {
             this.saveMoment();
             this.init();
@@ -757,22 +850,27 @@ public class Occasion extends EventHandler<Occasion> {
     }
 
     /**
-     * Teleports each player to their recovery position. Offline players are teleported when they log in.
+     * Teleports each player to their recovery position. Offline players are teleported when they log in. A callback that
+     * throws for one player does not stop the removal of the others. The exception is thrown at the end.
      */
     public void removeAllMembers() {
         var moment = this.currentMoment();
-        for (var player : this.members) {
-            this.removePlayer(moment, player);
-        }
-
-        this.members.clear();
-        this.checkpoint();
+        Callbacks.runAll(
+                () -> Callbacks.forEach(this.members, player -> {
+                    if (this.members.remove(player)) {
+                        this.removePlayer(moment, player);
+                    }
+                }),
+                this.members::clear,
+                this::checkpoint
+        );
     }
 
     /**
      * Removes the player from the member set and the manager, and teleports them to their recovery position. If the
      * player is offline, the position is stored in {@link OccasionRecovery}. Does not remove the player from the
-     * member list.
+     * member list. The checkpoint is written again after the callbacks, so that it holds what they changed also while the
+     * server stops.
      *
      * @param moment the current moment, or {@code null} when there is none
      * @param player the player to remove
@@ -792,12 +890,16 @@ public class Occasion extends EventHandler<Occasion> {
             OccasionRecovery.add(player, recovery);
         }
 
-        this.onPlayerRemoved.get().accept(player, this);
-        this.onPlayerChanged.get().accept(player, this);
-
-        if (moment != null) {
-            moment.removePlayer(player);
-        }
+        Callbacks.runAll(
+                () -> this.onPlayerRemoved.get().accept(player, this),
+                () -> this.onPlayerChanged.get().accept(player, this),
+                () -> {
+                    if (moment != null) {
+                        moment.removePlayer(player);
+                    }
+                },
+                this::checkpoint
+        );
     }
 
     /**

@@ -87,7 +87,7 @@ public final class PageClickGameTest {
                     server.tell(new TickTask(server.getTickCount(), () -> menu.clicked(0, 1, ClickType.PICKUP, player)));
                 })
                 .thenWaitUntil(() -> helper.assertTrue(player.containerMenu == player.inventoryMenu, "the page is still open"))
-                .thenIdle(20)
+                .thenWaitUntil(GameTestWaits.settled(helper))
                 .thenExecute(() -> helper.assertValueEqual(runs.get(), 1, "runs of the button"))
                 .thenSucceed();
     }
@@ -733,7 +733,7 @@ public final class PageClickGameTest {
                         editor.onUpdate(update, PlayerReference.get(player), buttons);
                     }
                 })
-                .thenIdle(200)
+                .thenWaitUntil(GameTestWaits.settled(helper))
                 .thenExecute(() -> helper.assertTrue(AtlantisUI.openPage(player) == null, "the editor opened again"))
                 .thenSucceed();
     }

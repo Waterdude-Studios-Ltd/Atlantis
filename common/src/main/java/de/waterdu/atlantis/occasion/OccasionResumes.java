@@ -188,7 +188,8 @@ final class OccasionResumes {
     }
 
     /**
-     * Resumes an occasion. If its {@code onResume} throws, the occasion ends, and its members go back as after a teardown.
+     * Resumes an occasion. If its {@code onResume} throws, the occasion ends, and its members go back as after a teardown. If
+     * it completed the occasion before, the members are back already and nothing is abandoned. A repeating occasion then goes on.
      *
      * @param pending the occasion that waits
      * @param occasion the occasion
@@ -196,6 +197,7 @@ final class OccasionResumes {
     private static void resume(Pending pending, Occasion occasion) {
         OccasionResumes.release(pending, occasion);
         OccasionCheckpoints.write();
+        var completions = occasion.completions();
 
         try {
             occasion.type().run(() -> {
@@ -204,6 +206,10 @@ final class OccasionResumes {
             });
         } catch (RuntimeException | LinkageError e) {
             AtlantisLogger.error("The onResume callback of an occasion of the type " + occasion.type() + " failed", e);
+            if (occasion.completions() != completions) {
+                return;
+            }
+
             var checkpoint = occasion.snapshot();
             OccasionManager.sendBackLater(occasion);
             OccasionManager.drop(occasion);

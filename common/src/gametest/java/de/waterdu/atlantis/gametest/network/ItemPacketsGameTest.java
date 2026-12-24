@@ -26,14 +26,17 @@ import net.minecraft.network.chat.contents.StorageDataSource;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket;
+import net.minecraft.network.protocol.game.ClientboundSetExperiencePacket;
 import net.minecraft.network.protocol.game.GameProtocols;
 import net.minecraft.network.protocol.game.ServerGamePacketListener;
 import net.minecraft.network.protocol.game.ServerboundContainerClickPacket;
 import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
 import net.minecraft.network.protocol.game.ServerboundSetCreativeModeSlotPacket;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemContainerContents;
@@ -177,6 +180,7 @@ public final class ItemPacketsGameTest {
                 player.chest().setItem(0, richBox());
                 player.chest().setItem(1, new ItemStack(Items.DIAMOND, 7));
                 player.player().getInventory().setItem(0, new ItemStack(Items.DIAMOND, 5));
+                player.player().setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.SHIELD));
                 var menu = player.openChest();
                 menu.setCarried(carried.copy());
                 var before = player.items();
@@ -190,12 +194,19 @@ public final class ItemPacketsGameTest {
                 helper.assertTrue(player.isConnected(), name + " disconnected the player");
                 helper.assertValueEqual(player.items(), before, "items after " + name);
 
-                var contents = player.sent().stream().filter(ClientboundContainerSetContentPacket.class::isInstance).map(ClientboundContainerSetContentPacket.class::cast).toList();
+                var sent = player.sent();
+                var contents = sent.stream().filter(ClientboundContainerSetContentPacket.class::isInstance).map(ClientboundContainerSetContentPacket.class::cast).toList();
                 helper.assertFalse(contents.isEmpty(), "the client did not get the container after " + name);
                 var last = contents.getLast();
                 helper.assertValueEqual(last.getContainerId(), menu.containerId, "container after " + name);
                 helper.assertValueEqual(last.getStateId(), menu.getStateId(), "state after " + name);
                 helper.assertTrue(ItemStack.matches(last.getCarriedItem(), carried), "the client got another cursor after " + name);
+
+                var offhand = sent.stream().filter(ClientboundContainerSetSlotPacket.class::isInstance).map(ClientboundContainerSetSlotPacket.class::cast)
+                        .filter(packet -> packet.getContainerId() == player.player().inventoryMenu.containerId && packet.getSlot() == InventoryMenu.SHIELD_SLOT).toList();
+                helper.assertFalse(offhand.isEmpty(), "the client did not get the offhand after " + name);
+                helper.assertTrue(offhand.getLast().getItem().is(Items.SHIELD), "the client got another offhand after " + name);
+                helper.assertTrue(sent.stream().anyMatch(ClientboundSetExperiencePacket.class::isInstance), "the client did not get the experience after " + name);
                 for (var slot = 0; slot < menu.slots.size(); slot++) {
                     helper.assertTrue(ItemStack.matches(last.getItems().get(slot), menu.getSlot(slot).getItem()), "the client got another slot " + slot + " after " + name);
                 }

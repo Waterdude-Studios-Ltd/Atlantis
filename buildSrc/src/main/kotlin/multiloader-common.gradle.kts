@@ -199,6 +199,45 @@ tasks.register<Test>("integrationTest") {
     useJUnitPlatform {
         includeTags("integration")
     }
+
+    val requireDocker = System.getenv("CI") == "true"
+    addTestListener(object : TestListener {
+
+        /**
+         * Fails the task on CI if tests were skipped, because Testcontainers skips them without an error if it cannot use
+         * Docker.
+         *
+         * @param suite the suite that ended
+         * @param result the result of the suite
+         */
+        override fun afterSuite(suite: TestDescriptor, result: TestResult) {
+            if (requireDocker && suite.parent == null && result.skippedTestCount > 0) {
+                throw GradleException("${result.skippedTestCount} integration tests were skipped, because Testcontainers found no usable Docker")
+            }
+        }
+
+        /**
+         * Does nothing.
+         *
+         * @param suite the suite that starts
+         */
+        override fun beforeSuite(suite: TestDescriptor) {}
+
+        /**
+         * Does nothing.
+         *
+         * @param testDescriptor the test that starts
+         */
+        override fun beforeTest(testDescriptor: TestDescriptor) {}
+
+        /**
+         * Does nothing.
+         *
+         * @param testDescriptor the test that ended
+         * @param result the result of the test
+         */
+        override fun afterTest(testDescriptor: TestDescriptor, result: TestResult) {}
+    })
 }
 
 /**

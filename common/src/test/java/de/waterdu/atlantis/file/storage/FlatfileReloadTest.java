@@ -126,7 +126,7 @@ class FlatfileReloadTest {
 
         var running = new AtomicBoolean(true);
         var server = mock(MinecraftServer.class);
-        when(server.isRunning()).thenAnswer(invocation -> running.get());
+        when(server.isStopped()).thenAnswer(invocation -> !running.get());
         loader.server(server);
 
         locks.forEach(ReentrantLock::lock);
@@ -502,7 +502,7 @@ class FlatfileReloadTest {
         var locks = List.of(Flatfile.lockOf(file("players", first.uuid()).toFile()), Flatfile.lockOf(file("players", second.uuid()).toFile()));
         var running = new AtomicBoolean(true);
         var server = mock(MinecraftServer.class);
-        when(server.isRunning()).thenAnswer(invocation -> running.get());
+        when(server.isStopped()).thenAnswer(invocation -> !running.get());
         loader.server(server);
 
         locks.forEach(ReentrantLock::lock);

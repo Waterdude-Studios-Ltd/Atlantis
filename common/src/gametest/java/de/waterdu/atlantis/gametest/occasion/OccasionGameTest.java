@@ -3,6 +3,8 @@ package de.waterdu.atlantis.gametest.occasion;
 import com.mojang.authlib.GameProfile;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
+import de.waterdu.atlantis.gametest.GameTestWaits;
+import de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.entity.PlayerEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
@@ -18,12 +20,18 @@ import de.waterdu.atlantis.util.level.LevelPosition;
 import de.waterdu.atlantis.util.level.LocalPosition;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.Connection;
+import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.server.level.ServerBossEvent;
 import net.minecraft.server.level.ServerPlayer;
 
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 
 /**
  * Occasions and their moments on a live server. The server ticks occasions, and occasions live in a global manager.
@@ -32,6 +40,8 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class OccasionGameTest {
 
     private static final String BATCH = "atlantis_occasions";
+
+    private static final int TIMEOUT = 1_000_000;
 
     /**
      * Prevents instantiation.
@@ -109,6 +119,186 @@ public final class OccasionGameTest {
         helper.assertFalse(OccasionManager.isIn(reference), "isIn after removal");
         assertAt(helper, player, recovery);
         helper.succeed();
+    }
+
+    /**
+     * Checks that every member leaves the arena when the callbacks at the end of an occasion throw.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void membersLeaveWhenTheCallbacksOfTheEndThrow(GameTestHelper helper) {
+        var players = List.of(GameTestPlayers.mock(helper), GameTestPlayers.mock(helper));
+        var recovery = position(helper, new BlockPos(1, 2, 1));
+        var removed = new AtomicInteger();
+        var occasion = Occasion.builder()
+                .recoveryPosition(recovery)
+                .onComplete(__ -> OccasionGameTest.fail("onComplete"))
+                .onPlayerRemoved((player, __) -> {
+                    removed.incrementAndGet();
+                    OccasionGameTest.fail("onPlayerRemoved");
+                })
+                .newMoment().build()
+                .build();
+        players.forEach(occasion::addMembers);
+
+        try {
+            occasion.complete();
+            helper.fail("the exception of onComplete is lost");
+        } catch (IllegalStateException e) {
+            helper.assertValueEqual(e.getMessage(), "onComplete", "first exception");
+        }
+
+        helper.assertValueEqual(removed.get(), 2, "calls of onPlayerRemoved");
+        helper.assertValueEqual(countMembers(occasion), 0, "members");
+        for (var player : players) {
+            helper.assertTrue(OccasionManager.getFor(PlayerReference.get(player)) == null, "the manager still has a member");
+            assertAt(helper, player, recovery);
+        }
+
+        helper.succeed();
+    }
+
+    /**
+     * Checks that the callbacks of the end can complete the occasion again, such as an {@code onPlayerRemoved} that ends a match
+     * with too few players, and that the occasion completes once then.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void theCallbacksOfTheEndCanCompleteTheOccasion(GameTestHelper helper) {
+        var completions = new AtomicInteger();
+        var removals = new AtomicInteger();
+        for (var increments : List.of(true, false)) {
+            var players = List.of(GameTestPlayers.mock(helper), GameTestPlayers.mock(helper));
+            var occasion = Occasion.builder()
+                    .recoveryPosition(position(helper, new BlockPos(1, 2, 1)))
+                    .onComplete(__ -> completions.incrementAndGet())
+                    .onPlayerRemoved((player, match) -> {
+                        removals.incrementAndGet();
+                        if (match.memberCount() < 2) {
+                            match.complete();
+                        }
+                    })
+                    .newMoment().onEnd(moment -> moment.occasion().complete()).build()
+                    .build();
+            players.forEach(occasion::addMembers);
+
+            if (increments) {
+                helper.assertTrue(occasion.incrementMoment(), "the occasion goes on");
+            } else {
+                occasion.removeMember(players.getFirst());
+            }
+
+            helper.assertTrue(occasion.completed(), "the occasion is not completed");
+            helper.assertValueEqual(countMembers(occasion), 0, "members");
+        }
+
+        helper.assertValueEqual(completions.get(), 2, "calls of onComplete");
+        helper.assertValueEqual(removals.get(), 4, "calls of onPlayerRemoved");
+        helper.succeed();
+    }
+
+    /**
+     * Checks that an occasion that throws at each tick does not stop the other occasions, whose order is random.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void anOccasionThatThrowsDoesNotStopTheOthers(GameTestHelper helper) {
+        var throwing = new AtomicBoolean(true);
+        var failing = Occasion.builder().onTick((__, ___) -> {
+            if (throwing.get()) {
+                OccasionGameTest.fail("onTick");
+            }
+        }).newMoment().build().build();
+        var others = Stream.generate(() -> Occasion.builder().newMoment().build().build()).limit(20).toList();
+        GameTestWaits.atTheEnd(helper, () -> {
+            throwing.set(false);
+            failing.complete();
+            others.forEach(Occasion::complete);
+        });
+
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(failing.currentTick() >= 5, "the failing occasion does not tick"))
+                .thenExecute(() -> {
+                    for (var occasion : others) {
+                        helper.assertTrue(occasion.currentTick() >= 4, "an occasion stopped at tick " + occasion.currentTick());
+                    }
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that the default timeout keeps a member whose client is reconfigured for the dimension type of an arena, and
+     * removes them when their connection does not come back.
+     *
+     * @param helper the GameTest helper
+     * @throws ReflectiveOperationException if the connections of the reconfigurations cannot be read
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void aReconfiguredMemberStays(GameTestHelper helper) throws ReflectiveOperationException {
+        var player = GameTestPlayers.mock(helper);
+        var connections = OccasionGameTest.switchedConnections();
+        var occasion = Occasion.builder().recoveryPosition(position(helper, new BlockPos(1, 2, 1))).newMoment().build().build();
+        occasion.addMembers(player);
+        connections.put(player.getUUID(), new Connection(PacketFlow.SERVERBOUND));
+        GameTestWaits.atTheEnd(helper, () -> {
+            connections.remove(player.getUUID());
+            occasion.complete();
+        });
+        occasion.handleEvent(new PlayerEventPayload.LogOut(player));
+        var start = occasion.currentTick();
+
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(occasion.currentTick() >= start + 5, "the occasion does not tick"))
+                .thenWaitUntil(GameTestWaits.settled(helper))
+                .thenExecute(() -> {
+                    helper.assertTrue(occasion.isMember(player), "the reconfigured member was removed");
+                    connections.remove(player.getUUID());
+                })
+                .thenWaitUntil(() -> helper.assertFalse(occasion.isMember(player), "the member that does not come back stays"))
+                .thenSucceed();
+    }
+
+    /**
+     * Gets the connections that a reconfiguration took out of the world.
+     *
+     * @return the live map, by the UUID of the player
+     * @throws ReflectiveOperationException if the field is missing
+     */
+    @SuppressWarnings("unchecked")
+    private static Map<UUID, Connection> switchedConnections() throws ReflectiveOperationException {
+        var field = RuntimeDimensionTypes.class.getDeclaredField("SWITCHED");
+        field.setAccessible(true);
+        return (Map<UUID, Connection>) field.get(null);
+    }
+
+    /**
+     * Checks that the context of an addon does not keep an occasion that ended.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void theContextOfTheAddonForgetsAnOccasionThatEnded(GameTestHelper helper) {
+        var addonId = "occasion_forget_" + UUID.randomUUID().toString().replace('-', '_');
+        var occasion = AddonOwnership.runAs(addonId, () -> Occasion.builder().newMoment().build().build());
+        helper.assertValueEqual(AddonContext.of(addonId).size(), 1, "undo actions while the occasion runs");
+
+        occasion.complete();
+
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertValueEqual(AddonContext.of(addonId).size(), 0, "undo actions after the end"))
+                .thenSucceed();
+    }
+
+    /**
+     * Throws the exception of a callback that fails.
+     *
+     * @param message the message of the exception
+     */
+    private static void fail(String message) {
+        throw new IllegalStateException(message);
     }
 
     /**

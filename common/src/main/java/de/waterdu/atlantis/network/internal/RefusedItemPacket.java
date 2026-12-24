@@ -6,10 +6,12 @@ import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketType;
 import net.minecraft.network.protocol.PacketUtils;
 import net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket;
+import net.minecraft.network.protocol.game.ClientboundSetExperiencePacket;
 import net.minecraft.network.protocol.game.GamePacketTypes;
 import net.minecraft.network.protocol.game.ServerGamePacketListener;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.world.inventory.InventoryMenu;
 import org.jspecify.annotations.NullMarked;
 
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -63,7 +65,8 @@ sealed interface RefusedItemPacket extends Packet<ServerGamePacketListener> {
 
         /**
          * Sends the open container with the carried stack, as vanilla does for a click with an old state ID. A drag ends,
-         * because a drag without one of its packets would take the next click as its end.
+         * because a drag without one of its packets would take the next click as its end. The offhand and the experience follow,
+         * because the client changes them too for a swap with the offhand or a repair, and no other container has them.
          *
          * @param player the player
          */
@@ -75,6 +78,12 @@ sealed interface RefusedItemPacket extends Packet<ServerGamePacketListener> {
 
             ((MixinAbstractContainerMenu) player.containerMenu).atlantis$resetQuickCraft();
             player.containerMenu.sendAllDataToRemote();
+            if (player.containerMenu != player.inventoryMenu) {
+                var inventory = player.inventoryMenu;
+                player.connection.send(new ClientboundContainerSetSlotPacket(inventory.containerId, inventory.incrementStateId(), InventoryMenu.SHIELD_SLOT, player.getOffhandItem().copy()));
+            }
+
+            player.connection.send(new ClientboundSetExperiencePacket(player.experienceProgress, player.totalExperience, player.experienceLevel));
         }
     }
 

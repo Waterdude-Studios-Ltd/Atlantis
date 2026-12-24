@@ -257,6 +257,46 @@ class AtlantisConfigFinderTest {
     }
 
     /**
+     * Checks that the teardown of an addon does not write data that is not player data to a storage that several servers can
+     * share, because the write would replace what the other servers saved, and that it does write it to any other storage.
+     */
+    @Test
+    void unregisteringAnAddonKeepsTheDataOfOtherServers() {
+        for (var shared : List.of(true, false)) {
+            var writes = new AtomicInteger();
+            var storage = new Volatile() {
+
+                /**
+                 * @return {@code false} if other servers share the storage
+                 */
+                @Override
+                public boolean writeAfterRead() {
+                    return !shared;
+                }
+
+                /**
+                 * Counts the write of all data.
+                 *
+                 * @param config the config of the data
+                 * @param <T> the configuration type
+                 * @return a future of {@code true}
+                 */
+                @Override
+                public <T extends Configuration> CompletableFuture<Boolean> write(Config<T> config) {
+                    writes.incrementAndGet();
+                    return CompletableFuture.completedFuture(true);
+                }
+            };
+            var config = StorageTestConfigs.registerFor("teardownaddon", SampleData.class, "shops", storage);
+            config.put(StorageTestConfigs.newData(7));
+
+            AtlantisConfigFinder.unregisterAddon("teardownaddon");
+
+            assertThat(writes).as("shared: " + shared).hasValue(shared ? 0 : 1);
+        }
+    }
+
+    /**
      * Checks that the teardown of an addon writes its queued player data at once, without a hand-off to the server
      * thread, which waits for the teardown.
      *

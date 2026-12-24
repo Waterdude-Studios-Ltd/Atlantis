@@ -13,6 +13,7 @@ import de.waterdu.atlantis.network.internal.FrameRate;
 import de.waterdu.atlantis.network.internal.FrameReader;
 import de.waterdu.atlantis.network.internal.FrameWriter;
 import de.waterdu.atlantis.network.internal.Frames;
+import de.waterdu.atlantis.network.internal.Handshake;
 import de.waterdu.atlantis.network.internal.Hello;
 import de.waterdu.atlantis.network.internal.MessageRegistry;
 import de.waterdu.atlantis.network.internal.Peer;
@@ -21,6 +22,7 @@ import de.waterdu.atlantis.network.internal.SyncedValues;
 import de.waterdu.atlantis.network.internal.AddonSchemas;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import de.waterdu.atlantis.util.server.ServerUtils;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.core.RegistryAccess;
@@ -385,8 +387,10 @@ public final class ClientNetwork {
     /**
      * Handles the hello request of the server, on the client main thread: records the addons whose messages are on for
      * the connection, and replies with the hello of this client through the listener that got the request. A
-     * reconfiguration sends a new request on the same connection, which replaces the addons. {@link #sendHello} sends
-     * the hello.
+     * reconfiguration sends a new request on the same connection, which replaces the addons. An addon that is off on this
+     * client, for example because its setup failed, is left out, so that the server uses its fallback for clients without the
+     * addon. In single player it stays in, because both sides share the addon and it can be on again later.
+     * {@link #sendHello} sends the hello.
      *
      * @param listener the client listener of the connection
      * @param connection the frame state of the connection
@@ -395,7 +399,11 @@ public final class ClientNetwork {
      */
     private static void onHelloRequest(PacketListener listener, ConnectionFrames connection, FrameReader.Frame frame) {
         var request = Hello.Request.read(frame);
-        var local = AddonSchemas.current();
+        var local = new HashMap<>(AddonSchemas.current());
+        if (ServerUtils.server() == null) {
+            local.keySet().removeIf(Handshake::isOff);
+        }
+
         var enabled = new HashSet<String>();
         if (request.protocol() == Network.PROTOCOL) {
             request.addons().forEach((id, hash) -> {

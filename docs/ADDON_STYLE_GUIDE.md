@@ -651,7 +651,7 @@ Mark each config class with `@FileBackedObject(mod = ..., path = ...)`. Get conf
 - A `LOG_OUT` listener can change the data of the player: the data is in memory, after `PlayerData.onLogout(player)`,
   and the change is in the write of the logout.
 - A save in a `SERVER_STOPPING` or `SERVER_STOPPED` listener, also of a whole type (`CONFIG.save(Gym.class)`), is written
-  before the storages close, within the `shutdownSaveTimeout` setting. Prefer `SERVER_STOPPING`.
+  before the storages close, within the `shutdown_save_timeout` setting. Prefer `SERVER_STOPPING`.
 - Data classes override `uuid()` and `identifier()`. Player data overrides `NamedData.name()`: the default returns the
   UUID.
 - With database storage, a data class can change after its table exists. When the table opens, Atlantis adds the

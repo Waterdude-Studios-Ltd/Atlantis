@@ -143,6 +143,17 @@ public final class ItemPackets {
     }
 
     /**
+     * Counts the time to write a tag as text, if this thread reads the stacks of a packet or message of a player. Call it after
+     * the text of each nested tag.
+     *
+     * @param text the text of the tag
+     * @throws OverworkException if the decode takes too long
+     */
+    public static void afterTagText(String text) {
+        DecodeWork.afterTagText(text);
+    }
+
+    /**
      * Checks once that the packets of the game protocol reach the limit, and logs a warning if they do not, because another mod
      * replaced their codecs. The server start calls it.
      *

@@ -259,13 +259,15 @@ public final class CobblemonHeldItems {
     }
 
     /**
-     * Checks if the event after a change belongs to a change that {@link #end} turned into nothing.
+     * Checks if the event after a change belongs to a change that {@link #end} let through. It does not if {@link #end}
+     * turned the change into nothing, or for the copy of the client, for which Cobblemon 1.8.3 posts only the event after the
+     * change.
      *
      * @param event the Cobblemon event
-     * @return {@code true} if the held item did not change
+     * @return {@code true} if the held item changed on the server side
      */
-    static boolean isUnchanged(HeldItemEvent.Post event) {
-        return UNCHANGED.remove(event.getPokemon()) != null;
+    static boolean isChanged(HeldItemEvent.Post event) {
+        return UNCHANGED.remove(event.getPokemon()) == null && CHANGED.containsKey(event.getPokemon());
     }
 
     /**

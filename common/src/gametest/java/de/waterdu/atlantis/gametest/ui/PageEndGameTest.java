@@ -253,7 +253,7 @@ public final class PageEndGameTest {
                     helper.assertValueEqual(player.getInventory().countItem(Items.EMERALD), COUNT, "emeralds of the dead player");
                 })
                 .thenWaitUntil(() -> helper.assertTrue(page.question.built, "the question is not built"))
-                .thenIdle(20)
+                .thenWaitUntil(GameTestWaits.settled(helper))
                 .thenExecute(() -> {
                     helper.assertTrue(AtlantisUI.openPage(player) == null, "the question opened for a dead player");
                     rule.set(true, player.server);
@@ -737,7 +737,7 @@ public final class PageEndGameTest {
                     ChatPrompt.builder().timeout(null).build().ask(player, answer -> {}, ends::add);
                     page.build.countDown();
                 })
-                .thenIdle(200)
+                .thenWaitUntil(GameTestWaits.settled(helper))
                 .thenExecute(() -> {
                     helper.assertTrue(ends.isEmpty(), "the prompt ended: " + ends);
                     helper.assertTrue(ChatPrompt.isWaiting(player.getUUID()), "no prompt waits");

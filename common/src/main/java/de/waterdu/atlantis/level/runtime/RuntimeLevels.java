@@ -399,7 +399,8 @@ public final class RuntimeLevels {
 
     /**
      * Checks if a player who logged out in a level should log in at the world spawn, because the level was a runtime
-     * level that has been removed.
+     * level that has been removed. A persistent level that is only unloaded, for example with its addon, is not removed: it
+     * keeps its definition ({@link #isStoredPersistent}) and can come back.
      *
      * @param key the key of the level where the player logged out
      * @return {@code true} if no level with this key is loaded and the key belongs to a removed runtime level
@@ -407,7 +408,8 @@ public final class RuntimeLevels {
     public static boolean isRemovedLevel(ResourceKey<Level> key) {
         var current = store;
         var server = ServerUtils.server();
-        return current != null && server != null && server.getLevel(key) == null && current.isRemoved(key.location().toString());
+        var id = key.location().toString();
+        return current != null && server != null && server.getLevel(key) == null && current.isRemoved(id) && current.definition(id) == null;
     }
 
     /**

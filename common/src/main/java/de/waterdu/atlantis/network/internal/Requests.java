@@ -153,8 +153,8 @@ public final class Requests implements AutoCloseable {
     /**
      * Fails each request that waits, when the connection goes back into configuration. The server drops a request that
      * comes after the start, and the client drops a reply that comes in the configuration phase, so no reply can be
-     * relied on. The server can still send a reply after the next login, which the client then drops. The table stays
-     * open, and the numbers go on, so a late reply never completes a request of the next login.
+     * relied on. The server drops a reply that a stage gives after the next login, because it belongs to the old listener of the
+     * player. The table stays open, and the numbers go on, so a late reply never completes a request of the next login.
      *
      * @return the number of failed requests
      */

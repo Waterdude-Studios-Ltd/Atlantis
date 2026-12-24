@@ -42,6 +42,7 @@
     "network.MixinServerGamePacketListenerImpl",
     "network.MixinServerboundContainerClickPacket",
     "network.MixinServerboundSetCreativeModeSlotPacket",
+    "network.MixinStringTagVisitor",
     "player.MixinCommands",
     "player.MixinCommandSourceStack",
     "player.MixinCommandSourceStackLevel",

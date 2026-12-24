@@ -135,7 +135,7 @@ dependencies {
         testImplementation("org.ow2.asm:asm-analysis:9.6")
         testImplementation("io.github.llamalad7:mixinextras-common:0.4.1")
         testImplementation("com.google.testing.compile:compile-testing:0.21.0")
-        testImplementation(platform("org.testcontainers:testcontainers-bom:1.20.4"))
+        testImplementation(platform("org.testcontainers:testcontainers-bom:1.21.4"))
         testImplementation("org.testcontainers:junit-jupiter")
         testImplementation("org.testcontainers:mysql")
     } else {
