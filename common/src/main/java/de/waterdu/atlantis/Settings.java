@@ -1,10 +1,10 @@
 package de.waterdu.atlantis;
 
 import com.google.common.collect.Lists;
-import de.waterdu.atlantis.file.AonComment;
 import de.waterdu.atlantis.file.Config;
 import de.waterdu.atlantis.file.auto.FileBackedObject;
 import de.waterdu.atlantis.file.auto.LoadOrder;
+import de.waterdu.atlantis.file.comment.AonComment;
 import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.file.storage.Database;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;

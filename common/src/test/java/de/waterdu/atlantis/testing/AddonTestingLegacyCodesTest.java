@@ -1,7 +1,7 @@
 package de.waterdu.atlantis.testing;
 
-import de.waterdu.atlantis.file.Message;
 import de.waterdu.atlantis.file.datatypes.Configuration;
+import de.waterdu.atlantis.lang.Message;
 import de.waterdu.atlantis.testing.AddonTestingConfigsTest.ShopMenu;
 import org.junit.jupiter.api.Test;
 

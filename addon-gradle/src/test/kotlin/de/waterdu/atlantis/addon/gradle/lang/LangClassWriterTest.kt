@@ -35,14 +35,14 @@ class LangClassWriterTest {
         assertTrue(java.contains("public final class Strings {\n"), java)
         assertTrue(java.contains("    public static final java.lang.String MOD = \"aquagyms\";\n"), java)
         assertTrue(java.contains("    private static final de.waterdu.atlantis.lang.LangPrefixes PREFIXES = new de.waterdu.atlantis.lang.LangPrefixes(\n"), java)
-        assertTrue(java.contains("        de.waterdu.atlantis.file.Message.of(\"<black>[<gradient:#55FFFF:#00AAAA>AquaGyms</gradient><black>]<green> \"),\n"), java)
-        assertTrue(java.contains("    public static final de.waterdu.atlantis.lang.LangEntry NotAPlayer = de.waterdu.atlantis.lang.LangEntry.of(MOD, \"not_a_player\", de.waterdu.atlantis.file.Message.of(\"Only players can use this command!\"), PREFIXES);\n"), java)
+        assertTrue(java.contains("        de.waterdu.atlantis.lang.Message.of(\"<black>[<gradient:#55FFFF:#00AAAA>AquaGyms</gradient><black>]<green> \"),\n"), java)
+        assertTrue(java.contains("    public static final de.waterdu.atlantis.lang.LangEntry NotAPlayer = de.waterdu.atlantis.lang.LangEntry.of(MOD, \"not_a_player\", de.waterdu.atlantis.lang.Message.of(\"Only players can use this command!\"), PREFIXES);\n"), java)
         assertTrue(java.contains("     * The texts of the <code>gym</code> group.\n"), java)
         assertTrue(java.contains("    public static final class Gym {\n"), java)
         assertTrue(java.contains("         * Default: <code>%facility% Gym does not exist!</code>\n         * <p>\n         * Placeholders: <code>facility</code>\n"), java)
-        assertTrue(java.contains("        public static final de.waterdu.atlantis.lang.LangEntry DoesntExist = de.waterdu.atlantis.lang.LangEntry.of(MOD, \"gym.doesnt_exist\", de.waterdu.atlantis.file.Message.of(\"%facility% Gym does not exist!\"), PREFIXES);\n"), java)
+        assertTrue(java.contains("        public static final de.waterdu.atlantis.lang.LangEntry DoesntExist = de.waterdu.atlantis.lang.LangEntry.of(MOD, \"gym.doesnt_exist\", de.waterdu.atlantis.lang.Message.of(\"%facility% Gym does not exist!\"), PREFIXES);\n"), java)
         assertTrue(java.contains("         * Placeholders: <code>facility_full_name</code>, <code>difficulty</code>\n"), java)
-        assertTrue(java.contains("        public static final de.waterdu.atlantis.lang.LangEntry Day = de.waterdu.atlantis.lang.LangEntry.of(MOD, \"time.day\", de.waterdu.atlantis.file.Message.of(\"%count% day\").withPlural(\"s\"), PREFIXES);\n"), java)
+        assertTrue(java.contains("        public static final de.waterdu.atlantis.lang.LangEntry Day = de.waterdu.atlantis.lang.LangEntry.of(MOD, \"time.day\", de.waterdu.atlantis.lang.Message.of(\"%count% day\").withPlural(\"s\"), PREFIXES);\n"), java)
         assertTrue(java.contains("        private Gym() {\n            de.waterdu.atlantis.util.java.ExceptionUtils.throwCannotInstantiateClassException();\n        }\n"), java)
         assertTrue(java.endsWith("    private Strings() {\n        de.waterdu.atlantis.util.java.ExceptionUtils.throwCannotInstantiateClassException();\n    }\n}\n"), java)
         assertTrue(java.indexOf("MOD =") < java.indexOf("PREFIXES =") && java.indexOf("PREFIXES =") < java.indexOf("NotAPlayer ="), java)
@@ -188,8 +188,8 @@ class LangClassWriterTest {
         """.trimIndent()
 
         private val STUBS = mapOf(
-            "de/waterdu/atlantis/file/Message.java" to """
-                package de.waterdu.atlantis.file;
+            "de/waterdu/atlantis/lang/Message.java" to """
+                package de.waterdu.atlantis.lang;
 
                 public final class Message {
                     public static <T> Message of(T message) { return new Message(); }
@@ -200,14 +200,14 @@ class LangClassWriterTest {
             "de/waterdu/atlantis/lang/LangPrefixes.java" to """
                 package de.waterdu.atlantis.lang;
 
-                public record LangPrefixes(de.waterdu.atlantis.file.Message prefix, de.waterdu.atlantis.file.Message success, de.waterdu.atlantis.file.Message warning) {
+                public record LangPrefixes(de.waterdu.atlantis.lang.Message prefix, de.waterdu.atlantis.lang.Message success, de.waterdu.atlantis.lang.Message warning) {
                 }
             """.trimIndent(),
             "de/waterdu/atlantis/lang/LangEntry.java" to """
                 package de.waterdu.atlantis.lang;
 
                 public final class LangEntry {
-                    public static LangEntry of(String mod, String path, de.waterdu.atlantis.file.Message defaultMessage, LangPrefixes defaultPrefixes) { return new LangEntry(); }
+                    public static LangEntry of(String mod, String path, de.waterdu.atlantis.lang.Message defaultMessage, LangPrefixes defaultPrefixes) { return new LangEntry(); }
                 }
             """.trimIndent(),
             "de/waterdu/atlantis/util/java/ExceptionUtils.java" to """

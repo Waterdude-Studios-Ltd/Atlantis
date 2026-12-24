@@ -1,6 +1,5 @@
 package de.waterdu.atlantis.lang;
 
-import de.waterdu.atlantis.file.Message;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.util.text.Placeholder;
 import de.waterdu.atlantis.util.text.ShownText;

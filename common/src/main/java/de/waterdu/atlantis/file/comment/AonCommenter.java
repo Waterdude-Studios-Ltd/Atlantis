@@ -1,8 +1,9 @@
-package de.waterdu.atlantis.file;
+package de.waterdu.atlantis.file.comment;
 
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.Lists;
 import com.google.common.collect.Sets;
+import de.waterdu.atlantis.file.Config;
 import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.trident.AddonContext;
 import de.waterdu.atlantis.util.java.ExceptionUtils;

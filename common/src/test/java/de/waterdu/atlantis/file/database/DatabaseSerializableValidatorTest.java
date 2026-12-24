@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.file;
+package de.waterdu.atlantis.file.database;
 
 import com.google.testing.compile.Compilation;
 import com.google.testing.compile.JavaFileObjects;
@@ -26,8 +26,8 @@ class DatabaseSerializableValidatorTest {
                 .compile(JavaFileObjects.forSourceString("test.Sample", """
                         package test;
 
-                        import de.waterdu.atlantis.file.DatabaseEncoders;
-                        import de.waterdu.atlantis.file.DatabaseSerializable;
+                        import de.waterdu.atlantis.file.database.DatabaseEncoders;
+                        import de.waterdu.atlantis.file.database.DatabaseSerializable;
 
                         public class Sample {
                             %s

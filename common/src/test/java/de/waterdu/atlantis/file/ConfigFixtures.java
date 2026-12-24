@@ -8,6 +8,7 @@ import de.waterdu.atlantis.file.auto.BasicConfiguration;
 import de.waterdu.atlantis.file.auto.BasicData;
 import de.waterdu.atlantis.file.auto.FileBackedObject;
 import de.waterdu.atlantis.file.auto.LoadOrder;
+import de.waterdu.atlantis.file.comment.AonComment;
 import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.file.datatypes.Data;
 import de.waterdu.atlantis.file.datatypes.NamedData;

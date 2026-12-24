@@ -1,9 +1,10 @@
-package de.waterdu.atlantis.file;
+package de.waterdu.atlantis.file.comment;
 
 import com.google.gson.FieldNamingPolicy;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonParser;
+import de.waterdu.atlantis.file.Config;
 import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.trident.AddonContext;
 import de.waterdu.atlantis.trident.AddonOwnership;

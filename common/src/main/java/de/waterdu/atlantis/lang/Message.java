@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.file;
+package de.waterdu.atlantis.lang;
 
 import com.google.gson.JsonDeserializationContext;
 import com.google.gson.JsonDeserializer;

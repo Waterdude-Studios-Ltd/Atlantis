@@ -3,18 +3,18 @@ package de.waterdu.atlantis;
 import de.waterdu.atlantis.file.AtlantisConfig;
 import de.waterdu.atlantis.file.AtlantisConfigFinder;
 import de.waterdu.atlantis.file.auto.FileBackedObject;
+import de.waterdu.atlantis.file.comment.AonComment;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.test.TestModLoader;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import org.junit.jupiter.api.Test;
-import de.waterdu.atlantis.file.AonComment;
 import org.junit.jupiter.api.extension.ExtendWith;
 
-import java.util.Arrays;
-import java.util.ArrayList;
 import java.lang.reflect.Modifier;
 import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Arrays;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

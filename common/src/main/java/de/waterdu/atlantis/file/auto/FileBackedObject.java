@@ -1,8 +1,8 @@
 package de.waterdu.atlantis.file.auto;
 
-import de.waterdu.atlantis.file.AonComment;
 import de.waterdu.atlantis.file.AtlantisConfig;
 import de.waterdu.atlantis.file.AtlantisConfigProxy;
+import de.waterdu.atlantis.file.comment.AonComment;
 import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.file.datatypes.Data;
 import de.waterdu.atlantis.file.datatypes.NamedData;

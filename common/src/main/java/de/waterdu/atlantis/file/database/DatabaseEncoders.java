@@ -1,5 +1,6 @@
-package de.waterdu.atlantis.file;
+package de.waterdu.atlantis.file.database;
 
+import de.waterdu.atlantis.file.Config;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.java.interfaces.SQLBiFunction;
 import de.waterdu.atlantis.util.java.interfaces.TriFunction;

@@ -7,7 +7,6 @@ import com.electronwill.nightconfig.core.io.ParsingException;
 import com.electronwill.nightconfig.core.io.ParsingMode;
 import com.electronwill.nightconfig.toml.TomlFormat;
 import com.electronwill.nightconfig.toml.TomlParser;
-import de.waterdu.atlantis.file.Message;
 import org.jspecify.annotations.Nullable;
 
 import java.io.Reader;

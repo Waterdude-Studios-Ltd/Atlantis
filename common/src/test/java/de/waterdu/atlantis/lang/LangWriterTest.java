@@ -1,6 +1,5 @@
 package de.waterdu.atlantis.lang;
 
-import de.waterdu.atlantis.file.Message;
 import org.junit.jupiter.api.Test;
 
 import java.util.LinkedHashMap;

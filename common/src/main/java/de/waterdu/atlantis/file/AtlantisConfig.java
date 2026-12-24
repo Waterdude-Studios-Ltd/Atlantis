@@ -20,6 +20,7 @@ import de.waterdu.atlantis.file.typeadapters.NumberListTypeAdapter;
 import de.waterdu.atlantis.file.typeadapters.ResourceLocationTypeAdapter;
 import de.waterdu.atlantis.lang.LangFile;
 import de.waterdu.atlantis.lang.LangRegistry;
+import de.waterdu.atlantis.lang.Message;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.meta.ConfigEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.meta.GatherTypeAdaptersEventPayload;

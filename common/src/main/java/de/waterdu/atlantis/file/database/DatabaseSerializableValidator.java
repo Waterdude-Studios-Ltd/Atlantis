@@ -1,5 +1,9 @@
-package de.waterdu.atlantis.file;
+package de.waterdu.atlantis.file.database;
 
+import java.lang.annotation.Annotation;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
 import javax.annotation.processing.AbstractProcessor;
 import javax.annotation.processing.RoundEnvironment;
 import javax.annotation.processing.SupportedAnnotationTypes;
@@ -11,10 +15,6 @@ import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeMirror;
 import javax.tools.Diagnostic;
-import java.lang.annotation.Annotation;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Set;
 
 /**
  * Checks at compile time that the field type of each {@link DatabaseSerializable} field is allowed for its SQL type.
@@ -22,8 +22,8 @@ import java.util.Set;
  * checked.
  */
 @SupportedAnnotationTypes({
-        "de.waterdu.atlantis.file.DatabaseSerializable",
-        "de.waterdu.atlantis.file.AllowedTypes"
+        "de.waterdu.atlantis.file.database.DatabaseSerializable",
+        "de.waterdu.atlantis.file.database.AllowedTypes"
 })
 @SupportedSourceVersion(SourceVersion.RELEASE_21)
 public class DatabaseSerializableValidator extends AbstractProcessor {
@@ -81,7 +81,7 @@ public class DatabaseSerializableValidator extends AbstractProcessor {
      *     class is not found
      */
     private List<TypeMirror> getAllowedTypes(String type) {
-        var defaults = this.processingEnv.getElementUtils().getTypeElement("de.waterdu.atlantis.file.DatabaseEncoders.Defaults");
+        var defaults = this.processingEnv.getElementUtils().getTypeElement("de.waterdu.atlantis.file.database.DatabaseEncoders.Defaults");
         if (defaults == null) {
             return null;
         }

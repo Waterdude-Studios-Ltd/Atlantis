@@ -2,12 +2,12 @@ package de.waterdu.atlantis.testing;
 
 import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.file.AtlantisConfigProxy;
-import de.waterdu.atlantis.file.Message;
 import de.waterdu.atlantis.file.auto.BasicConfiguration;
 import de.waterdu.atlantis.file.auto.FileBackedObject;
 import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.file.datatypes.Data;
 import de.waterdu.atlantis.file.datatypes.PlayerData;
+import de.waterdu.atlantis.lang.Message;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.ButtonCollector;

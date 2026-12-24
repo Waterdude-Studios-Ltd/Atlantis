@@ -1,6 +1,5 @@
 package de.waterdu.atlantis.lang;
 
-import de.waterdu.atlantis.file.Message;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.text.Placeholder;
 import org.jspecify.annotations.Nullable;

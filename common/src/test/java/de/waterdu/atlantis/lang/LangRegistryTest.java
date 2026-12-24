@@ -2,7 +2,6 @@ package de.waterdu.atlantis.lang;
 
 import com.google.gson.JsonParser;
 import de.waterdu.atlantis.file.AtlantisConfig;
-import de.waterdu.atlantis.file.Message;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.test.LogCapture;
 import de.waterdu.atlantis.testing.AddonTesting;

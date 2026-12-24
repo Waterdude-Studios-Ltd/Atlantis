@@ -1,6 +1,7 @@
-package de.waterdu.atlantis.file;
+package de.waterdu.atlantis.file.database;
 
 import com.google.gson.Gson;
+import de.waterdu.atlantis.file.Config;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;

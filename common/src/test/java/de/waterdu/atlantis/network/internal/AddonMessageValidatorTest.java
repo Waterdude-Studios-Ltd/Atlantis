@@ -454,7 +454,7 @@ class AddonMessageValidatorTest {
                 @de.waterdu.atlantis.trident.Addon
                 @de.waterdu.atlantis.util.bootstrap.Bootstrapped
                 @de.waterdu.atlantis.file.auto.BasicConfiguration(mod = "sample")
-                @de.waterdu.atlantis.file.DatabaseSerializable
+                @de.waterdu.atlantis.file.database.DatabaseSerializable
                 @de.waterdu.atlantis.ui.api.PageKey("sample:page")
                 public class Sample {
 

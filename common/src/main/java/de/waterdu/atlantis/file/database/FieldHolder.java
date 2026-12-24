@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.file;
+package de.waterdu.atlantis.file.database;
 
 import de.waterdu.atlantis.util.java.ReflectionUtils;
 

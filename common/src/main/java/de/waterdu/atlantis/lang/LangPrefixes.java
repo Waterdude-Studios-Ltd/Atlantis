@@ -1,7 +1,5 @@
 package de.waterdu.atlantis.lang;
 
-import de.waterdu.atlantis.file.Message;
-
 /**
  * Holds the default prefixes of a lang file. A {@link LangEntry} uses them when {@link LangRegistry} has no prefixes
  * for its mod.

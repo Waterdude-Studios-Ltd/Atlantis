@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.file;
+package de.waterdu.atlantis.file.comment;
 
 import java.lang.annotation.*;
 

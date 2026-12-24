@@ -14,7 +14,7 @@ object LangClassWriter {
     private const val STRING = "java.lang.String"
     private const val LANG_ENTRY = "de.waterdu.atlantis.lang.LangEntry"
     private const val LANG_PREFIXES = "de.waterdu.atlantis.lang.LangPrefixes"
-    private const val MESSAGE = "de.waterdu.atlantis.file.Message"
+    private const val MESSAGE = "de.waterdu.atlantis.lang.Message"
     private const val EXCEPTION_UTILS = "de.waterdu.atlantis.util.java.ExceptionUtils"
     private const val INDENT = "    "
 

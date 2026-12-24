@@ -6,7 +6,6 @@ import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.google.gson.reflect.TypeToken;
 import de.waterdu.atlantis.AtlantisLogger;
-import de.waterdu.atlantis.file.Message;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import org.jetbrains.annotations.ApiStatus;

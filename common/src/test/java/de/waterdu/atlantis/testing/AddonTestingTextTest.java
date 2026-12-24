@@ -2,9 +2,9 @@ package de.waterdu.atlantis.testing;
 
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.Strings;
-import de.waterdu.atlantis.file.Message;
 import de.waterdu.atlantis.lang.AtlantisLangTesting;
 import de.waterdu.atlantis.lang.LangRegistry;
+import de.waterdu.atlantis.lang.Message;
 import de.waterdu.atlantis.util.text.Text;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;

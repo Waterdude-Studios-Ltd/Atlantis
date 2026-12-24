@@ -1,10 +1,10 @@
 package de.waterdu.atlantis.ui.api;
 
 import de.waterdu.atlantis.Atlantis;
-import de.waterdu.atlantis.file.Message;
 import de.waterdu.atlantis.file.datatypes.PlayerData;
 import de.waterdu.atlantis.lang.AtlantisLangTesting;
 import de.waterdu.atlantis.lang.LangRegistry;
+import de.waterdu.atlantis.lang.Message;
 import de.waterdu.atlantis.util.text.Tags;
 import de.waterdu.atlantis.util.text.TextUtils;
 import org.junit.jupiter.api.AfterEach;

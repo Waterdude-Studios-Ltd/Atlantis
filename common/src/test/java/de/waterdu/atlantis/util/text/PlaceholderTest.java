@@ -1,7 +1,7 @@
 package de.waterdu.atlantis.util.text;
 
-import de.waterdu.atlantis.file.Message;
 import de.waterdu.atlantis.lang.LangEntry;
+import de.waterdu.atlantis.lang.Message;
 import de.waterdu.atlantis.ui.api.Layout;
 import de.waterdu.atlantis.util.server.Command;
 import de.waterdu.atlantis.util.server.ServerUtils;

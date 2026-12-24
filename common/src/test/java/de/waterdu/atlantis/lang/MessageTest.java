@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.file;
+package de.waterdu.atlantis.lang;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
