@@ -9,6 +9,8 @@ import de.waterdu.atlantis.client.event.RenderLevelEventPayload;
 import de.waterdu.atlantis.client.event.ResourcesReloadedEventPayload;
 import de.waterdu.atlantis.client.event.ScreenOpenEventPayload;
 import de.waterdu.atlantis.client.event.UClientEvent;
+import de.waterdu.atlantis.client.keybind.KeyBinding;
+import de.waterdu.atlantis.client.keybind.KeyBindings;
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;

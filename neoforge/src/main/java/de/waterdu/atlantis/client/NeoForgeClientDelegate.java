@@ -1,6 +1,8 @@
 package de.waterdu.atlantis.client;
 
 import de.waterdu.atlantis.client.event.UClientEvent;
+import de.waterdu.atlantis.client.keybind.KeyBinding;
+import de.waterdu.atlantis.client.keybind.KeyBindings;
 import net.minecraft.client.Minecraft;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.neoforged.bus.api.IEventBus;

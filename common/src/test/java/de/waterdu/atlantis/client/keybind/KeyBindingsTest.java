@@ -1,5 +1,7 @@
-package de.waterdu.atlantis.client;
+package de.waterdu.atlantis.client.keybind;
 
+import de.waterdu.atlantis.client.AtlantisClient;
+import de.waterdu.atlantis.client.ClientDelegate;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.LogCapture;
@@ -56,7 +58,7 @@ public class KeyBindingsTest {
     private static final String TWO_BINDINGS = """
             package a.client;
 
-            import de.waterdu.atlantis.client.KeyBindings;
+            import de.waterdu.atlantis.client.keybind.KeyBindings;
             import de.waterdu.atlantis.trident.Addon;
 
             public class Keys {
@@ -71,8 +73,8 @@ public class KeyBindingsTest {
     private static final String LATE_BINDING = """
             package a.client;
 
-            import de.waterdu.atlantis.client.KeyBindingsTest;
-            import de.waterdu.atlantis.client.KeyBindings;
+            import de.waterdu.atlantis.client.keybind.KeyBindingsTest;
+            import de.waterdu.atlantis.client.keybind.KeyBindings;
             import de.waterdu.atlantis.client.event.UClientEvent;
             import de.waterdu.atlantis.client.ClientMods;
             import de.waterdu.atlantis.trident.Addon;
@@ -98,8 +100,8 @@ public class KeyBindingsTest {
     private static final String DUPLICATE_BINDING = """
             package a.client;
 
-            import de.waterdu.atlantis.client.KeyBindingsTest;
-            import de.waterdu.atlantis.client.KeyBindings;
+            import de.waterdu.atlantis.client.keybind.KeyBindingsTest;
+            import de.waterdu.atlantis.client.keybind.KeyBindings;
             import de.waterdu.atlantis.trident.Addon;
 
             public class Keys {
@@ -119,8 +121,8 @@ public class KeyBindingsTest {
     private static final String INVALID_BINDINGS = """
             package a.client;
 
-            import de.waterdu.atlantis.client.KeyBindingsTest;
-            import de.waterdu.atlantis.client.KeyBindings;
+            import de.waterdu.atlantis.client.keybind.KeyBindingsTest;
+            import de.waterdu.atlantis.client.keybind.KeyBindings;
             import de.waterdu.atlantis.trident.Addon;
 
             public class Keys {
@@ -146,8 +148,8 @@ public class KeyBindingsTest {
     private static final String FOREIGN_BINDINGS = """
             package a.client;
 
-            import de.waterdu.atlantis.client.KeyBindingsTest;
-            import de.waterdu.atlantis.client.KeyBindings;
+            import de.waterdu.atlantis.client.keybind.KeyBindingsTest;
+            import de.waterdu.atlantis.client.keybind.KeyBindings;
             import de.waterdu.atlantis.trident.Addon;
             import de.waterdu.atlantis.trident.AddonOwnership;
 
@@ -175,8 +177,8 @@ public class KeyBindingsTest {
     private static final String PRESSED_BINDING = """
             package a.client;
 
-            import de.waterdu.atlantis.client.KeyBindingsTest;
-            import de.waterdu.atlantis.client.KeyBindings;
+            import de.waterdu.atlantis.client.keybind.KeyBindingsTest;
+            import de.waterdu.atlantis.client.keybind.KeyBindings;
             import de.waterdu.atlantis.trident.Addon;
 
             public class Keys {

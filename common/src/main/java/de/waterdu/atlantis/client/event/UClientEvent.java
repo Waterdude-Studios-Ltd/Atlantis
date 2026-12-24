@@ -15,7 +15,7 @@ import de.waterdu.atlantis.util.java.ExceptionUtils;
  * the ticks and the screens before the first reload ends, do not fire. {@link #RESOURCES_RELOADED} fires on both
  * loaders from the first reload.
  * <p>
- * Each key binding has its own press event, {@link de.waterdu.atlantis.client.KeyBinding#event()}, which fires at the
+ * Each key binding has its own press event, {@link de.waterdu.atlantis.client.keybind.KeyBinding#event()}, which fires at the
  * end of the client tick, after {@link #CLIENT_TICK_POST}.
  * <p>
  * A dedicated server never loads this class or the payloads in this package.

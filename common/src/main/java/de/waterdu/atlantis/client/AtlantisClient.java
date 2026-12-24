@@ -2,6 +2,7 @@ package de.waterdu.atlantis.client;
 
 import com.google.common.annotations.VisibleForTesting;
 import de.waterdu.atlantis.AtlantisLogger;
+import de.waterdu.atlantis.client.keybind.KeyBindings;
 import de.waterdu.atlantis.trident.Addon;
 import de.waterdu.atlantis.trident.AddonContainer;
 import de.waterdu.atlantis.trident.AddonOwnership;

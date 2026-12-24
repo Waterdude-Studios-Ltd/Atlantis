@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.client;
 
+import de.waterdu.atlantis.client.keybind.KeyBinding;
 import net.minecraft.client.KeyMapping;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;

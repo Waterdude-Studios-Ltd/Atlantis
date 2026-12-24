@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.client;
+package de.waterdu.atlantis.client.keybind;
 
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
 import de.waterdu.atlantis.util.config.Key;

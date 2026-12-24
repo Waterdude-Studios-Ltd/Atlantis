@@ -31,7 +31,7 @@ class AddonClientApiTest {
         var body = AddonClientApiTest.type("a/Body", writer -> {
             var method = writer.visitMethod(Opcodes.ACC_STATIC, "run", "()V", null, null);
             method.visitCode();
-            method.visitMethodInsn(Opcodes.INVOKESTATIC, "de/waterdu/atlantis/client/KeyBindings", "register", "()V", false);
+            method.visitMethodInsn(Opcodes.INVOKESTATIC, "de/waterdu/atlantis/client/keybind/KeyBindings", "register", "()V", false);
             method.visitInsn(Opcodes.RETURN);
             method.visitMaxs(0, 0);
             method.visitEnd();
@@ -40,7 +40,7 @@ class AddonClientApiTest {
         var signature = AddonClientApiTest.type("a/Signature", writer -> writer.visitField(0, "list", "Ljava/util/List;", "Ljava/util/List<L" + DELEGATE + ";>;", null));
         var annotation = AddonClientApiTest.type("a/Annotated", writer -> writer.visitAnnotation("L" + DELEGATE + ";", false).visitEnd());
 
-        assertThat(AddonClientApi.clientTypes(body)).containsExactly("de.waterdu.atlantis.client.KeyBindings");
+        assertThat(AddonClientApi.clientTypes(body)).containsExactly("de.waterdu.atlantis.client.keybind.KeyBindings");
         assertThat(AddonClientApi.clientTypes(descriptor)).containsExactly("de.waterdu.atlantis.client.event.UClientEvent$Key");
         assertThat(AddonClientApi.clientTypes(signature)).containsExactly("de.waterdu.atlantis.client.ClientDelegate");
         assertThat(AddonClientApi.clientTypes(annotation)).containsExactly("de.waterdu.atlantis.client.ClientDelegate");

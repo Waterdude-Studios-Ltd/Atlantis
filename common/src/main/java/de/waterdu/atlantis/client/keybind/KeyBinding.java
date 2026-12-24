@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.client;
+package de.waterdu.atlantis.client.keybind;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
@@ -39,7 +39,8 @@ public final class KeyBinding {
      * @param defaultKey the GLFW key code of the default key
      * @param category the translation key of the category
      */
-    KeyBinding(String addonId, String name, int defaultKey, String category) {
+    @ApiStatus.Internal
+    public KeyBinding(String addonId, String name, int defaultKey, String category) {
         this.addonId = addonId;
         this.name = name;
         this.category = category;

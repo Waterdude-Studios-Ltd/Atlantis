@@ -1,12 +1,16 @@
-package de.waterdu.atlantis.client;
+package de.waterdu.atlantis.client.keybind;
 
 import com.google.common.annotations.VisibleForTesting;
+import de.waterdu.atlantis.client.AtlantisClient;
+import de.waterdu.atlantis.client.ClientDelegate;
+import de.waterdu.atlantis.client.ClientMods;
 import de.waterdu.atlantis.trident.Addon;
 import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.trident.TridentLogger;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -137,7 +141,8 @@ public final class KeyBindings {
      * @param addonId the ID of the addon
      * @param entryPoint calls the method
      */
-    static void runEntryPoint(String addonId, Runnable entryPoint) {
+    @ApiStatus.Internal
+    public static void runEntryPoint(String addonId, Runnable entryPoint) {
         REGISTERING.set(addonId);
         try {
             entryPoint.run();
@@ -154,7 +159,8 @@ public final class KeyBindings {
      * @param bindings the key bindings
      * @param registrar registers a mapping with the loader
      */
-    static void createMappings(List<KeyBinding> bindings, Consumer<KeyMapping> registrar) {
+    @ApiStatus.Internal
+    public static void createMappings(List<KeyBinding> bindings, Consumer<KeyMapping> registrar) {
         for (var binding : bindings) {
             try {
                 registrar.accept(binding.createMapping());
@@ -168,7 +174,8 @@ public final class KeyBindings {
      * Logs the registered bindings. {@link AtlantisClient#start(ClientDelegate)} calls it after the
      * {@link Addon.Client} methods ran.
      */
-    static synchronized void logRegistered() {
+    @ApiStatus.Internal
+    public static synchronized void logRegistered() {
         if (!BINDINGS.isEmpty()) {
             TridentLogger.info("Registered {} key {}: {}", BINDINGS.size(), BINDINGS.size() == 1 ? "binding" : "bindings", String.join(", ", BINDINGS.keySet()));
         }
@@ -181,7 +188,8 @@ public final class KeyBindings {
      *
      * @param minecraft the client
      */
-    static void firePresses(Minecraft minecraft) {
+    @ApiStatus.Internal
+    public static void firePresses(Minecraft minecraft) {
         for (var binding : snapshot) {
             binding.firePresses(minecraft);
         }
