@@ -50,8 +50,8 @@ public final class ClientNetwork {
 
     private static final int EXPIRE_INTERVAL_TICKS = 20;
 
-    private static volatile @Nullable ClientChannel channel;
-    private static volatile FrameRate sendRate = FrameRate.forSending();
+    private static @Nullable ClientChannel channel;
+    private static FrameRate sendRate = FrameRate.forSending();
     private static volatile WeakReference<Connection> lastConnection = new WeakReference<>(null);
     private static int ticks;
 
@@ -66,7 +66,9 @@ public final class ClientNetwork {
      * Installs the channel of the loader, the receiver of the frames that come to the client into {@link Frames}, the
      * client handlers of {@link FrameKind#HELLO_REQUEST}, {@link FrameKind#MESSAGE}, {@link FrameKind#REPLY},
      * {@link FrameKind#SYNC} and {@link FrameKind#ADDONS_OFF}, and the link of this client to its server into
-     * {@link MessageRegistry} and {@link SyncedValues}. The client entry point of each loader calls it once.
+     * {@link MessageRegistry} and {@link SyncedValues}. The client entry point of each loader calls it once. It sets the
+     * channel and the rate before it installs the rest, so each thread that comes through {@link Frames} or
+     * {@link MessageRegistry} sees them.
      *
      * @param channel the channel of the loader
      */
@@ -572,8 +574,8 @@ public final class ClientNetwork {
      */
     private static final class ServerAddons {
 
-        private volatile Set<String> advertised = Set.of();
+        private Set<String> advertised = Set.of();
         private volatile Set<String> enabled = Set.of();
-        private volatile boolean helloSent;
+        private boolean helloSent;
     }
 }
