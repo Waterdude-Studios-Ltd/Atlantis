@@ -1,5 +1,6 @@
-package de.waterdu.atlantis.util.java;
+package de.waterdu.atlantis.util.java.time;
 
+import de.waterdu.atlantis.util.java.ExceptionUtils;
 import org.jetbrains.annotations.ApiStatus;
 
 import java.time.ZoneOffset;

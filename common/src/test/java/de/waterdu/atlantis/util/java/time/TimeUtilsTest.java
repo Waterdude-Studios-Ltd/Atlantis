@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.util.java;
+package de.waterdu.atlantis.util.java.time;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;

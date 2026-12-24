@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.util.java;
 
+import de.waterdu.atlantis.util.java.math.NumberUtils;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.InvocationTargetException;

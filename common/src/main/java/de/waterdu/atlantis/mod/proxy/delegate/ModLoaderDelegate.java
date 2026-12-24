@@ -49,7 +49,7 @@ import de.waterdu.atlantis.ui.api.page.PageOptions;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import de.waterdu.atlantis.util.config.Key;
 import de.waterdu.atlantis.util.entity.PlayerReference;
-import de.waterdu.atlantis.util.java.TimeUtils;
+import de.waterdu.atlantis.util.java.time.TimeUtils;
 import de.waterdu.atlantis.util.network.NetworkUtils;
 import de.waterdu.atlantis.util.server.CommandRegistry;
 import de.waterdu.atlantis.util.server.ServerUtils;

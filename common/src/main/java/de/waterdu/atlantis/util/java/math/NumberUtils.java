@@ -1,4 +1,6 @@
-package de.waterdu.atlantis.util.java;
+package de.waterdu.atlantis.util.java.math;
+
+import de.waterdu.atlantis.util.java.ExceptionUtils;
 
 /**
  * Bounds numbers, checks if they are finite and changes bit flags.

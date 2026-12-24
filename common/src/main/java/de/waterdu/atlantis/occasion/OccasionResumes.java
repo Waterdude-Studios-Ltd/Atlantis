@@ -5,7 +5,7 @@ import de.waterdu.atlantis.Placeholders;
 import de.waterdu.atlantis.Strings;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
-import de.waterdu.atlantis.util.java.TimeUtils;
+import de.waterdu.atlantis.util.java.time.TimeUtils;
 import de.waterdu.atlantis.util.level.LevelPosition;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import net.minecraft.nbt.CompoundTag;

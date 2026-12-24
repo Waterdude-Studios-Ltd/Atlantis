@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.util.java;
+package de.waterdu.atlantis.util.java.math;
 
 import org.junit.jupiter.api.Test;
 

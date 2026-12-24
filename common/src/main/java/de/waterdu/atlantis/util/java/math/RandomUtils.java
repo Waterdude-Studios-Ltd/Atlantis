@@ -1,4 +1,6 @@
-package de.waterdu.atlantis.util.java;
+package de.waterdu.atlantis.util.java.math;
+
+import de.waterdu.atlantis.util.java.ExceptionUtils;
 
 import java.util.Collection;
 import java.util.List;

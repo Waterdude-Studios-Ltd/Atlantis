@@ -1,7 +1,5 @@
 package de.waterdu.atlantis.util.java.math;
 
-import de.waterdu.atlantis.util.java.RandomUtils;
-
 import java.util.Map;
 
 /**

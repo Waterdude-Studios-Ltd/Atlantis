@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.util.java;
+package de.waterdu.atlantis.util.java.time;
 
 import com.google.gson.JsonDeserializationContext;
 import com.google.gson.JsonDeserializer;

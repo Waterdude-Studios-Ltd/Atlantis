@@ -8,8 +8,8 @@ import com.google.gson.JsonParseException;
 import com.google.gson.JsonSerializationContext;
 import com.google.gson.JsonSerializer;
 import com.google.gson.reflect.TypeToken;
-import de.waterdu.atlantis.util.java.RandomUtils;
 import de.waterdu.atlantis.util.java.interfaces.Weighted;
+import de.waterdu.atlantis.util.java.math.RandomUtils;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
