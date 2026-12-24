@@ -8,6 +8,7 @@ import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.java.TimeUtils;
 import de.waterdu.atlantis.util.level.LevelPosition;
 import de.waterdu.atlantis.util.server.ServerUtils;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
 import org.jspecify.annotations.Nullable;
@@ -188,7 +189,8 @@ final class OccasionResumes {
     }
 
     /**
-     * Resumes an occasion. If its {@code onResume} throws, the occasion ends, and its members go back as after a teardown.
+     * Resumes an occasion. If its {@code onResume} throws, the occasion ends, and its members go back as after a teardown. If
+     * it completed the occasion before, the members are back already and nothing is abandoned. A repeating occasion then goes on.
      *
      * @param pending the occasion that waits
      * @param occasion the occasion
@@ -196,6 +198,7 @@ final class OccasionResumes {
     private static void resume(Pending pending, Occasion occasion) {
         OccasionResumes.release(pending, occasion);
         OccasionCheckpoints.write();
+        var completions = occasion.completions();
 
         try {
             occasion.type().run(() -> {
@@ -204,6 +207,10 @@ final class OccasionResumes {
             });
         } catch (RuntimeException | LinkageError e) {
             AtlantisLogger.error("The onResume callback of an occasion of the type " + occasion.type() + " failed", e);
+            if (occasion.completions() != completions) {
+                return;
+            }
+
             var checkpoint = occasion.snapshot();
             OccasionManager.sendBackLater(occasion);
             OccasionManager.drop(occasion);
@@ -387,6 +394,20 @@ final class OccasionResumes {
     static void collectCheckpoints(List<OccasionCheckpoint> checkpoints) {
         for (var pending : PENDING) {
             checkpoints.add(pending.occasion == null ? pending.checkpoint : pending.occasion.snapshot());
+        }
+    }
+
+    /**
+     * Adds a copy of the data of each occasion of a type that is not built yet.
+     *
+     * @param type the key of the type
+     * @param data the list to add to
+     */
+    static void collectData(String type, List<CompoundTag> data) {
+        for (var pending : PENDING) {
+            if (pending.occasion == null && type.equals(pending.checkpoint.type())) {
+                data.add(pending.checkpoint.data().copy());
+            }
         }
     }
 

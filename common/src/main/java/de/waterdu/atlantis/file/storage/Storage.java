@@ -424,13 +424,14 @@ public interface Storage {
     }
 
     /**
-     * Storages skip reads and writes while this is {@code false}.
+     * Storages skip reads and writes while this is {@code false}. A server that was told to stop is still alive: it ends its
+     * tick and runs its queued tasks before the stop hook, and what they save must not be lost.
      *
      * @return {@code true} before the server starts, while it runs and while it saves during a stop. {@code false}
      *     after it stops.
      */
     default boolean isServerAlive() {
-        boolean alive = ServerUtils.fromServer(server -> server.isRunning() && !server.isStopped(), false);
+        boolean alive = ServerUtils.fromServer(server -> !server.isStopped(), false);
         var started = SERVER_STARTED.get();
         if (alive && !started) {
             SERVER_STARTED.set(true);

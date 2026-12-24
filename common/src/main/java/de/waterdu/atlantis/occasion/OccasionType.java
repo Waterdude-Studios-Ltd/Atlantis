@@ -9,6 +9,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -155,6 +156,21 @@ public final class OccasionType {
             OccasionCheckpoints.remove(occasion);
             throw e;
         }
+    }
+
+    /**
+     * Gives the {@link Occasion#data()} of each occasion of this type that runs, that waits for its members, or that Atlantis
+     * builds again soon after a start of the server or a reload of the addon. Look here before you start an occasion that must
+     * exist only once, for example in a {@code SERVER_STARTED} listener. If one of these cannot go on, the callback of
+     * {@link #onAbandoned(Consumer)} runs later, so start it again there.
+     *
+     * @return copies of the data
+     */
+    public List<CompoundTag> existing() {
+        var data = new ArrayList<CompoundTag>();
+        OccasionManager.collectData(this.key, data);
+        OccasionResumes.collectData(this.key, data);
+        return data;
     }
 
     /**

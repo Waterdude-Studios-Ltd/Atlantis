@@ -1,10 +1,12 @@
 package de.waterdu.atlantis.occasion;
 
 import com.google.common.collect.Lists;
+import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.level.runtime.RuntimeLevels;
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.entity.PlayerEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
+import de.waterdu.atlantis.trident.AddonContext;
 import de.waterdu.atlantis.util.config.Key;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.EventHandler;
@@ -35,6 +37,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -52,6 +55,7 @@ public class Occasion extends EventHandler<Occasion> {
 
     public static final Occasion VOID = new Occasion(Util.NIL_UUID, null, new CompoundTag());
     private static final int UNSTABLE_TICKS = 1200;
+    private static final long FAILURE_LOG_NANOS = TimeUnit.MINUTES.toNanos(1);
 
     protected final UUID uuid;
     private final @Nullable OccasionType type;
@@ -72,6 +76,14 @@ public class Occasion extends EventHandler<Occasion> {
     protected final Map<PlayerReference, LevelPosition> specificRecoveryPositions;
     protected final Map<PlayerReference, Long> logouts;
     private final Set<PlayerReference> moved;
+    private final Map<Class<?>, Long> failures;
+    private @Nullable Runnable teardown;
+    private @Nullable String owner;
+    private @Nullable Moment ending;
+    private boolean completing;
+    private boolean hadStart;
+    private int momentChanges;
+    private int completions;
     protected final AtomicReference<LevelPosition> recoveryPosition;
 
     protected final AtomicReference<Consumer<Occasion>> onComplete;
@@ -97,6 +109,7 @@ public class Occasion extends EventHandler<Occasion> {
         this.tracksLogouts = new AtomicBoolean(false);
         this.unstableTicks = new AtomicInteger(0);
         this.awaited = ConcurrentHashMap.newKeySet();
+        this.failures = new ConcurrentHashMap<>();
         this.repeats = new AtomicBoolean(false);
         this.tick = new AtomicLong(0);
         this.members = Lists.newCopyOnWriteArrayList();
@@ -232,7 +245,8 @@ public class Occasion extends EventHandler<Occasion> {
             return "its moment " + checkpoint.moment() + " has no onResume";
         }
 
-        this.currentMoment.set(index);
+        this.changeMoment(index);
+        this.hadStart = this.moments.subList(0, index).stream().anyMatch(before -> before.startPosition.get() != null);
         moment.restoreTick(checkpoint.momentTick());
         this.tick.set(checkpoint.occasionTick());
         this.waiting.set(true);
@@ -288,6 +302,8 @@ public class Occasion extends EventHandler<Occasion> {
             var player = member.entity();
             if (player != null && !player.level().dimension().equals(places.get(member))) {
                 this.teleportToNearestStart(member);
+            } else if (player != null && this.moved.contains(member)) {
+                OccasionManager.movedBy(member, this);
             }
         }
 
@@ -443,12 +459,18 @@ public class Occasion extends EventHandler<Occasion> {
      * occasion.
      */
     public void reset() {
-        this.removeAllMembers();
+        Callbacks.runAll(this::removeAllMembers, this::resetMoments);
+    }
 
+    /**
+     * Goes back to the first moment and forgets the recovery positions of single players, if the occasion repeats.
+     */
+    private void resetMoments() {
         if (this.repeats()) {
             this.resetTick();
-            this.currentMoment.set(0);
+            this.changeMoment(0);
             this.specificRecoveryPositions.clear();
+            this.hadStart = false;
 
             for (var moment : this.moments) {
                 moment.reset();
@@ -654,18 +676,26 @@ public class Occasion extends EventHandler<Occasion> {
      *
      * @return {@code true} if there is no next moment, or if the start of the next moment completed an occasion that does not
      *     repeat. The occasion then ran its completion callback once and reset. A repeating occasion then starts its first
-     *     moment again.
+     *     moment again. Also {@code true} if the occasion completes already, for example because {@code onEnd} completed it.
      */
     public boolean incrementMoment() {
+        if (this.isOver()) {
+            return true;
+        }
+
         this.endWait();
+        var completionsBefore = this.completions;
         var prevMoment = this.currentMoment();
         if (prevMoment != null) {
-            prevMoment.onEnd.get().accept(prevMoment);
+            if (!this.end(prevMoment)) {
+                return this.completions != completionsBefore;
+            }
+
             prevMoment.updateBossBar(ServerBossEvent::removeAllPlayers);
             this.forEachMember(member -> prevMoment.updateIndividualBossBar(member, ServerBossEvent::removeAllPlayers));
         }
 
-        this.currentMoment.getAndIncrement();
+        this.changeMoment(this.currentMomentOrdinal() + 1);
         this.saveMoment();
 
         var nextMoment = this.currentMoment();
@@ -674,8 +704,7 @@ public class Occasion extends EventHandler<Occasion> {
             return this.completed();
         }
 
-        this.onComplete.get().accept(this);
-        this.resetAndRestart();
+        this.runCompletion();
         return true;
     }
 
@@ -683,7 +712,8 @@ public class Occasion extends EventHandler<Occasion> {
      * Ends the current moment and starts the moment at the index. Both moments are reset, so the new moment starts with
      * a tick count of 0 and shows its boss bars again.
      *
-     * @return {@code false} when the index is out of range. Then nothing changes.
+     * @return {@code false} when the index is out of range. Then nothing changes. If {@code onEnd} completes the occasion or
+     *     changes the moment itself, that counts and this changes nothing more.
      */
     public boolean gotoMoment(int index) {
         if (index < 0 || index >= this.momentCount()) {
@@ -693,11 +723,14 @@ public class Occasion extends EventHandler<Occasion> {
         this.endWait();
         var prevMoment = this.currentMoment();
         if (prevMoment != null) {
-            prevMoment.onEnd.get().accept(prevMoment);
+            if (!this.end(prevMoment)) {
+                return true;
+            }
+
             prevMoment.reset();
         }
 
-        this.currentMoment.set(index);
+        this.changeMoment(index);
 
         var nextMoment = this.currentMoment();
         if (nextMoment != null) {
@@ -711,29 +744,143 @@ public class Occasion extends EventHandler<Occasion> {
 
     /**
      * Ends the current moment, runs the completion callback and resets the occasion. The reset removes all members.
-     * A repeating occasion then starts its first moment again.
+     * A repeating occasion then starts its first moment again. Does nothing if the occasion completes or completed already, so
+     * the callbacks that run at the end can call this. The {@code onEnd} of the current moment runs once, also if it calls this.
      */
     public void complete() {
-        this.endWait();
-        var moment = this.currentMoment();
-        if (moment != null) {
-            moment.onEnd.get().accept(moment);
-            moment.updateBossBar(ServerBossEvent::removeAllPlayers);
-            this.forEachMember(member -> moment.updateIndividualBossBar(member, ServerBossEvent::removeAllPlayers));
+        if (this.isOver()) {
+            return;
         }
 
-        this.currentMoment.set(this.momentCount());
-        this.saveMoment();
-        this.onComplete.get().accept(this);
-        this.resetAndRestart();
+        this.completing = true;
+        try {
+            this.endWait();
+            var moment = this.currentMoment();
+            if (moment != null) {
+                this.end(moment);
+                moment.updateBossBar(ServerBossEvent::removeAllPlayers);
+                this.forEachMember(member -> moment.updateIndividualBossBar(member, ServerBossEvent::removeAllPlayers));
+            }
+
+            this.changeMoment(this.momentCount());
+            this.saveMoment();
+            this.runCompletion();
+        } finally {
+            this.completing = false;
+        }
     }
 
     /**
-     * Resets the occasion. If it repeats, starts its first moment again.
+     * Runs the {@code onEnd} of the current moment, unless it runs already. Remembers if the moment had a start position.
+     *
+     * @param moment the current moment
+     * @return {@code false} if {@code onEnd} completed the occasion or changed the moment, so that the caller must not go on
      */
-    private void resetAndRestart() {
-        this.reset();
+    private boolean end(Moment moment) {
+        if (moment.startPosition.get() != null) {
+            this.hadStart = true;
+        }
 
+        if (this.ending == moment) {
+            return true;
+        }
+
+        var changesBefore = this.momentChanges;
+        this.ending = moment;
+        try {
+            moment.onEnd.get().accept(moment);
+        } finally {
+            this.ending = null;
+        }
+
+        return this.momentChanges == changesBefore;
+    }
+
+    /**
+     * Makes a moment the current one, also if it is the current one already and starts again.
+     *
+     * @param ordinal the index of the moment, or {@link #momentCount()} to complete the occasion
+     */
+    private void changeMoment(int ordinal) {
+        this.currentMoment.set(ordinal);
+        this.momentChanges++;
+        this.ending = null;
+    }
+
+    /**
+     * @return {@code true} while the occasion completes, and after it completed if it does not repeat
+     */
+    private boolean isOver() {
+        return this.completing || this.completions > 0 && this.completed();
+    }
+
+    /**
+     * @return how many times the occasion completed
+     */
+    int completions() {
+        return this.completions;
+    }
+
+    /**
+     * Records an action in the context of the addon that owns this occasion, which runs when the addon is torn down.
+     *
+     * @param context the context of the addon
+     * @param action the action
+     */
+    void recordTeardown(AddonContext context, Runnable action) {
+        context.record(action);
+        this.owner = context.addonId();
+        this.teardown = () -> context.forget(action);
+    }
+
+    /**
+     * Forgets the action of {@link #recordTeardown}, because the occasion ended, so that the context does not keep the
+     * occasion in memory.
+     */
+    void forgetTeardown() {
+        if (this.teardown != null) {
+            this.teardown.run();
+            this.teardown = null;
+        }
+    }
+
+    /**
+     * Runs the completion callback, then resets the occasion. If it repeats, starts its first moment again. A callback that
+     * throws stops none of this, so that no member stays in the arena. The exception is thrown at the end.
+     */
+    private void runCompletion() {
+        this.completing = true;
+        this.completions++;
+        Callbacks.runAll(
+                () -> this.onComplete.get().accept(this),
+                this::reset,
+                () -> this.completing = false,
+                this::restart
+        );
+    }
+
+    /**
+     * Logs an exception of a callback or handler of this occasion with the addon or the type of the occasion, at most one line
+     * for each type of exception and minute.
+     *
+     * @param failure the exception
+     */
+    void logFailure(Throwable failure) {
+        var now = System.nanoTime();
+        var last = this.failures.get(failure.getClass());
+        if (last != null && now - last < FAILURE_LOG_NANOS) {
+            return;
+        }
+
+        this.failures.put(failure.getClass(), now);
+        var source = this.type != null ? "of the type " + this.type : this.owner != null ? "of the addon " + this.owner : this.uuid.toString();
+        AtlantisLogger.error("The occasion " + source + " failed", failure);
+    }
+
+    /**
+     * Starts the first moment again if the occasion repeats.
+     */
+    private void restart() {
         if (this.repeats()) {
             this.saveMoment();
             this.init();
@@ -741,7 +888,10 @@ public class Occasion extends EventHandler<Occasion> {
     }
 
     /**
-     * Teleports the player to their recovery position. If the player is offline, they are teleported when they log in.
+     * Removes the player. A member that the occasion moved goes to their recovery position, or at their next login if they are
+     * offline: the occasion sent them to the start of a moment, the current moment or one that ran before it has a start
+     * position, or a recovery position is set. Any other member, such as one in a queue, stays where they are. If another
+     * occasion that runs has a place for the member, they stay there, or go to the start of its current moment.
      *
      * @return {@code false} when the player is not a member
      */
@@ -757,27 +907,32 @@ public class Occasion extends EventHandler<Occasion> {
     }
 
     /**
-     * Teleports each player to their recovery position. Offline players are teleported when they log in.
+     * Removes each member as {@link #removeMember(Object)} does. A callback that
+     * throws for one player does not stop the removal of the others. The exception is thrown at the end.
      */
     public void removeAllMembers() {
         var moment = this.currentMoment();
-        for (var player : this.members) {
-            this.removePlayer(moment, player);
-        }
-
-        this.members.clear();
-        this.checkpoint();
+        Callbacks.runAll(
+                () -> Callbacks.forEach(this.members, player -> {
+                    if (this.members.remove(player)) {
+                        this.removePlayer(moment, player);
+                    }
+                }),
+                this.members::clear,
+                this::checkpoint
+        );
     }
 
     /**
-     * Removes the player from the member set and the manager, and teleports them to their recovery position. If the
-     * player is offline, the position is stored in {@link OccasionRecovery}. Does not remove the player from the
-     * member list.
+     * Removes the player from the member set and the manager, and brings them back with
+     * {@link #bringBack(PlayerReference)} if the occasion moved them. Does not remove the player from the member list. The checkpoint is written again after the callbacks, so that it holds what they changed also while the
+     * server stops.
      *
      * @param moment the current moment, or {@code null} when there is none
      * @param player the player to remove
      */
     private void removePlayer(@Nullable Moment moment, PlayerReference player) {
+        var moved = this.movedUntilNow(player);
         this.memberSet.remove(player);
         this.logouts.remove(player);
         this.moved.remove(player);
@@ -785,18 +940,57 @@ public class Occasion extends EventHandler<Occasion> {
         OccasionResumes.forgetMark(this, player);
         OccasionManager.removePlayer(player, this);
         this.checkpoint();
-        var recovery = this.recoveryPosition(player);
-        if (player.entity() != null) {
-            OccasionRecovery.restore(player, recovery);
-        } else {
-            OccasionRecovery.add(player, recovery);
+        if (moved) {
+            this.bringBack(player);
         }
 
-        this.onPlayerRemoved.get().accept(player, this);
-        this.onPlayerChanged.get().accept(player, this);
+        Callbacks.runAll(
+                () -> this.onPlayerRemoved.get().accept(player, this),
+                () -> this.onPlayerChanged.get().accept(player, this),
+                () -> {
+                    if (moment != null) {
+                        moment.removePlayer(player);
+                    }
+                },
+                this::checkpoint
+        );
+    }
 
-        if (moment != null) {
-            moment.removePlayer(player);
+    /**
+     * Checks if the occasion moved a member who leaves. The start position of a moment that is over counts too, because an addon
+     * can teleport its members itself.
+     *
+     * @param member the member
+     * @return {@code true} if the member goes to the recovery position
+     */
+    private boolean movedUntilNow(PlayerReference member) {
+        return this.hadStart || this.moves(member);
+    }
+
+    /**
+     * Teleports a player who left to their recovery position. If the occasion that moved them last still runs, they stay. If
+     * another occasion that runs has a place for them, they go to the start of its current moment. If the player is offline, the position is stored in
+     * {@link OccasionRecovery}.
+     *
+     * @param player the player
+     */
+    private void bringBack(PlayerReference player) {
+        var recovery = this.recoveryPosition(player);
+        if (player.entity() == null) {
+            OccasionRecovery.add(player, recovery);
+            return;
+        }
+
+        if (OccasionManager.isInPlace(player)) {
+            return;
+        }
+
+        var other = OccasionManager.placeOf(player);
+        var moment = other == null ? null : other.currentMoment();
+        if (moment != null && moment.startPosition.get() != null) {
+            other.teleportToStart(player);
+        } else {
+            OccasionRecovery.restore(player, recovery);
         }
     }
 
@@ -843,6 +1037,10 @@ public class Occasion extends EventHandler<Occasion> {
         }
 
         startPosition.teleport(player);
+        if (this.isMember(player)) {
+            OccasionManager.movedBy(player, this);
+        }
+
         if (this.moved.add(player)) {
             this.checkpoint();
         }
@@ -1165,7 +1363,9 @@ public class Occasion extends EventHandler<Occasion> {
         }
 
         /**
-         * Sets where removed members go. The default is the overworld spawn point at the time of the removal.
+         * Sets where members go that the occasion moved. The default is the overworld spawn point at the time of the removal.
+         * If an addon teleports its members itself, and no moment has a start position, set this, because the members stay in the
+         * arena else.
          */
         public Builder recoveryPosition(LevelPosition position) {
             this.occasion.recoveryPosition.set(position);

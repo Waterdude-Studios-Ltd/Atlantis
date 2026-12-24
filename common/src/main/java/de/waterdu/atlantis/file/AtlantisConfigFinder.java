@@ -578,7 +578,9 @@ public final class AtlantisConfigFinder {
      * the ID of the addon, or if the addon owns its class. It writes the data, the player data that waits for a save and
      * the player data of the online players, and waits for these writes and for those that already run, at most ten
      * seconds. The writes start at once from the calling thread, without a hand-off to the server thread and without a
-     * delay between them. It does not write plain configurations, so that changes to their files stay for the next load.
+     * delay between them. It does not write plain configurations, so that changes to their files stay for the next load. It
+     * also leaves out other data in a storage that several servers can share ({@link Storage#writeAfterRead()}), because the
+     * write would replace what the other servers saved. That data is stored already when code saved it.
      * Then it releases the storages that no other config uses, after the writes end, and removes the
      * configs from the found classes and from the backup. The mod with the ID of the addon becomes not ready.
      *
@@ -604,7 +606,7 @@ public final class AtlantisConfigFinder {
             try {
                 if (config.isPlayerData()) {
                     config.queueLoaded(online);
-                } else if (config.isData()) {
+                } else if (config.isData() && config.storage().writeAfterRead()) {
                     config.write();
                 }
 

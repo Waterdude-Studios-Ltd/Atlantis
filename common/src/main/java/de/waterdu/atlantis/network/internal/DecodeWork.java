@@ -264,6 +264,19 @@ final class DecodeWork {
     }
 
     /**
+     * Counts the characters of the text of a tag, if this thread reads the stacks of a player.
+     *
+     * @param text the text of the tag
+     * @throws OverworkException if the decode takes too long
+     */
+    static void afterTagText(String text) {
+        var work = CURRENT.get();
+        if (work != null) {
+            work.step(1L + text.length() / CHARACTERS_PER_STEP);
+        }
+    }
+
+    /**
      * @return what the decode reads
      */
     DecodeKind kind() {

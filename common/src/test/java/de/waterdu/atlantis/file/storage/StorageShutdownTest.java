@@ -101,6 +101,30 @@ class StorageShutdownTest {
     }
 
     /**
+     * Checks that data that is not player data is saved and deleted also after the server was told to stop and before the
+     * stop hook. In that time the server ends its tick and runs its queued tasks, and nothing saves such data again later.
+     *
+     * @param loader the test mod loader
+     */
+    @Test
+    void dataIsSavedAndDeletedBetweenTheHaltAndTheStopHook(TestModLoader loader) {
+        var config = StorageTestConfigs.register(SampleData.class, "shops", new Flatfile());
+        var kept = StorageTestConfigs.newData(7);
+        var deleted = StorageTestConfigs.newData(8);
+        config.put(deleted);
+        config.write(deleted).join();
+        stopping(loader);
+
+        config.put(kept);
+        config.write(kept);
+        config.remove(deleted.uuid());
+        loader.onServerStopping();
+
+        assertThat(modDir().resolve("shops/" + kept.uuid() + ".json")).exists();
+        assertThat(modDir().resolve("shops/" + deleted.uuid() + ".json")).doesNotExist();
+    }
+
+    /**
      * Checks that a queued save that waits for a task of the server thread is written by the stop hook itself, which
      * runs on the server thread, and that the late task does not write it again.
      *

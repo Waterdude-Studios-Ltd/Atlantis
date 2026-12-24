@@ -30,6 +30,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 /**
@@ -42,6 +43,7 @@ public final class OccasionManager {
     private static final Set<Occasion> OCCASIONS = Sets.newConcurrentHashSet();
     private static final Map<UUID, Occasion> UUID_MAP = new ConcurrentHashMap<>();
     private static final Map<PlayerReference, Occasion> PLAYER_MAP = new ConcurrentHashMap<>();
+    private static final Map<PlayerReference, Occasion> MOVED_LAST = new ConcurrentHashMap<>();
     private static final Map<PlayerReference, OccasionMark> SENT_BACK = new ConcurrentHashMap<>();
 
     private OccasionManager() {
@@ -150,14 +152,13 @@ public final class OccasionManager {
     }
 
     /**
-     * Passes the event to every occasion.
+     * Passes the event to every occasion. A handler that throws does not keep the event from the other occasions. The
+     * exception is logged with its occasion.
      *
      * @param payload the event payload
      */
     public static void handleEvent(EventPayload payload) {
-        for (var occasion : OCCASIONS) {
-            occasion.handleEvent(payload);
-        }
+        OccasionManager.forEachOccasion(occasion -> occasion.handleEvent(payload));
     }
 
     /**
@@ -173,7 +174,7 @@ public final class OccasionManager {
 
         var addon = AddonOwnership.callerAddon();
         if (addon != null) {
-            AddonContext.of(addon).record(() -> OccasionManager.discard(occasion));
+            occasion.recordTeardown(AddonContext.of(addon), () -> OccasionManager.discard(occasion));
         }
 
         return occasion;
@@ -253,14 +254,16 @@ public final class OccasionManager {
     }
 
     /**
-     * Finds the active occasion that moves the player. The occasion that the player joined last comes first, because a
-     * player can also be a member of an occasion that does not move them, such as a queue.
+     * Finds the active occasion that moves the player. An occasion that has a place for the player comes first, because the
+     * player can also be a member of one that only has a recovery position, such as a queue. Of several, the occasion that
+     * the player joined last comes first.
      *
      * @param reference the player
      * @return the occasion, or {@code null} if no occasion moves the player
      */
     private static @Nullable Occasion movingOccasion(PlayerReference reference) {
-        return OccasionManager.activeOccasion(reference, occasion -> occasion.moves(reference));
+        var occasion = OccasionManager.activeOccasion(reference, candidate -> candidate.hasPlaceFor(reference));
+        return occasion != null ? occasion : OccasionManager.activeOccasion(reference, candidate -> candidate.moves(reference));
     }
 
     /**
@@ -368,7 +371,38 @@ public final class OccasionManager {
      * @return {@code true} if the player is a member of such an occasion
      */
     static boolean hasPlace(PlayerReference reference) {
-        return OccasionManager.activeOccasion(reference, occasion -> occasion.hasPlaceFor(reference)) != null;
+        return OccasionManager.placeOf(reference) != null;
+    }
+
+    /**
+     * Finds an occasion that runs and has a place for a player.
+     *
+     * @param reference the player
+     * @return the occasion, or {@code null} if there is none
+     */
+    static @Nullable Occasion placeOf(PlayerReference reference) {
+        return OccasionManager.activeOccasion(reference, occasion -> occasion.hasPlaceFor(reference));
+    }
+
+    /**
+     * Records that an occasion teleported a member to its start.
+     *
+     * @param reference the player
+     * @param occasion the occasion
+     */
+    static void movedBy(PlayerReference reference, Occasion occasion) {
+        MOVED_LAST.put(reference, occasion);
+    }
+
+    /**
+     * Checks if the occasion that teleported a player last still runs and has a place for them.
+     *
+     * @param reference the player
+     * @return {@code true} if the player stands where that occasion wants them
+     */
+    static boolean isInPlace(PlayerReference reference) {
+        var occasion = MOVED_LAST.get(reference);
+        return occasion != null && occasion.active() && !occasion.waiting() && occasion.isMember(reference) && occasion.hasPlaceFor(reference);
     }
 
     /**
@@ -526,9 +560,11 @@ public final class OccasionManager {
      * do not run in the next one.
      */
     public static void onServerStopped() {
+        OCCASIONS.forEach(Occasion::forgetTeardown);
         OCCASIONS.clear();
         UUID_MAP.clear();
         PLAYER_MAP.clear();
+        MOVED_LAST.clear();
         SENT_BACK.clear();
         OccasionResumes.clear();
         OccasionCheckpoints.onServerStopped();
@@ -539,6 +575,20 @@ public final class OccasionManager {
      */
     static boolean runsTyped() {
         return OCCASIONS.stream().anyMatch(occasion -> occasion.type() != null && occasion.active() && !occasion.waiting());
+    }
+
+    /**
+     * Adds a copy of the data of each occasion of a type that runs or waits, or that completes and then repeats.
+     *
+     * @param type the key of the type
+     * @param data the list to add to
+     */
+    static void collectData(String type, List<CompoundTag> data) {
+        for (var occasion : OCCASIONS) {
+            if ((occasion.active() || occasion.repeats()) && occasion.type() != null && type.equals(occasion.type().key())) {
+                data.add(occasion.data().copy());
+            }
+        }
     }
 
     /**
@@ -562,6 +612,7 @@ public final class OccasionManager {
     private static void remove(Occasion occasion) {
         OCCASIONS.remove(occasion);
         UUID_MAP.remove(occasion.uuid());
+        occasion.forgetTeardown();
 
         for (var reference : occasion.membersDirect()) {
             OccasionManager.removePlayer(reference, occasion);
@@ -621,28 +672,38 @@ public final class OccasionManager {
      */
     static void removePlayer(PlayerReference reference, Occasion occasion) {
         PLAYER_MAP.remove(reference, occasion);
+        MOVED_LAST.remove(reference, occasion);
     }
 
     /**
      * Resumes the occasions that waited long enough with {@link OccasionResumes#tick()}, sends the members of discarded
      * occasions that did not resume back with {@link #sendBack()}, then ticks every occasion. Removes each
-     * occasion that is completed and does not repeat, together with the player mappings of its members.
+     * occasion that is completed and does not repeat, together with the player mappings of its members. An occasion that
+     * throws does not stop the others. The exception is logged with its occasion.
      */
     static void tick() {
         OccasionResumes.tick();
         OccasionManager.sendBack();
 
-        OCCASIONS.removeIf(occasion -> {
+        OccasionManager.forEachOccasion(occasion -> {
             if (occasion.tick()) {
-                UUID_MAP.remove(occasion.uuid());
-
-                for (var reference : occasion.membersDirect()) {
-                    OccasionManager.removePlayer(reference, occasion);
-                }
-
-                return true;
+                OccasionManager.remove(occasion);
             }
-            return false;
         });
+    }
+
+    /**
+     * Runs the action for each occasion. An exception is logged with its occasion, and the action goes on with the next one.
+     *
+     * @param action the action
+     */
+    private static void forEachOccasion(Consumer<Occasion> action) {
+        for (var occasion : OCCASIONS) {
+            try {
+                action.accept(occasion);
+            } catch (RuntimeException | LinkageError e) {
+                occasion.logFailure(e);
+            }
+        }
     }
 }

@@ -505,6 +505,39 @@ public final class OccasionResumeGameTest {
     }
 
     /**
+     * Checks that a type gives the data of an occasion that runs, that is not built again yet, and that waits, once each, and
+     * none after its end.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void theTypeGivesTheOccasionsThatExist(GameTestHelper helper) {
+        var match = new Match(helper, LONG);
+        var member = match.member();
+        var occasion = match.fight(member);
+        occasion.data().putString("arena", "spawn");
+        occasion.checkpoint();
+        helper.assertValueEqual(match.arenas(), List.of("spawn"), "arenas while the occasion runs");
+
+        helper.startSequence()
+                .thenIdle(3)
+                .thenExecute(() -> {
+                    match.crash(occasion, member);
+                    helper.assertTrue(OccasionManager.getFor(occasion.uuid()) == null, "the occasion is built already");
+                    helper.assertValueEqual(match.arenas(), List.of("spawn"), "arenas before the occasion is built again");
+                })
+                .thenIdle(3)
+                .thenExecute(() -> {
+                    helper.assertTrue(match.occasion(occasion).waiting(), "the occasion does not wait");
+                    helper.assertValueEqual(match.arenas(), List.of("spawn"), "arenas while the occasion waits");
+                    match.occasion(occasion).complete();
+                    helper.assertValueEqual(match.arenas(), List.of(), "arenas after the end");
+                    match.unregister();
+                })
+                .thenSucceed();
+    }
+
+    /**
      * Checks an unload, and a reload whose setup does not register the type: the occasion ends at the next tick, and the member
      * goes to the recovery position.
      *
@@ -760,6 +793,13 @@ public final class OccasionResumeGameTest {
          */
         private void unregister() {
             OccasionMember.tearDown(this.addon);
+        }
+
+        /**
+         * @return the arena of each occasion of the type that exists
+         */
+        private List<String> arenas() {
+            return this.type.existing().stream().map(data -> data.getString("arena")).toList();
         }
 
         /**

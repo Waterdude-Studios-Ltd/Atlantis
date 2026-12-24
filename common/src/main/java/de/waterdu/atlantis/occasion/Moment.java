@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.occasion;
 
+import de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes;
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.util.config.Key;
@@ -111,10 +112,12 @@ public class Moment extends EventHandler<Moment> {
      * Does not remove the player from the occasion. Use {@link Occasion#removeMember(Object)} for that.
      */
     public void removePlayer(PlayerReference player) {
-        this.onPlayerRemoved.get().accept(player, this);
-        this.onPlayerChanged.get().accept(player, this);
-        this.hideFrom(player.uuid());
-        this.removeIndividualBossBar(player);
+        Callbacks.runAll(
+                () -> this.onPlayerRemoved.get().accept(player, this),
+                () -> this.onPlayerChanged.get().accept(player, this),
+                () -> this.hideFrom(player.uuid()),
+                () -> this.removeIndividualBossBar(player)
+        );
     }
 
     /**
@@ -314,7 +317,8 @@ public class Moment extends EventHandler<Moment> {
 
     /**
      * Adds one to the tick counter and removes the members whose logout timeout is over. The logout times belong to
-     * the occasion, so a member who logged out during an earlier moment is removed by the timeout of this moment.
+     * the occasion, so a member who logged out during an earlier moment is removed by the timeout of this moment. A member
+     * whose client is reconfigured for a runtime dimension type stays, because they come back on the same connection.
      * Then runs the tick callback. The occasion calls it each tick while this is the current moment.
      */
     protected void tick() {
@@ -322,7 +326,7 @@ public class Moment extends EventHandler<Moment> {
         var timeout = System.currentTimeMillis() - this.timeout.get();
         for (var reference : this.occasion().membersDirect()) {
             var logout = this.occasion().logouts.get(reference);
-            if (logout != null && logout < timeout) {
+            if (logout != null && logout < timeout && !RuntimeDimensionTypes.hasSwitchedConnection(reference.uuid())) {
                 this.occasion().removeMember(reference);
             }
         }

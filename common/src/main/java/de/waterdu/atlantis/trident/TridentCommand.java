@@ -56,7 +56,7 @@ public final class TridentCommand {
         }
     });
     private static final TridentMessage HOTSWAP_OFF = TridentMessage.of("Hotswap is off. Set {} to {} in {}, or start the server with {}!",
-            "tridentHotswapEnabled", "true", "atlantis.aon", "-Datlantis.trident.hotswap.enabled=true");
+            "trident_hotswap_enabled", "true", "atlantis.aon", "-Datlantis.trident.hotswap.enabled=true");
 
     private TridentCommand() {
         ExceptionUtils.throwCannotInstantiateClassException();

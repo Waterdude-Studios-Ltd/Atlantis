@@ -439,7 +439,7 @@ public final class TridentWatcher {
         }
 
         if (!Settings.get().isTridentHotswapEnabled()) {
-            TridentLogger.info("Addon {} changed ({}), but hotswap is off. Turn on 'tridentHotswapEnabled' to apply changes at runtime.", addon.id(), source);
+            TridentLogger.info("Addon {} changed ({}), but hotswap is off. Turn on 'trident_hotswap_enabled' to apply changes at runtime.", addon.id(), source);
             return;
         }
 
@@ -459,7 +459,7 @@ public final class TridentWatcher {
      */
     private static void added(Path jar) {
         if (!Settings.get().isTridentHotswapEnabled()) {
-            TridentLogger.info("New addon file {}, but hotswap is off. Restart the server or turn on 'tridentHotswapEnabled' to load it.", jar.getFileName());
+            TridentLogger.info("New addon file {}, but hotswap is off. Restart the server or turn on 'trident_hotswap_enabled' to load it.", jar.getFileName());
             return;
         }
 

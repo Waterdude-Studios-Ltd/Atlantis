@@ -943,10 +943,7 @@ public class Config<T extends Configuration> {
      * @return a future of the deleted instance
      */
     public CompletableFuture<T> remove(UUID uuid) {
-        return this.storage.deleteFromUUID(this, uuid).whenComplete((data, err) -> {
-            Mods.modLoader().event(UEvent.DELETE_CONFIG).emit(new ConfigEventPayload.Delete(this, data));
-            this.evict(data);
-        });
+        return this.finishDelete(this.storage.deleteFromUUID(this, uuid));
     }
 
     /**
@@ -956,10 +953,7 @@ public class Config<T extends Configuration> {
      * @return a future of the deleted instance
      */
     public CompletableFuture<T> remove(Player player) {
-        return this.storage.deleteFromPlayer(this, player).whenComplete((data, err) -> {
-            Mods.modLoader().event(UEvent.DELETE_CONFIG).emit(new ConfigEventPayload.Delete(this, data));
-            this.evict(data);
-        });
+        return this.finishDelete(this.storage.deleteFromPlayer(this, player));
     }
 
     /**
@@ -969,10 +963,23 @@ public class Config<T extends Configuration> {
      * @return a future of the deleted instance
      */
     public CompletableFuture<T> remove(String name) {
-        return this.storage.deleteFromName(this, name).whenComplete((data, err) -> {
+        return this.finishDelete(this.storage.deleteFromName(this, name));
+    }
+
+    /**
+     * Fires {@link UEvent#DELETE_CONFIG} and removes the instance from memory when a delete ends. {@link #awaitWrites()} waits
+     * for the delete, so that the instance is not there again after a stop of the server, but not for the listeners.
+     *
+     * @param delete the delete
+     * @return a future of the deleted instance
+     */
+    private CompletableFuture<T> finishDelete(CompletableFuture<T> delete) {
+        var finished = delete.whenComplete((data, err) -> {
             Mods.modLoader().event(UEvent.DELETE_CONFIG).emit(new ConfigEventPayload.Delete(this, data));
             this.evict(data);
         });
+        this.track(delete.thenApply(data -> true));
+        return finished;
     }
 
     /**
@@ -1184,7 +1191,7 @@ public class Config<T extends Configuration> {
     }
 
     /**
-     * Records a write until it ends, so that {@link #awaitWrites()} waits for it.
+     * Records a write or a delete until it ends, so that {@link #awaitWrites()} waits for it.
      *
      * @param write the write
      * @return the same write
@@ -1623,7 +1630,7 @@ public class Config<T extends Configuration> {
         for (var save : saves) {
             Atlantis.THREAD_POOL.schedule(() -> {
                 var server = ServerUtils.server();
-                if (server != null && server.isRunning() && !Storage.SHUTTING_DOWN.get()) {
+                if (server != null && !server.isStopped() && !Storage.SHUTTING_DOWN.get()) {
                     server.execute(() -> this.performScheduled(save));
                 } else {
                     this.performScheduled(save);

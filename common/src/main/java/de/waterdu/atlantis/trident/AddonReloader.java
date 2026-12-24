@@ -80,6 +80,7 @@ public final class AddonReloader {
     private static final Set<CompletableFuture<Result>> SERVER_STEPS = ConcurrentHashMap.newKeySet();
 
     private static volatile Phase phase = Phase.STOPPED;
+    private static volatile boolean stopped;
     private static CompletableFuture<?> queue = CompletableFuture.completedFuture(null);
 
     private AddonReloader() {
@@ -103,6 +104,7 @@ public final class AddonReloader {
         OPEN_SETUPS.clear();
         SERVER_STEPS.clear();
         phase = Phase.STOPPED;
+        stopped = false;
 
         synchronized (QUEUE_LOCK) {
             queue = CompletableFuture.completedFuture(null);
@@ -114,6 +116,7 @@ public final class AddonReloader {
      */
     public static void onServerStarting() {
         phase = Phase.STARTING;
+        stopped = false;
     }
 
     /**
@@ -157,6 +160,7 @@ public final class AddonReloader {
      */
     public static void onServerStopped() {
         phase = Phase.STOPPED;
+        stopped = true;
 
         for (var step : List.copyOf(SERVER_STEPS)) {
             step.completeExceptionally(new Refused("The server stopped before the change was applied!"));
@@ -564,7 +568,8 @@ public final class AddonReloader {
      * step runs, {@link #onServerStopped()} fails it. The step is a {@link CommandRegistry#batch}, so the players get
      * its command changes once, before the change completes. After the step, also when it fails, the schema hashes of
      * the messages of the addons are brought up to date with {@link AddonSchemas#refresh()}, on the thread that
-     * changed the addons.
+     * changed the addons. If the server stopped, the step fails at once, because the server
+     * thread no longer runs it.
      *
      * @param step the step
      * @return the result of the step
@@ -586,6 +591,11 @@ public final class AddonReloader {
         var future = new CompletableFuture<Result>();
         SERVER_STEPS.add(future);
         future.whenComplete((result, error) -> SERVER_STEPS.remove(future));
+        if (stopped) {
+            future.completeExceptionally(new Refused("The server stopped before the change was applied!"));
+            return future;
+        }
+
         server.tell(new TickTask(server.getTickCount(), () -> {
             if (future.isDone()) {
                 return;
@@ -656,7 +666,7 @@ public final class AddonReloader {
      */
     private static void requireHotswapEnabled() {
         if (!Settings.get().isTridentHotswapEnabled()) {
-            throw new Refused("Hotswap is off. Turn on {} in {} or start with {}!", "tridentHotswapEnabled", "atlantis.aon", "-Datlantis.trident.hotswap.enabled=true");
+            throw new Refused("Hotswap is off. Turn on {} in {} or start with {}!", "trident_hotswap_enabled", "atlantis.aon", "-Datlantis.trident.hotswap.enabled=true");
         }
     }
 

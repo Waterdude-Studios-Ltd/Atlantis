@@ -13,9 +13,11 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.VarInt;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.contents.StorageDataSource;
+import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.DyeColor;
@@ -87,6 +89,41 @@ public final class UntrustedWorkGameTest {
                 helper.assertTrue(String.valueOf(e.getMessage()).contains("too long"), "the " + name + " failed with " + e.getMessage());
             }
         });
+        helper.succeed();
+    }
+
+    /**
+     * Checks that a deep component that is not valid ends because it takes too long. Vanilla writes the whole tag into the
+     * text of the exception, and copies the text of each level once for each level around it.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void theTextOfAWrongComponentDoesNotStopTheServer(GameTestHelper helper) {
+        var name = new CompoundTag();
+        name.putByteArray("\u4e00", new byte[1_000_000]);
+        for (var i = 0; i < 500; i++) {
+            var parent = new CompoundTag();
+            parent.put("a", name);
+            name = parent;
+        }
+
+        var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), helper.getLevel().registryAccess());
+        VarInt.write(buffer, 1);
+        ByteBufCodecs.holderRegistry(Registries.ITEM).encode(buffer, Items.STONE.builtInRegistryHolder());
+        VarInt.write(buffer, 1);
+        VarInt.write(buffer, 0);
+        DataComponentType.STREAM_CODEC.encode(buffer, DataComponents.CUSTOM_NAME);
+        ByteBufCodecs.TRUSTED_TAG.encode(buffer, name);
+
+        try {
+            RecordCodec.of(Stack.class).decodeAsPlayer(buffer);
+            helper.fail("the wrong component was accepted");
+        } catch (DecoderException e) {
+            var message = String.valueOf(e.getMessage());
+            helper.assertTrue(message.contains("too long"), "the wrong component failed with " + message.substring(0, Math.min(200, message.length())));
+        }
+
         helper.succeed();
     }
 

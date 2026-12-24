@@ -265,6 +265,28 @@ public final class CobblemonEventGameTest {
     }
 
     /**
+     * Checks that the event after a change of the held item fires once for a Pokémon of the server, and not for the copy of the
+     * client, to which Cobblemon gives the new item in the same process in single player.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void theHeldItemOfTheClientFiresNothing(GameTestHelper helper) {
+        var pokemon = CobblemonFixture.pokemon("pikachu");
+        var events = new AtomicInteger();
+        CobblemonFixture.listen(UEvent.POKEMON_HELD_ITEM_POST, payload -> payload.pokemon().uuid().equals(pokemon.getUuid()), payload -> events.incrementAndGet());
+
+        pokemon.swapHeldItem(new ItemStack(Items.EMERALD), false, false);
+        helper.assertValueEqual(events.get(), 1, "events of the server side");
+
+        pokemon.setClient$common(true);
+        pokemon.swapHeldItem(new ItemStack(Items.DIAMOND), false, false);
+        helper.assertTrue(pokemon.heldItem().is(Items.DIAMOND), "the copy of the client did not change");
+        helper.assertValueEqual(events.get(), 1, "events with the copy of the client");
+        helper.succeed();
+    }
+
+    /**
      * Counts the friendship and faint events of a Pokémon.
      *
      * @param pokemon the Pokémon

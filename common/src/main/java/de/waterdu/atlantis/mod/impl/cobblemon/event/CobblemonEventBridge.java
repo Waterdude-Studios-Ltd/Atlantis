@@ -281,7 +281,7 @@ public final class CobblemonEventBridge {
             CobblemonHeldItems.end(event, payload.cancelled(), payload.item());
         });
         CobblemonEvents.HELD_ITEM_POST.subscribe(Priority.LOWEST, (Consumer<HeldItemEvent.Post>) event -> {
-            if (!CobblemonHeldItems.isUnchanged(event)) {
+            if (CobblemonHeldItems.isChanged(event)) {
                 emit(UEvent.POKEMON_HELD_ITEM_POST, new HeldItemEventPayload.Post(event, event.getPokemon().getOwnerPlayer(), pokemon(event.getPokemon()), event.getReceived()));
                 CobblemonHeldItems.finish(event);
             }
