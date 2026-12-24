@@ -2,7 +2,7 @@ package de.waterdu.atlantis.client.network;
 
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.AtlantisLogger;
-import de.waterdu.atlantis.mixin.network.MixinClientCommonPacketListenerImpl;
+import de.waterdu.atlantis.mixin.network.client.MixinClientCommonPacketListenerImpl;
 import de.waterdu.atlantis.network.ClientInfo;
 import de.waterdu.atlantis.network.Network;
 import de.waterdu.atlantis.network.internal.AddonSchemas;

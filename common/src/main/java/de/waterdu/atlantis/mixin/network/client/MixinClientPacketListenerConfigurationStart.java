@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.mixin.network;
+package de.waterdu.atlantis.mixin.network.client;
 
 import de.waterdu.atlantis.client.ClientMods;
 import de.waterdu.atlantis.client.event.UClientEvent;

@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.mixin.level;
+package de.waterdu.atlantis.mixin.level.client;
 
 import com.llamalad7.mixinextras.sugar.Local;
 import com.mojang.datafixers.DataFixer;

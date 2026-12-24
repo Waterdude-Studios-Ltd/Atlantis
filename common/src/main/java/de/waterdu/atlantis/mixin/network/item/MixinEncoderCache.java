@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.mixin.network;
+package de.waterdu.atlantis.mixin.network.item;
 
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.mojang.serialization.Codec;

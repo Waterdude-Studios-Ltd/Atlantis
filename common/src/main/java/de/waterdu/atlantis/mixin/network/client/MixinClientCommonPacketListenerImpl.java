@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.mixin.network;
+package de.waterdu.atlantis.mixin.network.client;
 
 import net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl;
 import net.minecraft.network.Connection;

@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.mixin.level;
+package de.waterdu.atlantis.mixin.level.client;
 
 import de.waterdu.atlantis.client.WorldGuardScreens;
 import de.waterdu.atlantis.trident.WorldGuard;

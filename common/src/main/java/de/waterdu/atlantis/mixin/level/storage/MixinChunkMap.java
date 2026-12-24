@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.mixin.level;
+package de.waterdu.atlantis.mixin.level.storage;
 
 import de.waterdu.atlantis.level.runtime.MemoryLevels;
 import net.minecraft.server.level.ChunkMap;

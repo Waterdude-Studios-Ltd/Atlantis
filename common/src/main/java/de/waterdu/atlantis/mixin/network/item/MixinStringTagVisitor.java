@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.mixin.network;
+package de.waterdu.atlantis.mixin.network.item;
 
 import de.waterdu.atlantis.network.internal.decode.ItemPackets;
 import net.minecraft.nbt.StringTagVisitor;

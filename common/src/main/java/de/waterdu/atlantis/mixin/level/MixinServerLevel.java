@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.mixin.level;
 
+import de.waterdu.atlantis.mixin.level.storage.MixinPersistentEntitySectionManager;
 import de.waterdu.atlantis.mod.Mods;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;

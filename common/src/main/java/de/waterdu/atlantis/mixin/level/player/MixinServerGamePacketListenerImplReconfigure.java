@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.mixin.level;
+package de.waterdu.atlantis.mixin.level.player;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;

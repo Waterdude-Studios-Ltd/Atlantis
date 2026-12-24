@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.mixin.level;
+package de.waterdu.atlantis.mixin.level.player;
 
 import de.waterdu.atlantis.level.runtime.RuntimeLevels;
 import net.minecraft.server.level.ServerLevel;

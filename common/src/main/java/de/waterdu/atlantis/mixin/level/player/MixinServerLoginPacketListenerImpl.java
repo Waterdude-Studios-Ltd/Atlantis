@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.mixin.level;
+package de.waterdu.atlantis.mixin.level.player;
 
 import com.mojang.authlib.GameProfile;
 import de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes;

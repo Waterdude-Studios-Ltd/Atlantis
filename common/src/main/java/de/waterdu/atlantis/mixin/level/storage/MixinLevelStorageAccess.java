@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.mixin.level;
+package de.waterdu.atlantis.mixin.level.storage;
 
 import com.mojang.serialization.Dynamic;
 import de.waterdu.atlantis.level.level.AtlantisLevelStems;

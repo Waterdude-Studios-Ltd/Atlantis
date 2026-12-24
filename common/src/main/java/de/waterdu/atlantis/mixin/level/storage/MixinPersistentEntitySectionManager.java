@@ -1,5 +1,6 @@
-package de.waterdu.atlantis.mixin.level;
+package de.waterdu.atlantis.mixin.level.storage;
 
+import de.waterdu.atlantis.mixin.level.MixinServerLevel;
 import de.waterdu.atlantis.mod.Mods;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
