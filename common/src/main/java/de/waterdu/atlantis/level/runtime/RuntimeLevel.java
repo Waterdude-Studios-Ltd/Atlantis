@@ -1,5 +1,8 @@
 package de.waterdu.atlantis.level.runtime;
 
+import de.waterdu.atlantis.level.runtime.spec.RemoveOptions;
+import de.waterdu.atlantis.level.runtime.spec.RemoveReason;
+import de.waterdu.atlantis.level.runtime.spec.RuntimeLevelSpec;
 import de.waterdu.atlantis.trident.AddonContext;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;

@@ -1,6 +1,7 @@
 package de.waterdu.atlantis.level.runtime;
 
 import de.waterdu.atlantis.level.level.AtlantisLevelRegistry;
+import de.waterdu.atlantis.level.runtime.spec.RuntimeLevelSpec;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.test.MockServers;

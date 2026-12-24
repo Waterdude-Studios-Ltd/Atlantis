@@ -1,5 +1,6 @@
-package de.waterdu.atlantis.level.runtime;
+package de.waterdu.atlantis.level.runtime.file;
 
+import de.waterdu.atlantis.level.runtime.RuntimeLevelException;
 import de.waterdu.atlantis.test.LogCapture;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import net.minecraft.SharedConstants;

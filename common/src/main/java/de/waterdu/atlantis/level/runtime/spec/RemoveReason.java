@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.level.runtime;
+package de.waterdu.atlantis.level.runtime.spec;
 
 /**
  * Tells why a runtime level is removed.

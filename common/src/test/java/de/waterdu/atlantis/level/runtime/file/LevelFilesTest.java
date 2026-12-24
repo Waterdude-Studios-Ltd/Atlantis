@@ -1,6 +1,5 @@
-package de.waterdu.atlantis.level.runtime;
+package de.waterdu.atlantis.level.runtime.file;
 
-import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -595,20 +594,6 @@ class LevelFilesTest {
         assertThat(LevelFiles.blockers(level)).containsExactly("notes.txt", "region/backup.zip");
         assertThat(LevelFiles.describe(List.of("a", "b"))).isEqualTo("a, b");
         assertThat(LevelFiles.describe(List.of(1, 2, 3, 4, 5, 6, 7))).isEqualTo("1, 2, 3, 4, 5 and 2 more");
-    }
-
-    /**
-     * Checks the replies of the commands that delete files: they name what stays, and say where to look.
-     */
-    @Test
-    void theRepliesTellWhatStays() {
-        var location = ResourceLocation.fromNamespaceAndPath("test", "a");
-        var trash = Path.of("world/./atlantis/trash");
-
-        assertThat(RuntimeLevelCommand.trashedReply(location, List.of())).doesNotContain("stay in its folder");
-        assertThat(RuntimeLevelCommand.trashedReply(location, List.of("b", "notes.txt"))).contains("stay in its folder", "b, notes.txt");
-        assertThat(RuntimeLevelCommand.purgedReply(new LevelFiles.Purged(1, List.of()), trash)).contains("1 folder").doesNotContain("Kept");
-        assertThat(RuntimeLevelCommand.purgedReply(new LevelFiles.Purged(2, List.of(trash, trash)), trash)).contains("2 folders", "Kept", "2 entries", Path.of("world/atlantis/trash").toString());
     }
 
     /**

@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.level.runtime;
+package de.waterdu.atlantis.level.runtime.spec;
 
 /**
  * Tells where a runtime level keeps its chunks, entities and data.

@@ -2,6 +2,7 @@ package de.waterdu.atlantis.level.runtime;
 
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.Strings;
+import de.waterdu.atlantis.level.runtime.spec.RemoveReason;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.proxy.delegate.PokemonDelegate;
 import de.waterdu.atlantis.util.java.ExceptionUtils;

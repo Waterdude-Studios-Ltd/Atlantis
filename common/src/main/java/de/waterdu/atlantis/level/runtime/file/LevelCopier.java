@@ -1,9 +1,10 @@
-package de.waterdu.atlantis.level.runtime;
+package de.waterdu.atlantis.level.runtime.file;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import de.waterdu.atlantis.AtlantisLogger;
+import de.waterdu.atlantis.level.runtime.RuntimeLevelException;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.minecraft.SharedConstants;
 import net.minecraft.nbt.CompoundTag;
@@ -14,6 +15,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.storage.RegionFile;
 import net.minecraft.world.level.chunk.storage.RegionStorageInfo;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
@@ -37,7 +39,8 @@ import java.util.zip.ZipFile;
  * checks it before the level uses it. Only the {@code region}, {@code entities} and {@code poi} folders are copied,
  * plus the {@code data} folder if asked, but never its {@code chunks.dat}.
  */
-final class LevelCopier {
+@ApiStatus.Internal
+public final class LevelCopier {
 
     /**
      * The name of the optional file that describes the copied level.
@@ -62,7 +65,7 @@ final class LevelCopier {
      * @param maxEntries the maximum number of entries in the archive
      * @param maxBytes the maximum number of bytes that are extracted
      */
-    record Limits(int maxEntries, long maxBytes) {}
+    public record Limits(int maxEntries, long maxBytes) {}
 
     /**
      * Where the dimension folder is in an archive.
@@ -92,7 +95,7 @@ final class LevelCopier {
      * @param includeData {@code true} to also copy the {@code data} folder, except {@code chunks.dat}
      * @throws IOException if a file cannot be copied
      */
-    static void copyFolder(Path source, Path staging, boolean includeData) throws IOException {
+    public static void copyFolder(Path source, Path staging, boolean includeData) throws IOException {
         Files.createDirectories(staging);
 
         for (var entry : LevelFiles.entries(source)) {
@@ -259,7 +262,7 @@ final class LevelCopier {
      * @throws RuntimeLevelException if the archive is not valid or goes over a limit
      * @throws IOException if the archive cannot be read or a file cannot be written
      */
-    static void extractArchive(Path archive, @Nullable String dimension, Path staging, boolean includeData, Limits limits) throws RuntimeLevelException, IOException {
+    public static void extractArchive(Path archive, @Nullable String dimension, Path staging, boolean includeData, Limits limits) throws RuntimeLevelException, IOException {
         try (var zip = new ZipFile(archive.toFile(), StandardCharsets.UTF_8)) {
             if (zip.size() > limits.maxEntries()) {
                 throw new RuntimeLevelException(RuntimeLevelException.Reason.ARCHIVE_INVALID, "The archive has " + zip.size() + " entries, more than the limit of " + limits.maxEntries());
@@ -342,7 +345,7 @@ final class LevelCopier {
      * @throws RuntimeLevelException if the data cannot be used
      * @throws IOException if the data cannot be read
      */
-    static void check(Path staging, int minY, int height, boolean allowHeightMismatch, String source) throws RuntimeLevelException, IOException {
+    public static void check(Path staging, int minY, int height, boolean allowHeightMismatch, String source) throws RuntimeLevelException, IOException {
         var current = SharedConstants.getCurrentVersion().getDataVersion().getVersion();
         var manifest = LevelCopier.readManifest(staging);
         if (manifest != null) {

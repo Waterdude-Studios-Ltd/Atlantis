@@ -6,6 +6,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import de.waterdu.atlantis.AtlantisLogger;
+import de.waterdu.atlantis.level.runtime.spec.StorageMode;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;

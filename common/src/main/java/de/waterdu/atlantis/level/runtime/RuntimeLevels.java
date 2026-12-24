@@ -9,6 +9,14 @@ import de.waterdu.atlantis.level.level.AtlantisLevel;
 import de.waterdu.atlantis.level.level.AtlantisLevelRegistry;
 import de.waterdu.atlantis.level.level.AtlantisLevelStorage;
 import de.waterdu.atlantis.level.level.InvalidAtlantisLevelException;
+import de.waterdu.atlantis.level.runtime.file.LevelCopier;
+import de.waterdu.atlantis.level.runtime.file.LevelFiles;
+import de.waterdu.atlantis.level.runtime.file.LiveLevelCopy;
+import de.waterdu.atlantis.level.runtime.spec.LevelSource;
+import de.waterdu.atlantis.level.runtime.spec.RemoveOptions;
+import de.waterdu.atlantis.level.runtime.spec.RemoveReason;
+import de.waterdu.atlantis.level.runtime.spec.RuntimeLevelSpec;
+import de.waterdu.atlantis.level.runtime.spec.StorageMode;
 import de.waterdu.atlantis.level.schematic.Schematics;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.level.RuntimeLevelEventPayload;
@@ -50,6 +58,7 @@ import net.minecraft.world.level.storage.DerivedLevelData;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.level.storage.LevelStorageSource;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
@@ -2083,7 +2092,8 @@ public final class RuntimeLevels {
      *
      * @param root the folder to delete
      */
-    static void deleteRecursively(Path root) {
+    @ApiStatus.Internal
+    public static void deleteRecursively(Path root) {
         if (!Files.exists(root)) {
             return;
         }

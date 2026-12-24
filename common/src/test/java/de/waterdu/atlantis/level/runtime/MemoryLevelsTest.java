@@ -1,6 +1,8 @@
 package de.waterdu.atlantis.level.runtime;
 
 import de.waterdu.atlantis.level.level.AtlantisLevelRegistry;
+import de.waterdu.atlantis.level.runtime.spec.RuntimeLevelSpec;
+import de.waterdu.atlantis.level.runtime.spec.StorageMode;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.border.WorldBorder;

@@ -1,6 +1,7 @@
-package de.waterdu.atlantis.level.runtime;
+package de.waterdu.atlantis.level.runtime.spec;
 
 import de.waterdu.atlantis.level.level.AtlantisLevelRegistry;
+import de.waterdu.atlantis.level.runtime.RuntimeLevelState;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.dimension.BuiltinDimensionTypes;

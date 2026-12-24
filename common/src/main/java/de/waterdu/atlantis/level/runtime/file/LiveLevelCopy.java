@@ -1,6 +1,7 @@
-package de.waterdu.atlantis.level.runtime;
+package de.waterdu.atlantis.level.runtime.file;
 
 import de.waterdu.atlantis.AtlantisLogger;
+import de.waterdu.atlantis.level.runtime.RuntimeLevelException;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtIo;
@@ -12,6 +13,7 @@ import net.minecraft.world.level.chunk.storage.EntityStorage;
 import net.minecraft.world.level.chunk.storage.RegionFile;
 import net.minecraft.world.level.chunk.storage.RegionStorageInfo;
 import net.minecraft.world.level.chunk.storage.SimpleRegionStorage;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
@@ -37,7 +39,8 @@ import java.util.regex.Pattern;
  * written into a staging folder. Each part is whole, but the parts are read one after another while the level keeps
  * running, so the copy is like a backup of a running world.
  */
-final class LiveLevelCopy {
+@ApiStatus.Internal
+public final class LiveLevelCopy {
 
     private static final Pattern REGION_FILE = Pattern.compile("r\\.(-?\\d+)\\.(-?\\d+)\\.mca");
     private static final long READ_TIMEOUT_SECONDS = 60L;
@@ -59,7 +62,7 @@ final class LiveLevelCopy {
      * @param data the saved data files of the level, by file name, read on the server thread
      * @param manifest the manifest of the level, or {@code null}
      */
-    record Source(ServerLevel level, Path folder, ChunkStorage chunks, @Nullable SimpleRegionStorage entities, SimpleRegionStorage poi, Map<String, byte[]> data, byte @Nullable [] manifest) {}
+    public record Source(ServerLevel level, Path folder, ChunkStorage chunks, @Nullable SimpleRegionStorage entities, SimpleRegionStorage poi, Map<String, byte[]> data, byte @Nullable [] manifest) {}
 
     /**
      * Saves a loaded level and collects what the copy needs. Call this on the server thread between two ticks. It
@@ -71,7 +74,7 @@ final class LiveLevelCopy {
      * @return the source of the copy
      * @throws IOException if a saved data file cannot be read
      */
-    static Source snapshot(ServerLevel level, Path folder, boolean includeData) throws IOException {
+    public static Source snapshot(ServerLevel level, Path folder, boolean includeData) throws IOException {
         AtlantisLogger.info("Saving the level {} before copying it", level.dimension().location());
         level.save(null, true, false);
         var data = new LinkedHashMap<String, byte[]>();
@@ -107,7 +110,7 @@ final class LiveLevelCopy {
      * @throws RuntimeLevelException if the level was removed during the copy or a read timed out
      * @throws IOException if a file cannot be written
      */
-    static void copy(Source source, Path staging, BooleanSupplier stillLoaded) throws RuntimeLevelException, IOException {
+    public static void copy(Source source, Path staging, BooleanSupplier stillLoaded) throws RuntimeLevelException, IOException {
         Files.createDirectories(staging);
         var regionFolder = source.folder().resolve("region");
         List<Path> files = new ArrayList<>();

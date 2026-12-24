@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.level.runtime;
+package de.waterdu.atlantis.level.runtime.spec;
 
 import de.waterdu.atlantis.level.level.AtlantisLevelRegistry;
 import net.minecraft.core.RegistryAccess;

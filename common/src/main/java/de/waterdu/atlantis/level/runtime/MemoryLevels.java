@@ -1,6 +1,7 @@
 package de.waterdu.atlantis.level.runtime;
 
 import de.waterdu.atlantis.AtlantisLogger;
+import de.waterdu.atlantis.level.runtime.spec.StorageMode;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.level.RuntimeLevelEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;

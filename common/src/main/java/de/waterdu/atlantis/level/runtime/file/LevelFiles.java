@@ -1,8 +1,11 @@
-package de.waterdu.atlantis.level.runtime;
+package de.waterdu.atlantis.level.runtime.file;
 
 import de.waterdu.atlantis.AtlantisLogger;
+import de.waterdu.atlantis.level.runtime.RuntimeLevelException;
+import de.waterdu.atlantis.level.runtime.RuntimeLevels;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.minecraft.resources.ResourceLocation;
+import org.jetbrains.annotations.ApiStatus;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -33,7 +36,8 @@ import java.util.stream.Collectors;
  * </ul>
  * Every other file stays where it is. Symbolic links are never followed below the folder of the level.
  */
-final class LevelFiles {
+@ApiStatus.Internal
+public final class LevelFiles {
 
     private static final List<String> CHUNK_FOLDERS = List.of("region", "entities", "poi");
     private static final String DATA = "data";
@@ -56,7 +60,7 @@ final class LevelFiles {
      * @param deleted the number of folders of removed levels that were deleted
      * @param kept the files and folders that stay in the trash
      */
-    record Purged(int deleted, List<Path> kept) {}
+    public record Purged(int deleted, List<Path> kept) {}
 
     /**
      * Lists the files that belong to a level. An entry is a file, a symbolic link, or a whole folder in {@code data}.
@@ -194,7 +198,7 @@ final class LevelFiles {
      * @return the relative paths, empty if the folder does not exist
      * @throws IOException if the folder cannot be listed
      */
-    static List<String> blockers(Path level) throws IOException {
+    public static List<String> blockers(Path level) throws IOException {
         if (!Files.exists(level)) {
             return List.of();
         }
@@ -249,7 +253,7 @@ final class LevelFiles {
      * @param files the names or paths of the files
      * @return the text, such as {@code notes.txt, b and 3 more}
      */
-    static String describe(List<?> files) {
+    public static String describe(List<?> files) {
         var named = files.stream().limit(NAMED_FILES).map(String::valueOf).collect(Collectors.joining(", "));
         return files.size() <= NAMED_FILES ? named : named + " and " + (files.size() - NAMED_FILES) + " more";
     }
@@ -265,7 +269,7 @@ final class LevelFiles {
      *     known
      * @throws IOException if a file cannot be moved. The message names the files that could not go back.
      */
-    static List<String> trash(Path level, Path target) throws IOException {
+    public static List<String> trash(Path level, Path target) throws IOException {
         TRASH_LOCK.lock();
         try {
             return LevelFiles.trashLocked(level, target);
@@ -327,7 +331,7 @@ final class LevelFiles {
      *
      * @param level the folder of the level
      */
-    static void delete(Path level) {
+    public static void delete(Path level) {
         if (!Files.isDirectory(level)) {
             return;
         }
@@ -354,7 +358,7 @@ final class LevelFiles {
      * @param target the folder of the level, for which {@link #isUnused(Path)} is {@code true}
      * @throws IOException if a file cannot be moved
      */
-    static void place(Path staging, Path target) throws IOException {
+    public static void place(Path staging, Path target) throws IOException {
         Files.createDirectories(target.getParent());
 
         if (!LEVEL_FOLDERS.contains(LevelFiles.name(target)) && Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS) && LevelFiles.list(target).isEmpty()) {
@@ -389,7 +393,7 @@ final class LevelFiles {
      *     for one folder at most
      * @return what was deleted and what stays
      */
-    static Purged purge(Path trash, BooleanSupplier goOn) {
+    public static Purged purge(Path trash, BooleanSupplier goOn) {
         var kept = new ArrayList<Path>();
         var deleted = 0;
         TRASH_LOCK.lock();
@@ -508,7 +512,7 @@ final class LevelFiles {
      * @param dimensions the dimensions folder of the world
      * @param known tells if a level with a key is loaded, stored, configured or removed with its files kept
      */
-    static void deleteOldStaging(Path dimensions, Predicate<ResourceLocation> known) {
+    public static void deleteOldStaging(Path dimensions, Predicate<ResourceLocation> known) {
         if (!Files.isDirectory(dimensions)) {
             return;
         }

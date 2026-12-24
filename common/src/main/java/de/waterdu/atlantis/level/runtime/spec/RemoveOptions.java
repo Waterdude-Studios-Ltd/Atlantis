@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.level.runtime;
+package de.waterdu.atlantis.level.runtime.spec;
 
 /**
  * Options for the removal of a runtime level.

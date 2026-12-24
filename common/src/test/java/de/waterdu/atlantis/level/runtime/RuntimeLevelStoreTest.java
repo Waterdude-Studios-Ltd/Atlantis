@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.level.runtime;
 
+import de.waterdu.atlantis.level.runtime.spec.StorageMode;
 import de.waterdu.atlantis.test.LogCapture;
 import org.apache.logging.log4j.Level;
 import org.junit.jupiter.api.Test;

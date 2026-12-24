@@ -1,7 +1,7 @@
 package de.waterdu.atlantis.mod.impl.common.event.level;
 
-import de.waterdu.atlantis.level.runtime.RemoveReason;
 import de.waterdu.atlantis.level.runtime.RuntimeLevel;
+import de.waterdu.atlantis.level.runtime.spec.RemoveReason;
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.util.config.Key;
