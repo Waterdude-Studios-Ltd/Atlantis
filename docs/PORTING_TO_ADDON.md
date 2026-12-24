@@ -562,6 +562,27 @@ is under "Breaking changes" in [`changelogs/10.0.0.md`](../changelogs/10.0.0.md)
 | a value whose tag or code colors the text after it | a value keeps its look to itself: put that color in the lang text |
 | defaults with `&` codes | defaults with tags (see [Text](#text-convert-text-to-minimessage)) |
 
+Some classes moved to a package of their own subject. Only the imports change. The names start with
+`de.waterdu.atlantis.`:
+
+| Old package | New package | Classes |
+|---|---|---|
+| `file` | `file.comment` | `AonComment`, `AonCommenter` |
+| `file` | `file.database` | `AllowedTypes`, `DatabaseEncoders`, `DatabaseSerializable`, `FieldHolder` |
+| `file` | `lang` | `Message` |
+| `level.runtime` | `level.runtime.spec` | `CopyOptions`, `LevelSource`, `RemoveOptions`, `RemoveReason`, `RuntimeLevelSpec`, `StorageMode` |
+| `mod.impl.common.event.pokemon` | `mod.impl.common.event.pokemon.battle` | `BattleEventPayload`, `FaintEventPayload`, `MegaEvolveEventPayload` |
+| `mod.impl.common.event.pokemon` | `mod.impl.common.event.pokemon.growth` | `EggHatchEventPayload`, `EvolveEventPayload`, `ExperienceGainEventPayload`, `FriendshipEventPayload`, `LevelUpEventPayload` |
+| `mod.impl.common.event.pokemon` | `mod.impl.common.event.pokemon.ownership` | `CaptureEventPayload`, `ReceivedEventPayload`, `ReleaseEventPayload`, `StarterChosenEventPayload`, `TradeEventPayload` |
+| `trident` | `trident.addon` | `AddonContainer`, `AddonMetadata`, `AddonSource`, `ClientPart` |
+| `trident` | `trident.mixin` | `AddonMixinReloader` |
+| `trident` | `trident.reload` | `AddonDiff`, `AddonLeakDetector`, `AddonReloader`, `TridentInstrumentation`, `TridentRedefinitionListener`, `TridentWatcher` |
+| `ui.api` | `ui.api.button` | `Button`, `ButtonCollector`, `ButtonUpdateTask`, `Click`, `ConfirmedButtons`, `Decoration`, `Decorations` |
+| `ui.api` | `ui.api.page` | `AtlantisPage`, `Navigation`, `Page`, `PageKey`, `PageOptions`, `PageRegistry` |
+| `ui.editor` | `ui.editor.page` | `ChoicePage`, `ColorPage`, `ItemPage`, `ListPage`, `LocationPage`, `NumberPage`, `SettingsPage`, `SlotListPage`, `SlotPage`, `TextPage` |
+| `util.java` | `util.java.math` | `DecimalPattern`, `NumberUtils`, `RandomUtils`, `Range` |
+| `util.java` | `util.java.time` | `DateTimePattern`, `TimeUtils`, `Timezone` |
+
 ## 5. Forge events to Atlantis events
 
 | Forge / Pixelmon event | Atlantis |
