@@ -40,6 +40,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.UnaryOperator;
 
 /**
  * Clicks on a page: a click runs only on the open page, two clicks cannot pass the same lock, and the clicks that the
@@ -616,6 +617,141 @@ public final class PageClickGameTest {
     }
 
     /**
+     * Checks that the second click of a double click does not run {@code onLeftClick} again on a page that shows itself again
+     * after each click, and that a click after a pause runs it.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void aDoubleClickBuysOnceOnAPageThatUpdatesItself(GameTestHelper helper) {
+        PageClickGameTest.doubleClicks(helper, new ShopPage(new AtomicInteger(), new AtomicInteger(), page -> page));
+    }
+
+    /**
+     * Checks the same for a page that an update shows as a new object.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void aDoubleClickBuysOnceOnAPageThatIsMadeAgain(GameTestHelper helper) {
+        PageClickGameTest.doubleClicks(helper, new ShopPage(new AtomicInteger(), new AtomicInteger(), ShopPage::copy));
+    }
+
+    /**
+     * Double-clicks the button of a shop, and then clicks it once after a pause.
+     *
+     * @param helper the GameTest helper
+     * @param shop the page
+     */
+    private static void doubleClicks(GameTestHelper helper, ShopPage shop) {
+        var player = GameTestPlayers.mock(helper);
+        var clock = TestClock.of(player);
+        var menu = new AtomicReference<AtlantisContainerMenuInternal>();
+        AtlantisUI.open(player, shop);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> PageClickGameTest.unlocked(player))
+                .thenExecute(() -> {
+                    menu.set(PageClickGameTest.container(player));
+                    PageClickGameTest.click(player, ShopPage.BUY, ClickType.PICKUP);
+                })
+                .thenWaitUntil(() -> PageClickGameTest.updated(helper, player, menu.get()))
+                .thenExecute(() -> {
+                    var kept = PageClickGameTest.container(player);
+                    helper.assertTrue(kept.lastClick() != null && kept.lastClick().buttons() == kept.atlantisInventory().buttons(), "the last click has the buttons of the old menu, or is gone");
+                    clock.advance(100);
+                    PageClickGameTest.click(player, ShopPage.BUY, ClickType.PICKUP);
+                })
+                .thenWaitUntil(GameTestWaits.settled(helper))
+                .thenWaitUntil(() -> PageClickGameTest.unlocked(player))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(shop.bought().get(), 1, "items bought with a double click");
+                    clock.advance(400);
+                    PageClickGameTest.click(player, ShopPage.BUY, ClickType.PICKUP);
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(shop.bought().get(), 2, "items bought after the pause"))
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that a button with {@code onClick} counts each quick click on a page that shows itself again after each one.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void eachQuickClickCountsOnAPageThatUpdatesItself(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var clock = TestClock.of(player);
+        var menu = new AtomicReference<AtlantisContainerMenuInternal>();
+        var shop = new ShopPage(new AtomicInteger(), new AtomicInteger(), page -> page);
+        AtlantisUI.open(player, shop);
+
+        var sequence = helper.startSequence().thenWaitUntil(() -> PageClickGameTest.unlocked(player));
+        for (var click = 1; click <= 4; click++) {
+            var expected = click;
+            sequence
+                    .thenExecute(() -> {
+                        clock.advance(100);
+                        menu.set(PageClickGameTest.container(player));
+                        PageClickGameTest.click(player, ShopPage.COUNT, ClickType.PICKUP);
+                    })
+                    .thenWaitUntil(() -> PageClickGameTest.updated(helper, player, menu.get()))
+                    .thenExecute(() -> helper.assertValueEqual(shop.counted().get(), expected, "counted clicks"));
+        }
+        sequence.thenSucceed();
+    }
+
+    /**
+     * Checks that a page starts without a last click when it takes the place of another page, and when it was closed and
+     * opens again. A quick click there is a single click.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void aPageThatOpensStartsWithoutALastClick(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        TestClock.of(player);
+        var menu = new AtomicReference<AtlantisContainerMenuInternal>();
+        var shop = new ShopPage(new AtomicInteger(), new AtomicInteger(), page -> page);
+        var other = new ShopPage(new AtomicInteger(), new AtomicInteger(), page -> page);
+        AtlantisUI.open(player, shop);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> PageClickGameTest.unlocked(player))
+                .thenExecute(() -> {
+                    menu.set(PageClickGameTest.container(player));
+                    PageClickGameTest.click(player, ShopPage.BUY, ClickType.PICKUP);
+                })
+                .thenWaitUntil(() -> PageClickGameTest.updated(helper, player, menu.get()))
+                .thenExecute(() -> AtlantisUI.open(player, other))
+                .thenWaitUntil(() -> helper.assertTrue(AtlantisUI.openPage(player) == other, "the other page did not open"))
+                .thenWaitUntil(() -> PageClickGameTest.unlocked(player))
+                .thenExecute(() -> PageClickGameTest.click(player, ShopPage.BUY, ClickType.PICKUP))
+                .thenWaitUntil(() -> helper.assertValueEqual(other.bought().get(), 1, "items bought on the other page"))
+                .thenWaitUntil(() -> PageClickGameTest.unlocked(player))
+                .thenExecute(() -> {
+                    player.doCloseContainer();
+                    AtlantisUI.open(player, other);
+                })
+                .thenWaitUntil(() -> PageClickGameTest.unlocked(player))
+                .thenExecute(() -> PageClickGameTest.click(player, ShopPage.BUY, ClickType.PICKUP))
+                .thenWaitUntil(() -> helper.assertValueEqual(other.bought().get(), 2, "items bought after the page opened again"))
+                .thenSucceed();
+    }
+
+    /**
+     * Fails the test if the page did not show itself again, or if it takes no click yet.
+     *
+     * @param helper the GameTest helper
+     * @param player the player
+     * @param before the menu before the update
+     */
+    private static void updated(GameTestHelper helper, ServerPlayer player, AtlantisContainerMenuInternal before) {
+        helper.assertTrue(PageClickGameTest.container(player) != before, "the page did not update");
+        PageClickGameTest.unlocked(player);
+    }
+
+    /**
      * Checks that a right click outside the screen of the decoration editor does not open the palette.
      *
      * @param helper the GameTest helper
@@ -834,6 +970,52 @@ public final class PageClickGameTest {
             throw new GameTestAssertException("no page is open");
         }
         return container;
+    }
+
+    /**
+     * A page that shows itself again after each click, as a shop does. One button buys with {@code onLeftClick}, and one
+     * counts with {@code onClick}.
+     *
+     * @param bought the number of items that the first button bought
+     * @param counted the number of clicks that the second button counted
+     * @param next gives the page to show after a click
+     */
+    private record ShopPage(AtomicInteger bought, AtomicInteger counted, UnaryOperator<ShopPage> next) implements Page {
+
+        private static final int BUY = 0;
+        private static final int COUNT = 1;
+
+        /**
+         * Makes the page again as a new object.
+         *
+         * @return the new page, with the same numbers
+         */
+        private ShopPage copy() {
+            return new ShopPage(this.bought, this.counted, this.next);
+        }
+
+        /**
+         * Adds the two buttons.
+         *
+         * @param player the viewer
+         * @param collector gets the buttons
+         */
+        @Override
+        public void addButtons(PlayerReference player, ButtonCollector collector) {
+            collector.collect(Button.builder().item(Items.EMERALD).index(BUY).sync().onLeftClick(click -> this.click(this.bought, click)));
+            collector.collect(Button.builder().item(Items.DIAMOND).index(COUNT).sync().onClick(click -> this.click(this.counted, click)));
+        }
+
+        /**
+         * Counts a click and shows the page again.
+         *
+         * @param number the number
+         * @param click the click
+         */
+        private void click(AtomicInteger number, Click click) {
+            number.incrementAndGet();
+            AtlantisUI.update(click.player(), this.next.apply(this));
+        }
     }
 
     /**

@@ -1817,7 +1817,9 @@ public class Button {
         }
 
         /**
-         * Does not run for the second click of a double click.
+         * Does not run for the second click of a double click, also if the page shows itself again after the first one with
+         * {@link AtlantisUI#update}. A page that opens as a new object with {@link AtlantisUI#open} starts without a last
+         * click, so there it runs for both.
          */
         public Builder onLeftClick(Consumer<Click> onClick) {
             return new OnClickBuilder(this).leftClick(onClick);

@@ -23,6 +23,7 @@ import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -51,7 +52,7 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
     protected List<Slot> inventorySlots = new ArrayList<>();
 
     protected final AtlantisInventoryInternal inventory;
-    protected Click previousClick = null;
+    protected @Nullable Click previousClick = null;
     protected volatile boolean forceAll = false;
     private volatile boolean titleChanged = false;
     private CloseReason closeReason = CloseReason.PLAYER;
@@ -165,6 +166,25 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
     @Override
     public AtlantisInventoryInternal atlantisInventory() {
         return this.inventory;
+    }
+
+    /**
+     * @return the last click of the player on this menu, or {@code null} if there was none
+     */
+    public @Nullable Click lastClick() {
+        return this.previousClick;
+    }
+
+    /**
+     * Takes the last click of the menu that showed the same page before, so that a quick second click is the second click of
+     * a double click here too. The other state of the clicks needs no copy: the client opens a new screen, which starts
+     * without a last press, and the game drops a click with the container ID of the old menu. The click gets the buttons of
+     * this menu, so that nothing of the old inventory stays.
+     *
+     * @param click the last click of the old menu, or {@code null} for a page that did not show before
+     */
+    public void keepLastClick(@Nullable Click click) {
+        this.previousClick = click == null ? null : new Click(click.player(), this.inventory.buttons(), click.index(), click.page(), click.group(), click.button(), click.style(), click.rate(), click.time());
     }
 
     /**

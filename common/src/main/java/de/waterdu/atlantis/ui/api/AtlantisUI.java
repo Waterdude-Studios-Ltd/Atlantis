@@ -11,6 +11,7 @@ import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.ui.api.button.Button;
 import de.waterdu.atlantis.ui.api.button.ButtonCollector;
+import de.waterdu.atlantis.ui.api.button.Click;
 import de.waterdu.atlantis.ui.api.button.ConfirmedButtons;
 import de.waterdu.atlantis.ui.api.page.Page;
 import de.waterdu.atlantis.ui.api.page.PageOptions;
@@ -618,7 +619,8 @@ public final class AtlantisUI {
      * Updates a UI page. Keeps the page and group positions and updates the button contents, if the open menu shows the
      * same page object, or a page of the same class that is not an {@link EditorPage}. Otherwise, the start pages show.
      * It opens the page also if the player closed it or opened another page in the meantime, so use {@link
-     * #refresh(PlayerReference, Page)} in update tasks and in work that ends later.
+     * #refresh(PlayerReference, Page)} in update tasks and in work that ends later. A double click stays one across an
+     * update, but not across {@link #open(PlayerReference, Page)} with a new page object.
      *
      * @param player the user to display the page to
      * @param page the page to display. null closes any currently open page.
@@ -918,7 +920,8 @@ public final class AtlantisUI {
 
     /**
      * Shows the inventory to the player. Runs on the server thread. Does nothing if a later open or close came for the
-     * player, if the player is offline, or if the addon of the page was torn down since the open.
+     * player, if the player is offline, or if the addon of the page was torn down since the open. If the open menu shows the
+     * same page, the new menu keeps its last click, so that the second click of a double click stays one after an update.
      *
      * @param uuid the UUID of the player
      * @param inventory the inventory to show
@@ -939,17 +942,20 @@ public final class AtlantisUI {
         }
 
         var old = player.containerMenu;
+        Click lastClick = null;
         if (old instanceof AtlantisContainerMenuInternal oldMenu) {
             var previous = oldMenu.atlantisInventory();
             if (persistence && AtlantisUI.continues(previous.page(), inventory.page())) {
                 inventory.buttons().persist(previous.buttons());
                 inventory.prepareDisplays();
                 inventory.keepContainerIds(previous);
+                lastClick = oldMenu.lastClick();
             }
 
             if (previous.page() == inventory.page()) {
                 inventory.keepPresses(previous);
                 inventory.keepContainerIds(previous);
+                lastClick = oldMenu.lastClick();
             }
 
             oldMenu.setCloseReason(CloseReason.REPLACED);
@@ -963,6 +969,7 @@ public final class AtlantisUI {
         player.setContainerCounter(containerId);
         inventory.addContainerId(containerId);
         var menu = new AtlantisContainerMenuInternal(inventory, player, containerId);
+        menu.keepLastClick(lastClick);
         player.containerMenu = menu;
         var options = inventory.options();
         player.connection.send(new ClientboundOpenScreenPacket(containerId, options.formFactor().getType(options), inventory.displayName()));

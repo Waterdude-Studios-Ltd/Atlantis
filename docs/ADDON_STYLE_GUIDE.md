@@ -1300,9 +1300,11 @@ var rules = Button.builder()
 - The lock is for one page object. If the player closes the page and opens it again while a slow handler still runs, the
   new page takes clicks. A handler that gives or takes something thus checks the live state (see [Live state](#live-state)).
 - Each press gives one click. The second click of a double click with the same mouse button is `DOUBLE`, and a third quick
-  click is `SINGLE` again. `onLeftClick(...)` runs only for `SINGLE` clicks. A shift double click is different: at the
-  release, the client sends more shift clicks, for each slot that shows the same item as the clicked slot. Check
-  `click.rate()` or the live state in a handler for shift clicks.
+  click is `SINGLE` again, also when the page shows itself again with `AtlantisUI.update` after each click.
+  `onLeftClick(...)` runs only for `SINGLE` clicks, so a "Buy one" button buys one with a double click. A button that
+  counts, such as "+1", needs `onClick(...)`, or it loses every second one of very quick clicks.
+- A shift double click is different: at the release, the client sends more shift clicks, for each slot that shows the
+  same item as the clicked slot. Check `click.rate()` or the live state in a handler for shift clicks.
 - `singlePress()` and `presses(n)` count for each open page of each player, also if players share the `Button`.
 - `onClick(...)` runs for each click on the button. Check `click.style().isShift()` and `isNormal()` in the handler.
 - Do not give an action only to a middle click. A client in survival mode sends no middle click in a container. Use a
