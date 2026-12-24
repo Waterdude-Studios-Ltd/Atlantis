@@ -1,8 +1,5 @@
-package joincheck
+package games
 
-import org.gradle.api.GradleException
-import org.gradle.api.file.FileCollection
-import org.gradle.api.tasks.JavaExec
 import java.io.File
 
 private const val USERNAME = "--username"
@@ -23,38 +20,6 @@ data class LaunchSpec(
     val jvmArgs: List<String>,
     val args: List<String>,
 )
-
-/**
- * Reads the launch settings of a run task the way its `exec` does. Call it after the dependencies of the task ran.
- * Loom's task keeps its class path in the argument file of its JVM arguments. ModDevGradle's task adds
- * `classpathProvider` as `-cp` at run time.
- *
- * @return the settings of the task
- */
-fun JavaExec.launchSpec(): LaunchSpec {
-    val java = javaLauncher.orNull?.executablePath?.asFile?.path
-        ?: executable
-        ?: File(System.getProperty("java.home"), "bin/java").path
-    val provider = try {
-        javaClass.getMethod("getClasspathProvider").invoke(this)
-    } catch (_: NoSuchMethodException) {
-        null
-    }
-    if (provider != null && provider !is FileCollection) {
-        throw GradleException("classpathProvider of '$path' is a ${provider.javaClass.name}, not a FileCollection")
-    }
-
-    val providerClasspath = provider as FileCollection?
-    val providerArgs = argumentProviders.flatMap { it.asArguments() }
-
-    return LaunchSpec(
-        java,
-        mainClass.get(),
-        providerClasspath?.files?.toList().orEmpty(),
-        allJvmArgs,
-        (args ?: emptyList()) + providerArgs,
-    )
-}
 
 /**
  * Points the game folder argument at a folder. The value after `--gameDir` (or after `--gameDir=`) becomes the absolute

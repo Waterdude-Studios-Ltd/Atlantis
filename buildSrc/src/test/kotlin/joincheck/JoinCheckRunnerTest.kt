@@ -1,5 +1,9 @@
 package joincheck
 
+import games.CONSOLE_LOG
+import games.LaunchSpec
+import games.ProcessStarter
+import games.RunningProcess
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -719,7 +723,7 @@ class JoinCheckRunnerTest {
          */
         fun serverDone(dir: File) {
             dir.mkdirs()
-            File(dir, JoinCheckRunner.CONSOLE_LOG).appendText("[Server thread/INFO]: Done (1.234s)! For help, type \"help\"\n")
+            File(dir, CONSOLE_LOG).appendText("[Server thread/INFO]: Done (1.234s)! For help, type \"help\"\n")
         }
 
         /**

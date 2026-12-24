@@ -1,11 +1,14 @@
 #!/bin/sh
 # Run ./gradlew with the given arguments in the headless container, on a copy of the working tree in a named volume.
 # Then copy build/join-checks/ of this run back to the host. A run that makes none removes the host copy. The folders of
-# cells that failed in the last run move to build/join-checks-failed/ first, which keeps the newest 10. Exit with the exit
-# code of Gradle.
+# cells that failed in the last run move to build/join-checks-failed/ first, which keeps the newest 10. A run that makes
+# build/robot-checks/ replaces the host copy of that folder too. Exit with the exit code of Gradle.
 #
 # The container runs as linux/amd64 (emulated on Apple silicon), because only amd64 has the LWJGL natives of every
 # client. Set HEADLESS_PLATFORM to linux/arm64 for a faster run of Fabric and server-only work.
+#
+# The robot checks run in two containers: the first one compiles, and its compilers end with it, because they and the games
+# together need more than 8 GiB.
 #
 # Only one run at a time can use the volumes, so a second one stops with a message. The lock is on an open file, which the
 # script and its docker commands hold, so it ends with them, also after a kill.
@@ -119,6 +122,24 @@ copy_join_checks() {
     docker rm -f "$copy" >/dev/null 2>&1 || true
 }
 
+copy_robot_checks() {
+    if ! docker run --rm --label atlantis-headless -v "$src_volume:/src" --entrypoint test "$image" -d /src/build/robot-checks; then
+        return 0
+    fi
+
+    if mkdir -p "$root/build/robot-checks" && docker run --rm --label atlantis-headless \
+        -v "$src_volume:/src" \
+        --mount "type=bind,source=$root/build/robot-checks,target=/results" \
+        --entrypoint rsync \
+        "$image" \
+        -rlt --delete --chown="$(id -u):$(id -g)" --exclude=/*/*/mods/ \
+        /src/build/robot-checks/ /results/; then
+        echo "headless: copied build/robot-checks/ to the host"
+    else
+        echo "headless: the copy of build/robot-checks/ to the host failed" >&2
+    fi
+}
+
 lock_volumes() {
     exec 9>>"$lock_file"
     if command -v flock >/dev/null 2>&1; then
@@ -227,14 +248,38 @@ run_container "$name-clean" \
     -v "$src_volume:/src" \
     --entrypoint rm \
     "$image" \
-    -rf /src/build/join-checks
+    -rf /src/build/join-checks /src/build/robot-checks
 clean_status=$?
 if [ "$clean_status" -ne 0 ]; then
-    echo "headless: the removal of the old build/join-checks/ in the volume failed with exit code $clean_status" >&2
+    echo "headless: the removal of the old results in the volume failed with exit code $clean_status" >&2
     exit "$clean_status"
 fi
 
 stop_if_interrupted
+
+cells=
+robot_check=0
+for argument in "$@"; do
+    case $argument in
+        robotCheck | :robotCheck) robot_check=1 ;;
+        -Pcells=*) cells=$argument ;;
+    esac
+done
+
+if [ "$robot_check" -eq 1 ]; then
+    run_container "$name-prepare" \
+        --ulimit core=0 \
+        -v "$src_volume:/src" \
+        -v "$gradle_volume:/gradle" \
+        "$image" \
+        ./gradlew robotCheckPrepare ${cells:+"$cells"}
+    prepare_status=$?
+    if [ "$prepare_status" -ne 0 ]; then
+        exit "$prepare_status"
+    fi
+
+    stop_if_interrupted
+fi
 
 run_container "$name" \
     --ulimit core=0 \
@@ -245,6 +290,7 @@ run_container "$name" \
 gradle_status=$?
 
 copy_join_checks
+copy_robot_checks
 
 stop_if_interrupted
 exit "$gradle_status"

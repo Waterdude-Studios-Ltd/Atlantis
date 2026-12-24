@@ -7,6 +7,8 @@ import joincheck.JoinCheck
 import joincheck.JoinCheckPrepare
 import joincheck.Side
 import joincheck.VanillaFiles
+import robot.Integration
+import robot.RobotCheck
 
 plugins {
     id("dev.kikugie.stonecutter")
@@ -223,5 +225,46 @@ tasks.register<JoinCheckPrepare>("joinCheckPrepare") {
         listOf("runClient", "runServer").forEach { run ->
             dependsOn(provider { loader.tasks.named<JavaExec>(run).get().let { listOf(it.taskDependencies, it.inputs.files) } })
         }
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+val robotRunner = configurations.create("robotRunner") {
+    description = "The runner of the robot checks, which is a process of its own"
+    isCanBeConsumed = false
+}
+
+dependencies {
+    robotRunner(project(":robot"))
+}
+
+val robotCheck = tasks.register<RobotCheck>("robotCheck") {
+    group = "verification"
+    description = "Plays the scenarios of robot/features with a real client and a real server. Run it through scripts/headless."
+    cells = providers.gradleProperty("cells").orElse("")
+    tags = providers.gradleProperty("robot.tags").orElse("")
+    scenario = providers.gradleProperty("robot.scenario").orElse("")
+    rounds = providers.gradleProperty("robot.rounds").map { value ->
+        value.toIntOrNull()?.takeIf { it > 0 } ?: throw GradleException("robot.rounds must be a whole number above 0, not '$value'")
+    }.orElse(1)
+    features = layout.projectDirectory.dir("robot/features")
+    outputDirectory = layout.buildDirectory.dir("robot-checks")
+    runner.from(robotRunner)
+    val neoforge = project(":neoforge:$publishMinecraft")
+    loader("neoforge", neoforge.tasks.named<JavaExec>("runClient"), neoforge.tasks.named<JavaExec>("runServer"))
+    addon.from(neoforge.configurations.named("addonRobotFixture"))
+    integration(Integration.PIXELMON, neoforge.configurations.named("robotPixelmon"), neoforge.configurations.named("addonRobotPixelmonFixture"))
+}
+
+tasks.register("robotCheckPrepare") {
+    group = "verification"
+    description = "Compiles and downloads everything that robotCheck needs. scripts/headless runs it in a container of its own, because the compilers and the games together need more than 8 GiB."
+    dependsOn(provider { robotCheck.get().let { listOf(it.taskDependencies, it.inputs.files) } })
+    val files = files(robotRunner, provider { robotCheck.get().downloads.get() })
+    doLast {
+        files.files
     }
 }

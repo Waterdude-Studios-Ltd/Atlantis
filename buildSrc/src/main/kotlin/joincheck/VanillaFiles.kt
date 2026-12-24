@@ -1,5 +1,6 @@
 package joincheck
 
+import games.LaunchSpec
 import groovy.json.JsonSlurper
 import org.gradle.api.GradleException
 import org.gradle.api.logging.Logging
@@ -56,20 +57,7 @@ object VanillaFiles {
     const val VERSION = "1.21.1"
 
     /** The content of `options.txt` of a client game folder: it skips the first-run screens and lowers the load. */
-    val GAME_OPTIONS: String = """
-        onboardAccessibility:false
-        renderDistance:2
-        simulationDistance:5
-        maxFps:30
-        graphicsMode:0
-        menuBackgroundBlurriness:0
-        narrator:0
-        soundCategory_master:0.0
-        pauseOnLostFocus:false
-        tutorialStep:none
-        skipMultiplayerWarning:true
-        joinedFirstServer:true
-    """.trimIndent() + "\n"
+    val GAME_OPTIONS: String = games.GAME_OPTIONS
 
     private const val LWJGL_ARM64_SUFFIX = "natives-linux-arm64"
     private const val ASSET_THREADS = 8

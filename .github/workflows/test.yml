@@ -42,12 +42,13 @@ jobs:
       - name: Run integration tests (MySQL, Redis)
         if: ${{ !cancelled() }}
         run: ./gradlew :common:1.21.1:integrationTest
-      - name: Run locator tests, agent tests, client isolation checks and build the universal jar
+      - name: Run locator tests, agent tests, client isolation checks, compile the robot addon and build the universal jar
         if: ${{ !cancelled() }}
         run: >
           ./gradlew --continue
           :neoforge:1.21.1:locatorTest
           :common:1.21.1:agentTest
+          :common:1.21.1:compileAddonFixtureRobot
           :neoforge:1.21.1:checkClientIsolation
           :fabric:1.21.1:checkClientIsolation
           universalJar

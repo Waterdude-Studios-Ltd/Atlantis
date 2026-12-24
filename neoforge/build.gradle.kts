@@ -70,6 +70,16 @@ dependencies {
     pixelmonGametest.runtimeOnlyConfigurationName("pixelmon:Pixelmon-${commonMod.mc}-${commonMod.pixelmon}-universal:${commonMod.pixelmon}")
 }
 
+val robotPixelmon: Configuration = configurations.create("robotPixelmon") {
+    description = "The Pixelmon jar for the mods folders of the robot checks"
+    isCanBeConsumed = false
+    isTransitive = false
+}
+
+dependencies {
+    robotPixelmon("pixelmon:Pixelmon-${commonMod.mc}-${commonMod.pixelmon}-universal:${commonMod.pixelmon}")
+}
+
 val cobblemonGametest: SourceSet = sourceSets.create("cobblemonGametest") {
     val main = sourceSets.main.get()
     compileClasspath += main.compileClasspath + main.output + gametest.output

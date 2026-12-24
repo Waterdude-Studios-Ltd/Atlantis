@@ -356,6 +356,8 @@ val addonFixtureJars = addonFixtureBases.map { (variant, bases) ->
 val compileAddonFixtureEarly = compileAddonFixture("early")
 val compileAddonFixtureRefused = compileAddonFixture("refused")
 val compileAddonFixtureJoincheck = compileAddonFixture("joincheck")
+val compileAddonFixtureRobot = compileAddonFixture("robot")
+val compileAddonFixtureRobotPixelmon = compileAddonFixture("robotpixelmon")
 val compileAddonFixtureClient = compileAddonFixture("client")
 val compileAddonFixtureFailedRegistry = compileAddonFixture("failedregistry")
 val compileAddonFixtureLeftout = compileAddonFixture("leftout")
@@ -364,6 +366,24 @@ val compileAddonFixtureFailed = listOf("failed", "failedlibrary", "failedmiddle"
 listOf("failedmiddle" to "failedlibrary", "faileddependent" to "failedlibrary", "faileddependent" to "failedmiddle").forEach { (addon, dependency) ->
     val dependencyClasses = compileAddonFixtureFailed.getValue(dependency).flatMap { it.destinationDirectory }
     compileAddonFixtureFailed.getValue(addon).configure { classpath += files(dependencyClasses) }
+}
+
+tasks.named("check") {
+    dependsOn(compileAddonFixtureRobot)
+}
+
+compileAddonFixtureRobotPixelmon.configure { classpath += files(compileAddonFixtureRobot.flatMap { it.destinationDirectory }) + pixelmonJar }
+
+val addonFixtureJarsRobot = mapOf("robot" to compileAddonFixtureRobot, "robotpixelmon" to compileAddonFixtureRobotPixelmon).mapValues { (variant, compileFixture) ->
+    tasks.register<Jar>("addonFixtureJar${variant.replaceFirstChar { it.uppercase() }}") {
+        description = "Packs the $variant addon of the robot checks"
+        from(compileFixture.flatMap { it.destinationDirectory })
+        from(addonFixtureSources.resolve("$variant/resources"))
+        archiveFileName = "$variant.jar"
+        destinationDirectory = layout.buildDirectory.dir("addonFixtures/robot")
+        isPreserveFileTimestamps = false
+        isReproducibleFileOrder = true
+    }
 }
 
 val addonFixtureJarRefused = tasks.register<Jar>("addonFixtureJarRefused") {
@@ -460,6 +480,18 @@ val addonJoinCheckFixture: Configuration = configurations.create("addonJoinCheck
     isCanBeConsumed = true
 }
 
+val addonRobotFixture: Configuration = configurations.create("addonRobotFixture") {
+    description = "The jar of the robot addon, which the robot checks put in config/atlantis/trident"
+    isCanBeResolved = false
+    isCanBeConsumed = true
+}
+
+val addonRobotPixelmonFixture: Configuration = configurations.create("addonRobotPixelmonFixture") {
+    description = "The jar of the addon that lets the robot read the screens of Pixelmon"
+    isCanBeResolved = false
+    isCanBeConsumed = true
+}
+
 val commonJava: Configuration by configurations.creating {
     isCanBeResolved = false
     isCanBeConsumed = true
@@ -513,5 +545,7 @@ artifacts {
         addonFixtureJarsFailed.forEach { add(addonFailedFixture.name, it) }
         add(addonJoinCheckFixture.name, compileAddonFixtureJoincheck.flatMap { it.destinationDirectory }) { builtBy(compileAddonFixtureJoincheck) }
         add(addonJoinCheckFixture.name, addonFixtureSources.resolve("joincheck/resources"))
+        add(addonRobotFixture.name, addonFixtureJarsRobot.getValue("robot"))
+        add(addonRobotPixelmonFixture.name, addonFixtureJarsRobot.getValue("robotpixelmon"))
     }
 }

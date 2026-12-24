@@ -1,4 +1,4 @@
-package joincheck
+package games
 
 import de.waterdu.atlantis.addon.gradle.RconClient
 import org.gradle.api.logging.Logging
@@ -33,7 +33,7 @@ class GameProcessTest {
     @Test
     fun aKillThatLeavesTheProcessAliveThrows() {
         val process = FakeOsProcess(survivesKill = true)
-        val game = GameProcess("client", process, dir, Logging.getLogger(GameProcessTest::class.java))
+        val game = GameProcess("client", process, dir, GradleGameLog("Test", Logging.getLogger(GameProcessTest::class.java)))
 
         val error = assertThrows(IllegalStateException::class.java) { game.kill() }
 
@@ -46,7 +46,7 @@ class GameProcessTest {
     @Test
     fun aKillThatEndsTheProcessDoesNotThrow() {
         val process = FakeOsProcess(survivesKill = false)
-        val game = GameProcess("server", process, dir, Logging.getLogger(GameProcessTest::class.java))
+        val game = GameProcess("server", process, dir, GradleGameLog("Test", Logging.getLogger(GameProcessTest::class.java)))
 
         game.kill()
 
@@ -71,7 +71,7 @@ class GameProcessTest {
                 }
             }
 
-            GameProcess("server", FakeOsProcess(survivesKill = false), dir, Logging.getLogger(GameProcessTest::class.java)).stop()
+            GameProcess("server", FakeOsProcess(survivesKill = false), dir, GradleGameLog("Test", Logging.getLogger(GameProcessTest::class.java))).stop()
             worker.join(10_000)
 
             assertEquals(listOf("secret", "stop"), received.toList())
@@ -85,9 +85,9 @@ class GameProcessTest {
             writeText("class Sleeper { public static void main(String[] args) throws Exception { System.out.println(\"ready\"); Thread.sleep(600_000); } }")
         }
         val java = File(System.getProperty("java.home"), "bin/java").path
-        val log = File(dir, JoinCheckRunner.CONSOLE_LOG)
+        val log = File(dir, CONSOLE_LOG)
         val spec = LaunchSpec(java, source.path, emptyList(), emptyList(), emptyList())
-        val game = GameProcessStarter(Logging.getLogger(GameProcessTest::class.java)).start("client", spec, dir)
+        val game = GameProcessStarter(GradleGameLog("Test", Logging.getLogger(GameProcessTest::class.java))).start("client", spec, dir)
         try {
             awaitText(log, "ready")
 

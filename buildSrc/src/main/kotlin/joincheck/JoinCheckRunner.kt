@@ -1,55 +1,15 @@
 package joincheck
 
+import games.CONSOLE_LOG
+import games.LaunchSpec
+import games.ProcessStarter
+import games.RunningProcess
+import games.isServerStarted
+import games.newestCrashReport
+import games.withSystemProperties
+import games.writeServerFiles
 import java.io.File
 import java.io.IOException
-import java.security.SecureRandom
-
-/**
- * A game process that the runner started.
- */
-interface RunningProcess {
-
-    /** `true` while the process runs. */
-    val isAlive: Boolean
-
-    /** The exit code, or `null` while the process runs. */
-    val exitCode: Int?
-
-    /**
-     * Stops the process and waits for its end: a server gets the RCON command `stop` and is destroyed if it does not
-     * end in 30 s, a client is destroyed. It does nothing if the process ended already.
-     */
-    fun stop()
-
-    /**
-     * Destroys the process and its child processes at once.
-     */
-    fun kill()
-
-    /**
-     * Asks the process to write a thread dump to its output and returns at once. It does nothing if the process ended
-     * already.
-     *
-     * @throws IOException if the process could not be asked
-     */
-    fun dumpThreads()
-}
-
-/**
- * Starts the game processes of a cell.
- */
-fun interface ProcessStarter {
-
-    /**
-     * Starts a process in its game folder.
-     *
-     * @param name `server` or `client`
-     * @param spec the launch settings
-     * @param dir the game folder, which is also the working folder of the process
-     * @return the running process
-     */
-    fun start(name: String, spec: LaunchSpec, dir: File): RunningProcess
-}
 
 /**
  * The result of one cell.
@@ -148,25 +108,6 @@ class JoinCheckRunner(
         val text = if (outcome.passed) "each verdict passed, but ${reasons.joinToString("; ")}" else reasons.joinToString("; ")
         val end = if (text.endsWith('.') || text.endsWith('!') || text.endsWith('?')) "" else "."
         return CellResult(cell.name, false, "FAIL ${cell.name} after ${outcome.seconds} s: $text$end")
-    }
-
-    /**
-     * Writes `server.properties` and `eula.txt` into the game folder of a server.
-     *
-     * @param dir the game folder
-     */
-    private fun writeServerFiles(dir: File) {
-        val password = ByteArray(PASSWORD_BYTES).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
-        File(dir, "server.properties").writeText(
-            """
-            online-mode=false
-            server-port=$SERVER_PORT
-            enable-rcon=true
-            rcon.port=$RCON_PORT
-            rcon.password=$password
-            """.trimIndent() + "\n"
-        )
-        File(dir, "eula.txt").writeText("eula=true\n")
     }
 
     /**
@@ -345,7 +286,7 @@ class JoinCheckRunner(
         private fun awaitServerStart(): Outcome? {
             val server = File(dir, "server")
             while (true) {
-                if (START_LOGS.any { File(server, it).let { log -> log.isFile && START_LINE in log.readText() } }) {
+                if (isServerStarted(server)) {
                     return null
                 }
 
@@ -466,15 +407,6 @@ class JoinCheckRunner(
 
     companion object {
 
-        /** The port of the server. */
-        const val SERVER_PORT = 25565
-
-        /** The RCON port of the server. */
-        const val RCON_PORT = 25575
-
-        /** The file in each game folder that gets the output of the process. */
-        const val CONSOLE_LOG = "console.log"
-
         /** The folder in each game folder that gets the logs and verdicts of a crash cell from before the crash. */
         const val BEFORE_CRASH = "before-crash"
 
@@ -502,11 +434,8 @@ class JoinCheckRunner(
 
         private const val SETTINGS_FILE = "config/atlantis/atlantis.aon"
 
-        private const val PASSWORD_BYTES = 16
         private const val VERDICT_FOLDER = "joincheck"
         private const val LOG_FOLDER = "logs"
-        private const val START_LINE = "Done ("
-        private val START_LOGS = listOf(CONSOLE_LOG, "$LOG_FOLDER/latest.log")
 
         /**
          * Describes an exception by its class and message.
@@ -515,18 +444,5 @@ class JoinCheckRunner(
          * @return the description
          */
         private fun errorText(error: Exception): String = "${error.javaClass.simpleName}: ${error.message}"
-
-        /**
-         * Finds the newest crash report of a game folder: a file in `crash-reports/` or a JVM `hs_err_pid*.log`.
-         *
-         * @param dir the game folder
-         * @return the newest report, or `null` if there is none
-         */
-        fun newestCrashReport(dir: File): File? {
-            val reports = File(dir, "crash-reports").listFiles()?.filter { it.isFile }.orEmpty()
-            val jvmReports = dir.listFiles { file -> file.name.startsWith("hs_err_pid") }?.toList().orEmpty()
-
-            return (reports + jvmReports).maxByOrNull { it.lastModified() }
-        }
     }
 }

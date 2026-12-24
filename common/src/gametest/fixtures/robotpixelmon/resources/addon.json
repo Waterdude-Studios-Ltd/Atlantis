@@ -1,0 +1,10 @@
+{
+  "id": "atlantis_robot_pixelmon",
+  "version": "1.0.0",
+  "name": "Robot for Pixelmon",
+  "client": "optional",
+  "depends": {
+    "atlantis_robot": "*",
+    "pixelmon": "*"
+  }
+}

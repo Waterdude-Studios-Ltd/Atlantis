@@ -1,12 +1,22 @@
 package joincheck
 
-import de.waterdu.atlantis.addon.gradle.RconClient
+import games.GameProcessStarter
+import games.GradleGameLog
+import games.HEADLESS_VARIABLE
+import games.LaunchSpec
+import games.LoaderRuns
+import games.SERVER_PORT
+import games.launchSpec
+import games.requireHeadless
+import games.runDependencies
+import games.withArgs
+import games.withSystemProperties
+import games.withUsername
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.Project
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
-import org.gradle.api.logging.Logger
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.Internal
@@ -14,11 +24,7 @@ import org.gradle.api.tasks.JavaExec
 import org.gradle.api.tasks.TaskAction
 import org.gradle.api.tasks.TaskProvider
 import java.io.File
-import java.io.IOException
-import java.io.OutputStream
 import java.nio.channels.ClosedByInterruptException
-import java.util.Properties
-import java.util.concurrent.TimeUnit
 
 /**
  * Runs the join check cells: real clients join real servers, and the check addon on each Atlantis process writes a
@@ -98,7 +104,7 @@ abstract class JoinCheck : DefaultTask() {
             )
         }
 
-        return tasks.map { it.get() }.flatMap { listOf(it.taskDependencies, it.inputs.files) }
+        return tasks.flatMap { it.runDependencies() }
     }
 
     /**
@@ -123,7 +129,7 @@ abstract class JoinCheck : DefaultTask() {
         val specs = mutableMapOf<TaskProvider<JavaExec>, LaunchSpec>()
         val read = { task: TaskProvider<JavaExec> -> specs.getOrPut(task) { task.get().launchSpec() } }
         val timeoutMillis = (timeoutSeconds.get() + holdSeconds.get()) * 1000L
-        val runner = JoinCheckRunner(GameProcessStarter(logger), System::currentTimeMillis, timeoutMillis)
+        val runner = JoinCheckRunner(GameProcessStarter(GradleGameLog("Join check", logger)), System::currentTimeMillis, timeoutMillis)
 
         val summary = File(output, "summary.txt")
         val results = mutableListOf<CellResult>()
@@ -222,7 +228,7 @@ abstract class JoinCheck : DefaultTask() {
      *
      * @return the arguments
      */
-    private fun quickPlay(): Array<String> = arrayOf("--quickPlayMultiplayer", "localhost:${JoinCheckRunner.SERVER_PORT}")
+    private fun quickPlay(): Array<String> = arrayOf("--quickPlayMultiplayer", "localhost:$SERVER_PORT")
 
     /**
      * Adds the check's settings to the launch settings of a server: the system properties and, if the run task does
@@ -253,14 +259,6 @@ abstract class JoinCheck : DefaultTask() {
         "atlantis.joincheck.hold" to holdSeconds.get().toString(),
     )
 
-    /**
-     * The run tasks of one loader.
-     *
-     * @property client the client run task
-     * @property server the server run task
-     */
-    private data class LoaderRuns(val client: TaskProvider<JavaExec>, val server: TaskProvider<JavaExec>)
-
     companion object {
 
         /** The default timeout of a cell in seconds, three times the slowest join that spike 2 measured. */
@@ -269,29 +267,18 @@ abstract class JoinCheck : DefaultTask() {
         /** The default hold time in seconds, the same as the check addon's default. */
         const val DEFAULT_HOLD_SECONDS = 10
 
-        /** The environment variable that the image's entry point sets to `1`. */
-        const val HEADLESS_VARIABLE = "ATLANTIS_HEADLESS"
-
         private const val NOGUI = "nogui"
         private const val CRASH_PLAYER = "JoinCheck"
 
         private val loaderSides = setOf(Side.NEOFORGE, Side.FABRIC)
 
         /**
-         * Refuses to run outside the headless image, where the task would fill the Gradle home of the host with game
-         * files and start games on its desktop.
+         * Refuses to run outside the headless image.
          *
          * @param value the value of [HEADLESS_VARIABLE], or `null` if it is not set
          * @throws GradleException if the value is not `1`
          */
-        fun requireHeadless(value: String?) {
-            if (value != "1") {
-                throw GradleException(
-                    "joinCheck runs only in the headless container. Run it with scripts/headless, for example " +
-                        "scripts/headless joinCheck -Pcells=fabric-fabric. CI does this itself.",
-                )
-            }
-        }
+        fun requireHeadless(value: String?) = requireHeadless("joinCheck", "-Pcells=fabric-fabric", value, " CI does this itself.")
 
         /**
          * Runs a cell and turns an error that belongs to the cell into a failed result. An interrupt or a cancel ends
@@ -314,200 +301,6 @@ abstract class JoinCheck : DefaultTask() {
 
             CellResult(cell.name, false, "FAIL ${cell.name} after 0 s: the cell could not start (${e.javaClass.simpleName}: ${e.message}).")
         }
-    }
-}
-
-/**
- * Starts game processes with the launch settings: the working folder is the game folder, the output of the process
- * goes to [JoinCheckRunner.CONSOLE_LOG] in that folder, and its input stays open until the process stops, because the
- * NeoForge dev server stops soon after its input closes.
- *
- * @property logger the logger of the task
- */
-class GameProcessStarter(private val logger: Logger) : ProcessStarter {
-
-    /**
-     * Starts a process.
-     *
-     * @param name `server` or `client`
-     * @param spec the launch settings
-     * @param dir the game folder
-     * @return the running process
-     */
-    override fun start(name: String, spec: LaunchSpec, dir: File): RunningProcess {
-        dir.mkdirs()
-        val process = ProcessBuilder(spec.command())
-            .directory(dir)
-            .redirectErrorStream(true)
-            .redirectOutput(File(dir, JoinCheckRunner.CONSOLE_LOG))
-            .redirectInput(ProcessBuilder.Redirect.PIPE)
-            .start()
-        logger.lifecycle("Join check: the $name started with PID ${process.pid()} in $dir.")
-
-        return GameProcess(name, process, dir, logger)
-    }
-}
-
-/**
- * A game process that [GameProcessStarter] started. A shutdown hook kills it if the JVM of the build ends first.
- *
- * @property name `server` or `client`
- * @property process the process
- * @property dir the game folder
- * @property logger the logger of the task
- */
-class GameProcess(
-    private val name: String,
-    private val process: Process,
-    private val dir: File,
-    private val logger: Logger,
-) : RunningProcess {
-
-    private val input: OutputStream = process.outputStream
-    private val hook = Thread { killTree() }
-
-    init {
-        Runtime.getRuntime().addShutdownHook(hook)
-    }
-
-    /** `true` while the process runs. */
-    override val isAlive: Boolean
-        get() = process.isAlive
-
-    /** The exit code, or `null` while the process runs. */
-    override val exitCode: Int?
-        get() = if (process.isAlive) null else process.exitValue()
-
-    /**
-     * Stops the process. A server with RCON gets `stop` and has [SERVER_STOP_SECONDS] to end. Then the process gets
-     * the signal to end, and after [DESTROY_SECONDS] it is killed. The log gets the exit code.
-     */
-    override fun stop() {
-        if (process.isAlive) {
-            val rcon = File(dir, "server.properties").takeIf { it.isFile }?.let { readRcon(it) }
-            if (rcon != null && sendStop(rcon.first, rcon.second)) {
-                process.waitFor(SERVER_STOP_SECONDS, TimeUnit.SECONDS)
-            }
-
-            if (process.isAlive) {
-                process.descendants().forEach { it.destroy() }
-                process.destroy()
-                process.waitFor(DESTROY_SECONDS, TimeUnit.SECONDS)
-            }
-        }
-
-        kill()
-        logger.lifecycle("Join check: the $name ended with exit code ${process.exitValue()}.")
-    }
-
-    /**
-     * Asks the JVM of the process for a thread dump with `SIGQUIT`, as `kill -3` does. The JVM writes the dump to its
-     * output, so it is in [JoinCheckRunner.CONSOLE_LOG]. The process keeps running. A shell sends the signal, because each
-     * shell has `kill`, but an image can lack the program.
-     *
-     * @throws IOException if the signal could not be sent
-     */
-    override fun dumpThreads() {
-        if (!process.isAlive) {
-            return
-        }
-
-        val kill = ProcessBuilder("sh", "-c", "kill -3 \"$1\"", "sh", process.pid().toString()).redirectErrorStream(true).start()
-        val output = kill.inputStream.bufferedReader().use { it.readText() }.trim()
-        val exitCode = kill.waitFor()
-        if (exitCode != 0) {
-            throw IOException("kill -3 for the $name ended with exit code $exitCode: $output")
-        }
-
-        logger.lifecycle("Join check: asked the $name for a thread dump, see ${JoinCheckRunner.CONSOLE_LOG} in $dir.")
-    }
-
-    /**
-     * Kills the process and its child processes, waits for the end and closes the input. The shutdown hook stays if
-     * the process still runs.
-     *
-     * @throws IllegalStateException if the process still runs [DESTROY_SECONDS] after the kill
-     */
-    override fun kill() {
-        killTree()
-        check(!process.isAlive) { "The $name still runs $DESTROY_SECONDS s after the kill" }
-        removeHook()
-    }
-
-    /**
-     * Kills the process and its child processes if they run, and closes the input of the process.
-     */
-    private fun killTree() {
-        process.descendants().forEach { it.destroyForcibly() }
-        if (process.isAlive) {
-            process.destroyForcibly()
-            process.waitFor(DESTROY_SECONDS, TimeUnit.SECONDS)
-        }
-
-        try {
-            input.close()
-        } catch (_: IOException) {
-        }
-    }
-
-    /**
-     * Removes the shutdown hook, unless the JVM shuts down already.
-     */
-    private fun removeHook() {
-        try {
-            Runtime.getRuntime().removeShutdownHook(hook)
-        } catch (_: IllegalStateException) {
-        }
-    }
-
-    /**
-     * Reads the RCON port and password of a server.
-     *
-     * @param file the `server.properties` of the server
-     * @return the port and password, or `null` if RCON is off
-     */
-    private fun readRcon(file: File): Pair<Int, String>? {
-        val properties = Properties().apply { file.reader().use { load(it) } }
-        if (properties.getProperty("enable-rcon") != "true") {
-            return null
-        }
-
-        val port = properties.getProperty("rcon.port")?.toIntOrNull() ?: return null
-        val password = properties.getProperty("rcon.password") ?: return null
-        return port to password
-    }
-
-    /**
-     * Sends `stop` over RCON.
-     *
-     * @param port the RCON port
-     * @param password the RCON password
-     * @return `true` if the command was sent; the server can close the connection before it answers
-     */
-    private fun sendStop(port: Int, password: String): Boolean = try {
-        RconClient("127.0.0.1", port, RCON_TIMEOUT_MILLIS).use { client ->
-            client.login(password)
-            try {
-                client.command("stop")
-            } catch (_: IOException) {
-            }
-
-            true
-        }
-    } catch (e: IOException) {
-        logger.warn("Join check: RCON stop of the $name failed ({}). The process gets a signal to end.", e.message)
-        false
-    }
-
-    companion object {
-
-        /** The time that a server has to end after `stop`. */
-        const val SERVER_STOP_SECONDS = 30L
-
-        /** The time that a process has to end after the signal to end, and after a kill. */
-        const val DESTROY_SECONDS = 15L
-
-        private const val RCON_TIMEOUT_MILLIS = 5_000
     }
 }
 
@@ -553,7 +346,7 @@ abstract class JoinCheckPrepare : DefaultTask() {
      */
     @TaskAction
     fun prepare() {
-        JoinCheck.requireHeadless(System.getenv(JoinCheck.HEADLESS_VARIABLE))
+        JoinCheck.requireHeadless(System.getenv(HEADLESS_VARIABLE))
         val cache = vanillaCache.get().asFile
         val gameDir = scratch.get().asFile
         gameDir.deleteRecursively()

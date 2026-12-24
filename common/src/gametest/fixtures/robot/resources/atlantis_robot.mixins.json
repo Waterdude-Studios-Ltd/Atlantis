@@ -1,0 +1,14 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "de.waterdu.robot.client.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "AbstractContainerScreenAccessor",
+    "ChatComponentAccessor",
+    "InputConstantsMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

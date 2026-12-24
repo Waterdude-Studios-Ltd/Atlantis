@@ -45,3 +45,5 @@ stonecutter {
 }
 
 rootProject.name = "atlantis"
+
+include("robot")

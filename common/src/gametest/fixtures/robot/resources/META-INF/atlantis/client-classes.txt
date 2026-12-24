@@ -1,0 +1,9 @@
+de.waterdu.robot.client.RobotClient
+de.waterdu.robot.client.RobotEyes
+de.waterdu.robot.client.RobotHands
+de.waterdu.robot.client.RobotInput
+de.waterdu.robot.client.ScreenReader
+de.waterdu.robot.client.ScreenReader$Spot
+de.waterdu.robot.client.mixin.AbstractContainerScreenAccessor
+de.waterdu.robot.client.mixin.ChatComponentAccessor
+de.waterdu.robot.client.mixin.InputConstantsMixin

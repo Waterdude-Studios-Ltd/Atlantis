@@ -43,6 +43,13 @@ val addonJoinCheckFixture: Configuration = configurations.create("addonJoinCheck
     isCanBeResolved = true
 }
 
+val addonRobotFixture: Configuration = configurations.create("addonRobotFixture") {
+    isCanBeResolved = true
+}
+val addonRobotPixelmonFixture: Configuration = configurations.create("addonRobotPixelmonFixture") {
+    isCanBeResolved = true
+}
+
 val is_atlantis = commonMod.id == "atlantis"
 
 fun localOptionalJar(name: String): File? = listOfNotNull(
@@ -76,6 +83,8 @@ dependencies {
     addonFailedFixture(project(path = commonPath, configuration = "addonFailedFixture"))
     addonFailedRegistryFixture(project(path = commonPath, configuration = "addonFailedRegistryFixture"))
     addonJoinCheckFixture(project(path = commonPath, configuration = "addonJoinCheckFixture"))
+    addonRobotFixture(project(path = commonPath, configuration = "addonRobotFixture"))
+    addonRobotPixelmonFixture(project(path = commonPath, configuration = "addonRobotPixelmonFixture"))
 
     "compileOnly"("org.jspecify:jspecify:1.0.0")
     "annotationProcessor"("org.jspecify:jspecify:1.0.0")

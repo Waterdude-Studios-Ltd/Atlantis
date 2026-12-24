@@ -1,4 +1,4 @@
-package joincheck
+package games
 
 import org.gradle.api.GradleException
 import org.gradle.api.tasks.Internal

@@ -1,0 +1,7 @@
+{
+  "id": "atlantis_robot",
+  "version": "1.0.0",
+  "name": "Robot",
+  "client": "optional",
+  "mixins": ["atlantis_robot.mixins.json"]
+}

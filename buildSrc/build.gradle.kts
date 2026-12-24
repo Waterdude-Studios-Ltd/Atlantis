@@ -27,6 +27,7 @@ dependencies {
     implementation("org.ow2.asm:asm-tree:9.8")
     implementation("org.ow2.asm:asm-analysis:9.8")
     implementation("com.electronwill.night-config:toml:3.8.3")
+    implementation("com.google.code.gson:gson:${atlantis.getProperty("gson_version")}")
     implementation("org.apache.maven:maven-artifact:3.8.5") {
         isTransitive = false
     }
@@ -46,4 +47,5 @@ sourceSets.test {
 
 sourceSets.main {
     kotlin.srcDir("../addon-gradle/src/shared/kotlin")
+    kotlin.srcDir("src/games/kotlin")
 }
